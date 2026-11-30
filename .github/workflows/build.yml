@@ -93,4 +93,5 @@ jobs:
             target/${{ matrix.target_dir }}/RaveEngineStudio${{ matrix.artifact_ext }}
             target/${{ matrix.target_dir }}/RaveEngineClient${{ matrix.artifact_ext }}
             target/${{ matrix.target_dir }}/RaveEngineServer${{ matrix.artifact_ext }}
+            assets/**
           if-no-files-found: warn
