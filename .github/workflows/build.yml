@@ -47,7 +47,7 @@ jobs:
             
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -88,6 +88,7 @@ jobs:
       - name: Put binaries and assets together
         shell: bash
         run: |
+          rm -rf pkg
           mkdir -p pkg
           cp "target/${{ matrix.target_dir }}/RaveEngineStudio${{ matrix.artifact_ext }}" pkg/
           cp "target/${{ matrix.target_dir }}/RaveEngineClient${{ matrix.artifact_ext }}" pkg/
@@ -97,7 +98,7 @@ jobs:
           fi
 
       - name: Upload everything
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RaveEngine-Game-${{ matrix.os_name }}-${{ matrix.profile }}
           path: pkg/**
