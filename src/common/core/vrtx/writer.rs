@@ -52,12 +52,16 @@ fn write_transform(w: &mut impl Write, transform: &Transform) -> std::io::Result
     write_vec3(w, transform.scale)
 }
 
-fn write_settings(w: &mut impl Write, settings: &VrtxSettings) -> std::io::Result<()> {
+fn write_settings(w: &mut impl Write, settings: &VrtxSettings, version: u32) -> std::io::Result<()> {
     w.write_all(&[
         if settings.ssao { 1 } else { 0 },
         if settings.contact_shadows { 1 } else { 0 },
         if settings.bloom { 1 } else { 0 },
-    ])
+    ])?;
+    if version >= 16 {
+        write_u8(w, if settings.show_studs { 1 } else { 0 })?;
+    }
+    Ok(())
 }
 
 fn write_lighting(w: &mut impl Write, lighting: &VrtxLighting) -> std::io::Result<()> {
@@ -137,6 +141,9 @@ fn write_brick(w: &mut impl Write, brick: &VrtxBrick, version: u32) -> std::io::
 
     if version >= 6 {
         write_u8(w, if brick.show_studs { 1 } else { 0 })?;
+    }
+    if version >= 15 {
+        write_u8(w, brick.material.to_u8())?;
     }
     Ok(())
 }
@@ -230,19 +237,18 @@ fn write_sound(w: &mut impl Write, sound: &VrtxSound) -> std::io::Result<()> {
     write_transform(w, &sound.transform)
 }
 
-pub fn save_to_file(state: &VrtxFileState, path: &str) -> std::io::Result<()> {
-    let resolved = crate::common::assets_path::resolve_vrtx_path(path);
-    if let Some(parent) = resolved.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let file = File::create(&resolved).or_else(|_| File::create(path))?;
-    let mut writer = BufWriter::new(file);
+pub fn to_bytes(state: &VrtxFileState) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    write_state_to(&mut buf, state)?;
+    Ok(buf)
+}
 
+fn write_state_to(mut writer: &mut impl Write, state: &VrtxFileState) -> std::io::Result<()> {
     writer.write_all(b"VRTX")?;
     write_u32(&mut writer, state.version)?;
 
     write_vec3(&mut writer, state.gravity)?;
-    write_settings(&mut writer, &state.settings)?;
+    write_settings(&mut writer, &state.settings, state.version)?;
     write_vec3(&mut writer, state.camera_transform.translation)?;
     write_quat(&mut writer, state.camera_transform.rotation)?;
 
@@ -305,4 +311,14 @@ pub fn save_to_file(state: &VrtxFileState, path: &str) -> std::io::Result<()> {
 
     writer.flush()?;
     Ok(())
+}
+
+pub fn save_to_file(state: &VrtxFileState, path: &str) -> std::io::Result<()> {
+    let resolved = crate::common::core::assets::resolve_vrtx_path(path);
+    if let Some(parent) = resolved.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file = File::create(&resolved).or_else(|_| File::create(path))?;
+    let mut writer = BufWriter::new(file);
+    write_state_to(&mut writer, state)
 }

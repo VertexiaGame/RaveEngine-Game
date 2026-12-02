@@ -45,6 +45,7 @@ pub fn draw_entity_context_menu(
     history: &mut ResMut<crate::studio::tools::UndoRedoHistory>,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
+    brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
@@ -82,6 +83,7 @@ pub fn draw_entity_context_menu(
             copiedbuffer.physics = phys_opt.cloned();
             copiedbuffer.show_studs = studs_query.get(entity).map(|s| s.enabled).unwrap_or(true);
             copiedbuffer.color = brick_colors.get(entity).ok().map(|bc| bc.color);
+            copiedbuffer.brick_material = brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic);
         }
         ui.close();
         closed = true;
@@ -135,6 +137,7 @@ pub fn draw_entity_context_menu(
                     crate::common::game::bricks::components::BrickColor {
                         color: copiedbuffer.color.unwrap_or(Color::srgb(0.84, 0.24, 0.16)),
                     },
+                    copiedbuffer.brick_material,
                 ));
             }
             if let Some(phys) = copiedbuffer.physics {
@@ -165,6 +168,7 @@ pub fn draw_entity_context_menu(
                 physics: copiedbuffer.physics.clone(),
                 studs: copiedbuffer.show_studs,
                 color: copiedbuffer.color,
+                material: copiedbuffer.brick_material,
             };
 
             history.push_command(crate::studio::tools::UndoCommand::Spawn {
@@ -243,6 +247,7 @@ pub fn draw_entity_context_menu(
                             .map(|bc| bc.color)
                             .unwrap_or(Color::srgb(0.84, 0.24, 0.16)),
                     },
+                    brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
                 ));
             }
             if let Some(phys) = phys_opt {
@@ -280,6 +285,7 @@ pub fn draw_entity_context_menu(
                 physics: phys_opt.cloned(),
                 studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
                 color: brick_colors.get(entity).ok().map(|bc| bc.color),
+                material: brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
             };
 
             history.push_command(crate::studio::tools::UndoCommand::Spawn {
@@ -297,20 +303,33 @@ pub fn draw_entity_context_menu(
         }
     }
     if ui.button("Delete").clicked() {
-        if let Some(data) = crate::common::game::bricks::data::capture_brick_data(
-            entity,
-            entities_query,
-            studs_query,
-            brick_colors,
-            mesh_assets,
-            sound_assets,
-        ) {
-            history.push_command(crate::studio::tools::UndoCommand::Delete { entity, data });
+        let targets = if selection.entities.contains(&entity) {
+            selection.entities.clone()
+        } else {
+            vec![entity]
+        };
+        let mut undo_commands = Vec::new();
+        for target in targets {
+            if let Some(data) = crate::common::game::bricks::data::capture_brick_data(
+                target,
+                entities_query,
+                studs_query,
+                brick_colors,
+                brick_materials,
+                mesh_assets,
+                sound_assets,
+            ) {
+                undo_commands.push(crate::studio::tools::UndoCommand::Delete { entity: target, data });
+            }
+            commands.entity(target).try_despawn();
         }
-        commands.entity(entity).try_despawn();
-        if selection.entity == Some(entity) {
+        history.push_commands(undo_commands);
+        if selection.entities.contains(&entity) || selection.entity == Some(entity) {
             selection.entity = None;
             selection.entities.clear();
+            selection.workspace_selected = false;
+            selection.players_selected = false;
+            selection.lighting_selected = false;
         }
         ui.close();
         closed = true;

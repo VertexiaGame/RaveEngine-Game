@@ -73,35 +73,31 @@ fn tab_button(ui: &mut egui::Ui, selected: &mut OutputTab, tab: OutputTab, label
 }
 
 fn draw_header(ui: &mut egui::Ui, state: &mut OutputPanelState) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Output").strong().size(14.0));
-        ui.separator();
+    ui.horizontal_wrapped(|ui| {
         tab_button(ui, &mut state.tab, OutputTab::Output, "Output");
         tab_button(ui, &mut state.tab, OutputTab::StackTrace, "Stack Trace");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Clear").clicked() {
-                crate::scripting::output::clear_entries();
-            }
-            ui.checkbox(&mut state.autoscroll, "Auto-scroll");
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut state.search)
-                        .hint_text("Search...")
-                        .desired_width(160.0),
-                )
-                .changed()
-            {
-                state.selected_error = None;
-            }
-            ui.separator();
-            ui.checkbox(&mut state.show_error, "Errors");
-            ui.checkbox(&mut state.show_warn, "Warnings");
-            ui.checkbox(&mut state.show_info, "Info");
-        });
+        ui.separator();
+        if ui.button("Clear").clicked() {
+            crate::scripting::output::clear_entries();
+        }
+        ui.checkbox(&mut state.autoscroll, "Auto-scroll");
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut state.search)
+                    .hint_text("Search...")
+                    .desired_width(120.0),
+            )
+            .changed()
+        {
+            state.selected_error = None;
+        }
+        ui.checkbox(&mut state.show_error, "Errors");
+        ui.checkbox(&mut state.show_warn, "Warnings");
+        ui.checkbox(&mut state.show_info, "Info");
     });
 }
 
-fn entry_matches(entry: &OutputEntry, state: &OutputPanelState) -> bool {
+fn entry_matches(entry: &OutputEntry, state: &OutputPanelState, needle: &str) -> bool {
     if let Some(run) = state.filter_run {
         if entry.run_id != run {
             return false;
@@ -115,16 +111,15 @@ fn entry_matches(entry: &OutputEntry, state: &OutputPanelState) -> bool {
     if !level_ok {
         return false;
     }
-    if state.search.is_empty() {
+    if needle.is_empty() {
         return true;
     }
-    let needle = state.search.to_lowercase();
-    entry.message.to_lowercase().contains(&needle)
-        || entry.source.to_lowercase().contains(&needle)
+    entry.message.to_lowercase().contains(needle)
+        || entry.source.to_lowercase().contains(needle)
         || entry
             .traceback
             .as_ref()
-            .is_some_and(|t| t.to_lowercase().contains(&needle))
+            .is_some_and(|t| t.to_lowercase().contains(needle))
 }
 
 fn draw_entry_row(
@@ -174,7 +169,6 @@ fn draw_entry_row(
         }
     }
 
-    //draw in same rect ..-
     let content_rect = row_rect.shrink2(egui::vec2(6.0, 2.0));
     let mut row_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -229,7 +223,6 @@ fn draw_entry_row(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     } else if hovered {
-        // never steal clicks, thats pretty evil
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
 
@@ -297,6 +290,7 @@ fn draw_output_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
 
     ui.separator();
 
+    let needle = state.search.to_lowercase();
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("output_scroll")
         .auto_shrink([false, false]);
@@ -307,7 +301,7 @@ fn draw_output_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
     scroll.show(ui, |ui| {
         let mut last_run: Option<u64> = None;
         for entry in guard.entries.iter() {
-            if !entry_matches(entry, state) {
+            if !entry_matches(entry, state, &needle) {
                 continue;
             }
             let new_run = last_run.map_or(true, |last| last != entry.run_id);

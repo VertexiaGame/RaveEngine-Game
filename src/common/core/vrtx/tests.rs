@@ -95,6 +95,7 @@ fn sample_state() -> VrtxFileState {
             ssao: true,
             contact_shadows: false,
             bloom: true,
+            show_studs: false,
         },
         lighting: VrtxLighting {
             time_of_day: 9.75,
@@ -158,6 +159,7 @@ fn sample_state() -> VrtxFileState {
                 gravity_scale: 0.5,
                 mass: 12.0,
                 show_studs: true,
+                material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
             },
             VrtxBrick {
                 name: "Ball".to_string(),
@@ -172,6 +174,7 @@ fn sample_state() -> VrtxFileState {
                 gravity_scale: 2.0,
                 mass: 3.5,
                 show_studs: false,
+                material: crate::common::game::bricks::components::BrickMaterial::Metal,
             },
         ],
         scripts: vec![
@@ -289,6 +292,10 @@ fn bricks_round_trip_preserves_all_properties() {
     assert_f32_eq(b0.gravity_scale, 0.5);
     assert_f32_eq(b0.mass, 12.0);
     assert_eq!(b0.show_studs, true);
+    assert_eq!(
+        b0.material,
+        crate::common::game::bricks::components::BrickMaterial::SmoothPlastic
+    );
 
     assert_eq!(b1.name, "Ball");
     assert_eq!(
@@ -304,6 +311,10 @@ fn bricks_round_trip_preserves_all_properties() {
     assert_f32_eq(b1.gravity_scale, 2.0);
     assert_f32_eq(b1.mass, 3.5);
     assert_eq!(b1.show_studs, false);
+    assert_eq!(
+        b1.material,
+        crate::common::game::bricks::components::BrickMaterial::Metal
+    );
 }
 
 #[test]
@@ -338,6 +349,7 @@ fn settings_gravity_and_camera_round_trip() {
     assert_eq!(loaded.settings.ssao, true);
     assert_eq!(loaded.settings.contact_shadows, false);
     assert_eq!(loaded.settings.bloom, true);
+    assert_eq!(loaded.settings.show_studs, false);
     assert_vec3_eq(loaded.gravity, state.gravity);
     assert_transform_eq(&loaded.camera_transform, &state.camera_transform);
 }
@@ -495,6 +507,7 @@ fn empty_state_round_trip() {
             ssao: false,
             contact_shadows: false,
             bloom: false,
+            show_studs: true,
         },
         lighting: VrtxLighting::default(),
         players: VrtxPlayers::default(),
@@ -577,6 +590,9 @@ fn write_brick_to(v: &mut Vec<u8>, name: &str, version: u32) {
     if version >= 6 {
         write_u8_to(v, 0);
     }
+    if version >= 15 {
+        write_u8_to(v, 1);
+    }
 }
 
 fn load_bytes(bytes: Vec<u8>) -> std::io::Result<VrtxFileState> {
@@ -601,6 +617,7 @@ fn version_zero_file_loads_with_expected_defaults() {
     assert_eq!(state.settings.ssao, false);
     assert_eq!(state.settings.contact_shadows, false);
     assert_eq!(state.settings.bloom, true);
+    assert_eq!(state.settings.show_studs, true);
     assert!(state.bricks.is_empty());
     assert_lighting_eq(&state.lighting, &VrtxLighting::default());
 }
@@ -629,6 +646,23 @@ fn version_three_file_applies_field_gates_and_defaults() {
     assert_f32_eq(brick.gravity_scale, 1.5);
     assert_f32_eq(brick.mass, 7.0);
     assert_lighting_eq(&state.lighting, &VrtxLighting::default());
+}
+
+#[test]
+fn version_three_settings_default_show_studs_true() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"VRTX");
+    write_u32_to(&mut bytes, 3);
+    write_vec3_to(&mut bytes, 0.0, -1.0, 0.0);
+    write_u8_to(&mut bytes, 1);
+    write_u8_to(&mut bytes, 0);
+    write_u8_to(&mut bytes, 1);
+    write_vec3_to(&mut bytes, 10.0, 5.0, 0.0);
+    write_quat_to(&mut bytes, Quat::IDENTITY);
+    write_u32_to(&mut bytes, 0);
+
+    let state = load_bytes(bytes).expect("v3 should load");
+    assert_eq!(state.settings.show_studs, true, "show_studs defaults true before v16");
 }
 
 #[test]
@@ -673,7 +707,39 @@ fn version_six_file_keeps_show_studs() {
 
     let state = load_bytes(bytes).expect("v6 should load");
     assert_eq!(state.bricks[0].show_studs, false);
+    assert_eq!(
+        state.bricks[0].material,
+        crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
+        "material defaults to SmoothPlastic before v15"
+    );
     assert_lighting_eq(&state.lighting, &VrtxLighting::default());
+}
+
+#[test]
+fn brick_material_names_cover_every_surface() {
+    use crate::common::game::bricks::components::BrickMaterial;
+    for material in [
+        BrickMaterial::SmoothPlastic,
+        BrickMaterial::Metal,
+        BrickMaterial::Rock,
+        BrickMaterial::Sand,
+        BrickMaterial::Snow,
+        BrickMaterial::WoodPlanks,
+        BrickMaterial::Grass,
+        BrickMaterial::Brick,
+    ] {
+        assert_eq!(BrickMaterial::from_u8(material.to_u8()), Some(material));
+        assert_eq!(
+            BrickMaterial::from_name(material.display_name()),
+            Some(material)
+        );
+    }
+    assert_eq!(BrickMaterial::from_u8(42), None);
+    assert_eq!(
+        BrickMaterial::from_name("Wood"),
+        Some(BrickMaterial::WoodPlanks)
+    );
+    assert_eq!(BrickMaterial::from_name("Nope"), None);
 }
 
 #[test]
@@ -835,4 +901,104 @@ fn gcpf_rejects_zero_block_size() {
     write_u32_to(&mut bytes, 100);
     let err = super::godot::decompress_gcpf_file(&bytes).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn to_bytes_matches_saved_file_and_round_trips() {
+    let state = sample_state();
+    let bytes = state.to_bytes().expect("to_bytes should succeed");
+    assert!(bytes.len() > 8);
+    assert_eq!(&bytes[..4], b"VRTX");
+    let path = temp_path("to_bytes");
+    state.save_to_file(&path).expect("save should succeed");
+    let file_bytes = std::fs::read(&path).expect("read saved file");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(bytes, file_bytes);
+    let loaded = load_bytes(bytes).expect("to_bytes output should load");
+    assert_eq!(loaded.bricks.len(), state.bricks.len());
+    assert_eq!(loaded.scripts.len(), state.scripts.len());
+    assert_eq!(loaded.version, FORMAT_VERSION);
+}
+
+#[test]
+fn godot_legacy_bricks_without_collide_studs_still_load() {
+    use super::godot::{GodotVariant, collect_bricks_recursive};
+    fn legacy_brick(name: &str) -> GodotVariant {
+        GodotVariant::Array(vec![
+            GodotVariant::String(name.to_string()),
+            GodotVariant::Vector3(Vec3::new(4.0, 1.0, 2.0)),
+            GodotVariant::Vector3(Vec3::ZERO),
+            GodotVariant::Vector3(Vec3::new(4.0, 1.0, 2.0)),
+            GodotVariant::Color(Color::WHITE),
+            GodotVariant::Nil,
+            GodotVariant::Bool(false),
+            GodotVariant::Float(0.3),
+            GodotVariant::Nil,
+            GodotVariant::Array(vec![]),
+            GodotVariant::String("Cube".to_string()),
+        ])
+    }
+    let nodes = vec![legacy_brick("Part"), legacy_brick("Part2")];
+    let mut bricks = Vec::new();
+    collect_bricks_recursive(&nodes, Transform::IDENTITY, &mut bricks);
+    assert_eq!(
+        bricks.len(),
+        2,
+        "legacy godot bricks without collide/studs fields must still load"
+    );
+    for brick in &bricks {
+        assert!(brick.player_can_collide);
+        assert!(brick.show_studs);
+        assert_eq!(
+            brick.material,
+            crate::common::game::bricks::components::BrickMaterial::SmoothPlastic
+        );
+        assert!(brick.transform.scale.is_finite());
+        assert!(brick.transform.scale.min_element() >= 0.01);
+    }
+}
+
+#[test]
+fn godot_nested_bricks_respect_parent_scale() {
+    use super::godot::{GodotVariant, collect_bricks_recursive};
+    let child = GodotVariant::Array(vec![
+        GodotVariant::String("Part".to_string()),
+        GodotVariant::Vector3(Vec3::new(1.0, 0.0, 0.0)),
+        GodotVariant::Vector3(Vec3::ZERO),
+        GodotVariant::Vector3(Vec3::new(4.0, 1.0, 2.0)),
+        GodotVariant::Color(Color::WHITE),
+        GodotVariant::Nil,
+        GodotVariant::Bool(false),
+        GodotVariant::Float(0.3),
+        GodotVariant::Nil,
+        GodotVariant::Array(vec![]),
+        GodotVariant::String("Cube".to_string()),
+        GodotVariant::Nil,
+        GodotVariant::Nil,
+        GodotVariant::Bool(true),
+        GodotVariant::Bool(true),
+    ]);
+    let parent = GodotVariant::Array(vec![
+        GodotVariant::String("Model".to_string()),
+        GodotVariant::Vector3(Vec3::ZERO),
+        GodotVariant::Vector3(Vec3::ZERO),
+        GodotVariant::Vector3(Vec3::splat(2.0)),
+        GodotVariant::Color(Color::WHITE),
+        GodotVariant::Array(vec![child]),
+        GodotVariant::Bool(false),
+        GodotVariant::Float(0.3),
+        GodotVariant::Nil,
+        GodotVariant::Nil,
+        GodotVariant::Nil,
+    ]);
+    let mut bricks = Vec::new();
+    collect_bricks_recursive(&[parent], Transform::IDENTITY, &mut bricks);
+    assert_eq!(bricks.len(), 1);
+    let expected_x = 2.0 * 1.0 * 0.28;
+    assert!(
+        (bricks[0].transform.translation.x - expected_x).abs() < 1e-4,
+        "child offset must be scaled by parent: got {:?}, expected x={}",
+        bricks[0].transform.translation,
+        expected_x
+    );
 }

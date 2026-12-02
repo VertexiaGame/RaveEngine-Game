@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod avatar;
 pub mod components;
 pub mod messages;
 pub mod netcode;
@@ -19,6 +20,7 @@ impl Plugin for ProtocolPlugin {
 pub fn register_protocol(app: &mut App) {
     app.register_type::<components::Player>();
     app.register_type::<components::NetworkTransform>();
+    app.register_type::<avatar::AvatarAppearance>();
     app.register_type::<components::PlayersServiceContainer>();
     app.register_type::<components::LightingServiceContainer>();
     app.register_type::<components::AssetServiceContainer>();
@@ -38,6 +40,7 @@ pub fn register_protocol(app: &mut App) {
     .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
 
     app.component::<components::Player>().replicate();
+    app.component::<avatar::AvatarAppearance>().replicate();
     app.component::<components::NetworkTransform>().replicate();
     app.component::<components::PlayersServiceContainer>()
         .replicate();
@@ -63,6 +66,8 @@ pub fn register_protocol(app: &mut App) {
     app.component::<crate::common::game::bricks::components::BrickColor>()
         .replicate();
     app.component::<crate::common::game::bricks::components::BrickStuds>()
+        .replicate();
+    app.component::<crate::common::game::bricks::components::BrickMaterial>()
         .replicate();
     app.component::<crate::scripting::ecs::LocalScript>()
         .replicate();
@@ -91,5 +96,11 @@ pub fn register_protocol(app: &mut App) {
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
 
     app.register_message::<messages::PlayerSoundBroadcast>()
+        .add_direction(lightyear::prelude::NetworkDirection::ServerToClient);
+
+    app.register_message::<messages::AvatarAssetRequest>()
+        .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
+
+    app.register_message::<messages::AvatarAssetUrl>()
         .add_direction(lightyear::prelude::NetworkDirection::ServerToClient);
 }

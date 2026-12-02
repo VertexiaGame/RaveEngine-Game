@@ -234,7 +234,7 @@ mod tests {
 
         let huge = "x".repeat(crate::scripting::vm::sandbox::MAX_SCRIPT_CODE_BYTES + 1);
         let result = crate::scripting::vm::compiler::compile_code(&vm.lua, &huge, "oversized");
-        assert!(result.is_err(), "oversized script must be rejected"); //woah there
+        assert!(result.is_err(), "oversized script must be rejected");
     }
 
     #[test]

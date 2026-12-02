@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-pub const FORMAT_VERSION: u32 = 14;
+pub const FORMAT_VERSION: u32 = 16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VrtxBrick {
@@ -15,6 +15,7 @@ pub struct VrtxBrick {
     pub gravity_scale: f32,
     pub mass: f32,
     pub show_studs: bool,
+    pub material: crate::common::game::bricks::components::BrickMaterial,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +77,7 @@ pub struct VrtxSettings {
     pub ssao: bool,
     pub contact_shadows: bool,
     pub bloom: bool,
+    pub show_studs: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,7 +149,7 @@ impl Default for VrtxLighting {
             night_ambient: Color::srgb(0.12, 0.22, 0.48),
             star_density: 0.85,
             sun_illuminance: 7_000.0,
-            moon_illuminance: 650.0,
+            moon_illuminance: 900.0,
             ambient_brightness: 1.0,
             fog_density: 1.0,
             volumetric_clouds: true,

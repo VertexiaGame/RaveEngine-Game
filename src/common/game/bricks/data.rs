@@ -32,6 +32,7 @@ pub fn spawn_brick(
             crate::common::game::bricks::components::BrickColor {
                 color: Color::srgb(0.84, 0.24, 0.16),
             },
+            crate::common::game::bricks::components::BrickMaterial::default(),
             CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
             Pickable::default(),
             Name::new(format!("{}{}", name_prefix, current_index)),
@@ -55,6 +56,7 @@ pub struct BrickData {
     pub physics: Option<crate::common::game::bricks::components::BrickPhysics>,
     pub studs: bool,
     pub color: Option<Color>,
+    pub material: crate::common::game::bricks::components::BrickMaterial,
 }
 
 impl BrickData {
@@ -83,6 +85,7 @@ pub fn spawn_from_data(commands: &mut Commands, data: &BrickData) -> Entity {
             crate::common::game::bricks::components::BrickStuds {
                 enabled: data.studs,
             },
+            data.material,
         ));
     }
     if let Some(ref m) = data.mesh {
@@ -142,6 +145,7 @@ pub fn capture_brick_data(
     >,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
+    brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
 ) -> Option<BrickData> {
@@ -179,6 +183,10 @@ pub fn capture_brick_data(
             physics: phys_opt.cloned(),
             studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
             color: brick_colors.get(entity).ok().map(|bc| bc.color),
+            material: brick_materials
+                .get(entity)
+                .copied()
+                .unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
         })
     } else {
         None
@@ -238,9 +246,10 @@ mod tests {
             >,
                   studs_query: Query<&crate::common::game::bricks::components::BrickStuds>,
                   brick_colors: Query<&mut crate::common::game::bricks::components::BrickColor>,
+                  brick_materials: Query<&crate::common::game::bricks::components::BrickMaterial>,
                   mesh_assets: Query<&crate::common::game::assets::components::Mesh>,
                   sound_assets: Query<&crate::common::game::assets::components::Sound>| {
-                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &mesh_assets, &sound_assets);
+                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &brick_materials, &mesh_assets, &sound_assets);
             },
         ).unwrap();
 

@@ -1,4 +1,5 @@
 use bevy::log::{debug, warn};
+use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -6,15 +7,32 @@ pub struct ValidateResponse {
     pub uid: i32,
     pub username: String,
 }
+#[derive(Resource, Clone, Debug, Default)]
+pub struct PlaytestIdentity {
+    pub ukey: String,
+    pub uid: i32,
+    pub username: String,
+}
+impl PlaytestIdentity {
+    pub fn matches(&self, ukey: &str) -> bool {
+        !self.ukey.is_empty() && self.ukey == ukey
+    }
+    pub fn bundle(&self) -> (ValidateResponse, super::avatar::AvatarAppearance) {
+        (
+            ValidateResponse {
+                uid: self.uid,
+                username: self.username.clone(),
+            },
+            super::avatar::AvatarAppearance::for_uid(self.uid),
+        )
+    }
+}
 pub fn validate_user_ukey(
     ukey: &str,
     allow_unauthenticated: bool,
 ) -> Result<ValidateResponse, String> {
     if allow_unauthenticated && (ukey == "studio_play_local_key" || ukey.starts_with("offline_")) {
-        //^^ we allow unathenticated responses if the user is running a playtest / defined with ukey "studio_play_local_key"
-        //maybe um to be rewritten later
         return Ok(ValidateResponse {
-            //set junk data
             uid: 1,
             username: "LocalPlayer".to_string(),
         });

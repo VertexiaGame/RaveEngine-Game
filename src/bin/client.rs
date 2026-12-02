@@ -79,15 +79,9 @@ fn main() {
         level: bevy::log::Level::DEBUG,
         filter: "wgpu=error,bevy_render=error,bevy_ecs=warn,lightyear=debug,lightyear_udp=trace,lightyear_netcode=trace,naga=warn,wgpu_hal=warn,wgpu_core=warn,offset_allocator=off".to_string(),
         ..default()
-    }).set(RaveEngineLib::common::assets_path::asset_plugin()).set(bevy::render::RenderPlugin {
-        render_creation: bevy::render::settings::RenderCreation::Automatic(Box::new(
-            bevy::render::settings::WgpuSettings {
-                disabled_features: Some(bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY),
-                ..default()
-            }
-        )),
-        ..default()
-    }));
+    }).set(RaveEngineLib::common::core::assets::asset_plugin()).set(
+        RaveEngineLib::common::core::render_plugin(),
+    ));
     app.insert_resource(ClientConnectSettings {
         ip,
         port,
@@ -131,6 +125,7 @@ fn setup_client(mut commands: Commands, settings: Res<ClientConnectSettings>) {
 
     commands.spawn((
         Client::default(),
+        Transport::new(PriorityConfig::default()),
         UdpIo::default(),
         NetcodeClient::new(auth, netcode_config).unwrap(),
         LocalAddr(std::net::SocketAddr::new(

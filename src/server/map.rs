@@ -1,6 +1,6 @@
 use crate::common::core::vrtx::VrtxFileState;
 use crate::common::game::bricks::components::{
-    Brick, BrickColor, BrickPhysics, BrickShape, BrickShapeComponent, BrickStuds,
+    Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShape, BrickShapeComponent, BrickStuds,
 };
 use crate::common::net::components::NetworkTransform;
 use crate::server::ServerSettings;
@@ -27,6 +27,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
             color: Color::srgb(0.18, 0.38, 0.18),
         },
         BrickStuds::default(),
+        BrickMaterial::default(),
         NetworkTransform {
             translation: Vec3::new(0.0, -0.14, 0.0),
             rotation: Quat::IDENTITY,
@@ -55,6 +56,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
             color: Color::srgb(0.84, 0.24, 0.16),
         },
         BrickStuds::default(),
+        BrickMaterial::default(),
         NetworkTransform {
             translation: Vec3::new(0.0, 0.14, 0.0),
             rotation: Quat::IDENTITY,
@@ -156,6 +158,11 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
         let mut mesh_entities: Vec<(Entity, u32)> = Vec::with_capacity(state.meshes.len());
         for mesh in state.meshes {
             let mesh_asset_id = mesh.asset_id;
+            let mesh_layers = if mesh.player_can_collide {
+                avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)
+            } else {
+                avian3d::prelude::CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD)
+            };
             let cmd = commands.spawn((
                 mesh.transform,
                 Name::new(mesh.name.clone()),
@@ -171,7 +178,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
                     gravity_scale: mesh.gravity_scale,
                     mass: mesh.mass,
                 },
-                avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
+                mesh_layers,
                 NetworkTransform {
                     translation: mesh.transform.translation,
                     rotation: mesh.transform.rotation,
@@ -292,6 +299,7 @@ pub fn spawn_brick_entity(
             BrickStuds {
                 enabled: brick.show_studs,
             },
+            brick.material,
             NetworkTransform {
                 translation: brick.transform.translation,
                 rotation: brick.transform.rotation,

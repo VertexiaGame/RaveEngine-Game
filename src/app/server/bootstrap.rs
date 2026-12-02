@@ -6,7 +6,6 @@ use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
 
 pub static SHUTDOWN_SERVER: AtomicBool = AtomicBool::new(false);
 pub static PLAYTEST_SERVER_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -51,9 +50,9 @@ impl RaveServerApp {
             app.add_plugins(log_plugin);
         }
         app.add_plugins(
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_millis(16))),
+            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(crate::server::SERVER_POLL_INTERVAL)),
         );
-        app.add_plugins(crate::app::common::assets::asset_plugin());
+        app.add_plugins(crate::common::core::assets::asset_plugin());
         app.init_asset::<Mesh>();
         app.add_plugins(StatesPlugin);
         app.add_plugins(TransformPlugin);
@@ -65,6 +64,7 @@ impl RaveServerApp {
             netcode_key: self.config.netcode_key,
             protocol_id: self.config.protocol_id,
             allow_unauthenticated: self.config.allow_unauthenticated,
+            playtest_identity: self.config.playtest_identity.clone(),
         });
         app.add_systems(Update, check_thread_shutdown);
         app.insert_resource(PlaytestServerEpoch(self.epoch));

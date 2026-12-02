@@ -18,29 +18,29 @@ pub fn configure_client_visuals(mut contexts: EguiContexts, mut initialized: Loc
     ctx.set_visuals(visuals);
 
     let bold_font_bytes =
-        std::fs::read(crate::common::assets_path::resolve_asset_path(
+        std::fs::read(crate::common::core::assets::resolve_asset_path(
             "content/game/fonts/Ubuntu-Bold.ttf",
         ))
         .or_else(|_| {
-            std::fs::read(crate::common::assets_path::resolve_asset_path(
+            std::fs::read(crate::common::core::assets::resolve_asset_path(
                 "content/game/fonts/Ubuntu-bold.ttf",
             ))
         })
         .unwrap_or_default();
 
     let medium_font_bytes =
-        std::fs::read(crate::common::assets_path::resolve_asset_path(
+        std::fs::read(crate::common::core::assets::resolve_asset_path(
             "content/game/fonts/Ubuntu-Medium.ttf",
         ))
         .or_else(|_| {
-            std::fs::read(crate::common::assets_path::resolve_asset_path(
+            std::fs::read(crate::common::core::assets::resolve_asset_path(
                 "content/game/fonts/Ubuntu-medium.ttf",
             ))
         })
         .unwrap_or_default();
 
     let regular_font_bytes =
-        std::fs::read(crate::common::assets_path::resolve_asset_path(
+        std::fs::read(crate::common::core::assets::resolve_asset_path(
             "content/game/fonts/Ubuntu.ttf",
         ))
         .unwrap_or_default();

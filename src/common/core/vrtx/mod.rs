@@ -15,6 +15,10 @@ impl VrtxFileState {
         writer::save_to_file(self, path)
     }
 
+    pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
+        writer::to_bytes(self)
+    }
+
     pub fn load_from_file(path: &str) -> std::io::Result<Self> {
         reader::load_from_file(path)
     }

@@ -19,7 +19,7 @@ static JUMP_PATH_CACHE: OnceLock<&'static str> = OnceLock::new();
 
 pub fn jump_sound_path() -> &'static str {
     *JUMP_PATH_CACHE.get_or_init(|| {
-        let lower = crate::common::assets_path::resolve_asset_path(JUMP_SOUND_PATH_LOWER);
+        let lower = crate::common::core::assets::resolve_asset_path(JUMP_SOUND_PATH_LOWER);
         if lower.exists() {
             JUMP_SOUND_PATH_LOWER
         } else {

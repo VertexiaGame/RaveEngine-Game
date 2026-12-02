@@ -14,7 +14,12 @@ pub struct CameraSettings {
     pub pitch: f32,
     pub distance: f32,
     pub current_distance: f32,
+    pub shift_lock: bool,
+    pub shift_lock_offset: f32,
     pub target_offset: Vec3,
+    pub focus: Vec3,
+    pub focus_initialized: bool,
+    pub occluded_distance: f32,
 }
 
 pub struct PlayerPlugin;

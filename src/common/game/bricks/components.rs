@@ -79,6 +79,76 @@ impl BrickShape {
     }
 }
 
+#[derive(Component, Clone, Copy, Debug, Reflect, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[reflect(Component)]
+pub enum BrickMaterial {
+    #[default]
+    SmoothPlastic,
+    Metal,
+    Rock,
+    Sand,
+    Snow,
+    WoodPlanks,
+    Grass,
+    Brick,
+}
+
+impl BrickMaterial {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            BrickMaterial::SmoothPlastic => 0,
+            BrickMaterial::Metal => 1,
+            BrickMaterial::Rock => 2,
+            BrickMaterial::Sand => 3,
+            BrickMaterial::Snow => 4,
+            BrickMaterial::WoodPlanks => 5,
+            BrickMaterial::Grass => 6,
+            BrickMaterial::Brick => 7,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(BrickMaterial::SmoothPlastic),
+            1 => Some(BrickMaterial::Metal),
+            2 => Some(BrickMaterial::Rock),
+            3 => Some(BrickMaterial::Sand),
+            4 => Some(BrickMaterial::Snow),
+            5 => Some(BrickMaterial::WoodPlanks),
+            6 => Some(BrickMaterial::Grass),
+            7 => Some(BrickMaterial::Brick),
+            _ => None,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "SmoothPlastic" | "Smooth Plastic" | "Plastic" => Some(BrickMaterial::SmoothPlastic),
+            "Metal" => Some(BrickMaterial::Metal),
+            "Rock" => Some(BrickMaterial::Rock),
+            "Sand" => Some(BrickMaterial::Sand),
+            "Snow" => Some(BrickMaterial::Snow),
+            "WoodPlanks" | "Wood Planks" | "Wood" => Some(BrickMaterial::WoodPlanks),
+            "Grass" => Some(BrickMaterial::Grass),
+            "Brick" => Some(BrickMaterial::Brick),
+            _ => None,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            BrickMaterial::SmoothPlastic => "SmoothPlastic",
+            BrickMaterial::Metal => "Metal",
+            BrickMaterial::Rock => "Rock",
+            BrickMaterial::Sand => "Sand",
+            BrickMaterial::Snow => "Snow",
+            BrickMaterial::WoodPlanks => "WoodPlanks",
+            BrickMaterial::Grass => "Grass",
+            BrickMaterial::Brick => "Brick",
+        }
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug, Reflect, Default, Serialize, Deserialize)]
 #[reflect(Component)]
 pub struct Brick;

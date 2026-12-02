@@ -40,10 +40,16 @@ pub struct ScriptRegistryRef(pub Arc<Mutex<ScriptRegistry>>);
 
 pub fn yielded_to_wake(yielded: LuaValue, now: Instant) -> Option<Instant> {
     match yielded {
-        LuaValue::Number(n) => Some(now + std::time::Duration::from_secs_f64(n as f64)),
-        LuaValue::Integer(i) => Some(now + std::time::Duration::from_secs_f64(i as f64)),
+        LuaValue::Number(n) => duration_to_wake(n, now),
+        LuaValue::Integer(i) => duration_to_wake(i as f64, now),
         _ => None,
     }
+}
+
+pub fn duration_to_wake(seconds: f64, now: Instant) -> Option<Instant> {
+    std::time::Duration::try_from_secs_f64(seconds)
+        .ok()
+        .and_then(|duration| now.checked_add(duration))
 }
 
 impl LuaScheduler {
@@ -101,9 +107,9 @@ pub fn run_scheduler_tick(scheduler: &Arc<Mutex<LuaScheduler>>, lua: &Lua) {
                     if thread.status() == LuaThreadStatus::Resumable {
                         requeue.push(LuaTask {
                             thread_key: task.thread_key,
-                            wake_time: yielded_to_wake(yielded, now),
-                            callback_key: task.callback_key.clone(),
-                            source: task.source.clone(),
+                            wake_time: yielded_to_wake(yielded, Instant::now()),
+                            callback_key: task.callback_key,
+                            source: task.source,
                         });
                     } else {
                         finish_callback_task(scheduler, &task);

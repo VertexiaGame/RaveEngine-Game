@@ -43,7 +43,7 @@ pub fn poll_launch_details(
         return;
     }
 
-    let launch_path = crate::common::assets_path::resolve_launch_info_path();
+    let launch_path = crate::common::core::assets::resolve_launch_info_path();
     if let Ok(file_content) = std::fs::read_to_string(&launch_path)
         .or_else(|_| std::fs::read_to_string("launch_info.json"))
     {
@@ -125,11 +125,11 @@ pub fn initialize_client(
 
     commands.spawn((
         Client::default(),
+        Transport::new(PriorityConfig::default()),
         UdpIo::default(),
         NetcodeClient::new(auth, netcode_config).unwrap(),
         LocalAddr(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0)),
         PeerAddr(server_addr),
-        Transport::new(PriorityConfig::default()).with_compression(CompressionConfig::LZ4),
     ));
 
     spawned.0 = true;

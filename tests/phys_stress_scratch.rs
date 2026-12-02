@@ -12,7 +12,6 @@ use bevy::render::mesh::Mesh;
 use bevy::time::TimeUpdateStrategy;
 use std::time::{Duration, Instant};
 
-//try to fuck up the physics engine with a bunch of bricks and see if it can handle it
 
 fn stress_app(tuned: bool) -> App {
     let mut app = App::new();
@@ -61,7 +60,7 @@ fn stress_app(tuned: bool) -> App {
         CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
     ));
 
-    let mut index = 0u32; // 12x12x4 = 576 bricks
+    let mut index = 0u32;
     for x in 0..12u32 { 
         for z in 0..12u32 {
             for y in 0..4u32 {
@@ -70,7 +69,7 @@ fn stress_app(tuned: bool) -> App {
                     0.6 + y as f32 * 0.34,
                     (z as f32 - 5.5) * 0.65,
                 );
-                app.world_mut().spawn(( // 
+                app.world_mut().spawn((
                     Name::new(format!("StressBrick{index}")),
                     Transform::from_translation(pos),
                     RigidBody::Dynamic,
@@ -103,7 +102,7 @@ fn awake_count(app: &mut App) -> usize {
 }
 
 #[test]
-fn scratch_physics_stress_report() { //scratch test to see how many bricks can be simulated in a single frame
+fn scratch_physics_stress_report() {
     for tuned in [false, true] {
         let mut app = stress_app(tuned);
         let start = Instant::now();

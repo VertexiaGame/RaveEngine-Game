@@ -14,6 +14,9 @@ const PHASE_PER_STUD: f32 = 0.8;
 const POSE_TWEEN_RATE: f32 = 10.0;
 const VELOCITY_SMOOTHING: f32 = 0.5;
 
+pub const TOOL_ARM_POSE: Vec2 = Vec2::new(-std::f32::consts::FRAC_PI_2, 0.0);
+pub const TOOL_ARM_POSE_OFFSET: Vec3 = Vec3::new(0.0, -0.396, -0.496);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AvatarLimbKind {
     Head,
@@ -66,6 +69,7 @@ pub enum AvatarLocomotion {
 pub struct AvatarLimb {
     pub kind: AvatarLimbKind,
     pub current: Vec2,
+    pub offset: Vec3,
 }
 
 #[derive(Component)]
@@ -144,6 +148,17 @@ fn limb_pose_target(kind: AvatarLimbKind, locomotion: AvatarLocomotion, phase: f
     }
 }
 
+fn tool_pose(kind: AvatarLimbKind, tool_equipped: bool) -> Option<Vec2> {
+    (tool_equipped && kind == AvatarLimbKind::LeftArm).then_some(TOOL_ARM_POSE)
+}
+
+fn tool_pose_offset(kind: AvatarLimbKind, tool_equipped: bool) -> Vec3 {
+    match (tool_equipped, kind) {
+        (true, AvatarLimbKind::LeftArm) => TOOL_ARM_POSE_OFFSET,
+        _ => Vec3::ZERO,
+    }
+}
+
 fn locomotion_for(grounded: bool, velocity_studs: Vec3) -> AvatarLocomotion {
     if !grounded {
         if velocity_studs.y > 1.5 {
@@ -204,13 +219,22 @@ pub fn update_avatar_anim_state(
 }
 
 pub fn pose_avatar_limbs(
-    mut roots: Query<(&AvatarRig, &mut AvatarAnimState, &mut Transform)>,
+    mut roots: Query<(
+        &AvatarRig,
+        &mut AvatarAnimState,
+        &mut Transform,
+        &crate::client::PlayerVisualChild,
+    )>,
+    people: Query<&crate::common::net::avatar::AvatarAppearance>,
     mut limbs: Query<(&mut AvatarLimb, &mut Transform), Without<AvatarRig>>,
     time: Res<Time>,
 ) {
     let delta_secs = time.delta_secs();
     let now = time.elapsed_secs();
-    for (rig, anim, mut root_transform) in &mut roots {
+    for (rig, anim, mut root_transform, visual_child) in &mut roots {
+        let tool_equipped = people
+            .get(visual_child.parent)
+            .is_ok_and(|person| person.tool > 0);
         let mut bob = 0.0;
         if anim.locomotion == AvatarLocomotion::Walk {
             bob = (anim.phase * 2.0).sin() * 0.004;
@@ -221,9 +245,15 @@ pub fn pose_avatar_limbs(
             let Ok((mut limb, mut limb_transform)) = limbs.get_mut(rig.limbs[index]) else {
                 continue;
             };
-            let target = limb_pose_target(*kind, anim.locomotion, anim.phase, now);
+            let target = tool_pose(*kind, tool_equipped)
+                .unwrap_or_else(|| limb_pose_target(*kind, anim.locomotion, anim.phase, now));
+            let offset_target = tool_pose_offset(*kind, tool_equipped);
             limb.current.x = damp(limb.current.x, target.x, POSE_TWEEN_RATE, delta_secs);
             limb.current.y = damp(limb.current.y, target.y, POSE_TWEEN_RATE, delta_secs);
+            limb.offset.x = damp(limb.offset.x, offset_target.x, POSE_TWEEN_RATE, delta_secs);
+            limb.offset.y = damp(limb.offset.y, offset_target.y, POSE_TWEEN_RATE, delta_secs);
+            limb.offset.z = damp(limb.offset.z, offset_target.z, POSE_TWEEN_RATE, delta_secs);
+            limb_transform.translation = kind.pivot() + limb.offset;
             limb_transform.rotation =
                 Quat::from_euler(EulerRot::XYZ, limb.current.x, 0.0, limb.current.y);
         }
@@ -318,5 +348,60 @@ mod tests {
         }
         assert!((value - 1.0).abs() < 0.01);
         assert_eq!(damp(2.0, 2.0, 10.0, 1.0 / 60.0), 2.0);
+    }
+
+    #[test]
+    fn tool_pose_raises_only_the_left_arm() {
+        let held = tool_pose(AvatarLimbKind::LeftArm, true)
+            .expect("equipped tool should raise the left arm");
+        assert!(held.x < -1.0, "tool arm not raised forward: {:?}", held);
+        assert!(held.x > -2.0, "tool arm raised too far: {:?}", held);
+        assert!(held.y.abs() <= 0.05, "tool arm too splayed: {:?}", held);
+        assert!(tool_pose(AvatarLimbKind::RightArm, true).is_none());
+        assert!(tool_pose(AvatarLimbKind::Head, true).is_none());
+        assert!(tool_pose(AvatarLimbKind::LeftArm, false).is_none());
+    }
+
+    #[test]
+    fn tool_pose_offset_applies_only_to_the_left_arm() {
+        assert_eq!(
+            tool_pose_offset(AvatarLimbKind::LeftArm, true),
+            TOOL_ARM_POSE_OFFSET
+        );
+        assert_eq!(tool_pose_offset(AvatarLimbKind::LeftArm, false), Vec3::ZERO);
+        assert_eq!(tool_pose_offset(AvatarLimbKind::RightArm, true), Vec3::ZERO);
+        assert_eq!(tool_pose_offset(AvatarLimbKind::Head, true), Vec3::ZERO);
+    }
+
+    #[test]
+    fn tool_arm_grip_matches_reference_placement() {
+        let center = Vec3::new(-1.504, 3.004, 0.0);
+        let grip = Vec3::new(0.0, -1.0, 0.4);
+        let part = Vec3::new(0.0, -1.5, 0.0);
+        let min = Vec3::new(-2.008, 2.002, -0.5);
+        let max = Vec3::new(-1.0, 4.006, 0.5);
+        let pose = tool_pose(AvatarLimbKind::LeftArm, true).unwrap();
+        let rotation = Quat::from_euler(EulerRot::XYZ, pose.x, 0.0, pose.y);
+        let pivot = AvatarLimbKind::LeftArm.pivot();
+        for x in [min.x, max.x] {
+            for y in [min.y, max.y] {
+                for z in [min.z, max.z] {
+                    let corner = Vec3::new(x, y, z);
+                    let reference = rotation * (corner - center) + center + grip - part;
+                    let rig = pivot + TOOL_ARM_POSE_OFFSET + rotation * (corner - pivot);
+                    assert!(
+                        rig.distance(reference) < 0.001,
+                        "corner {corner:?}: rig {rig:?} vs reference {reference:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tool_pose_overrides_walk_swing() {
+        let walk = limb_pose_target(AvatarLimbKind::LeftArm, AvatarLocomotion::Walk, 1.0, 0.0);
+        let held = tool_pose(AvatarLimbKind::LeftArm, true).unwrap();
+        assert!((held.x - walk.x).abs() > 0.4);
     }
 }

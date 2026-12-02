@@ -1,7 +1,11 @@
 pub mod auth;
+pub mod avatar_display;
 pub mod camera;
+pub mod discord;
+pub mod edit;
 pub mod gizmos;
 pub mod picking;
+pub mod publish;
 pub mod sound_icons;
 pub mod tools;
 pub mod ui;
@@ -20,13 +24,59 @@ impl Plugin for StudioPlugin {
         if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
         }
+        #[cfg(debug_assertions)]
+        {
+            use bevy::diagnostic::{
+                LogDiagnosticsPlugin, SystemInformationDiagnosticsPlugin,
+            };
+            use bevy::dev_tools::fps_overlay::{FpsOverlayConfig, FpsOverlayPlugin};
+            if !app.is_plugin_added::<SystemInformationDiagnosticsPlugin>() {
+                app.add_plugins(SystemInformationDiagnosticsPlugin);
+            }
+            if !app.is_plugin_added::<LogDiagnosticsPlugin>() {
+                app.add_plugins(LogDiagnosticsPlugin::default());
+            }
+            if std::env::var("VERTIGO_DIAG")
+                .is_ok_and(|value| !value.is_empty() && value != "0")
+                && !app.is_plugin_added::<FpsOverlayPlugin>()
+            {
+                app.add_plugins(FpsOverlayPlugin {
+                    config: FpsOverlayConfig {
+                        frame_time_graph_config:
+                            bevy::dev_tools::fps_overlay::FrameTimeGraphConfig::target_fps(60.0),
+                        ..default()
+                    },
+                });
+            }
+        }
         if !app.is_plugin_added::<bevy::render::occlusion_culling::OcclusionCullingPlugin>() {
             app.add_plugins(bevy::render::occlusion_culling::OcclusionCullingPlugin);
         }
         app.init_resource::<auth::StudioAuthStore>()
             .init_resource::<auth::StudioAuthFlow>()
-            .add_systems(Startup, auth::init_studio_auth)
-            .add_systems(Update, (auth::poll_studio_auth_flow, auth::check_uri_auth_on_update))
+            .init_resource::<discord::DiscordPresence>()
+            .init_resource::<avatar_display::AvatarUi>()
+            .add_systems(Startup, (auth::init_studio_auth, edit::init_edit_studio_target).chain())
+            .add_systems(
+                Update,
+                (
+                    auth::poll_studio_auth_flow,
+                    auth::check_uri_auth_on_update,
+                    discord::tick_discord_presence,
+                    avatar_display::poll_auth,
+                    avatar_display::apply_image,
+                    avatar_display::sync_name,
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    edit::auto_login_for_edit,
+                    edit::kick_off_edit_download,
+                    edit::poll_edit_download,
+                )
+                    .chain(),
+            )
             .init_state::<tools::ToolState>()
             .init_state::<tools::OnboardingState>()
             .init_resource::<tools::Selection>()
@@ -54,6 +104,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<sound_icons::SpatialSoundIconCache>()
             .init_resource::<sound_icons::StudioShowAudio>()
             .init_resource::<ui::panels::onboarding::OnboardingData>()
+            .init_resource::<publish::PublishWindow>()
             .add_message::<tools::UndoRedoAction>()
             .insert_resource(bevy::picking::mesh_picking::MeshPickingSettings {
                 require_markers: false,

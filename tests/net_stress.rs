@@ -8,9 +8,6 @@ use lightyear::prelude::*;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-//a lil explanation
-//this will stress test with a bunch of clients connecting to the server
-//if it reaches the PING_THRESHOLD_MS, it will stop and report the number of clients connected at that time (the "maximum", meaning it reached a high ping)
 
 const PING_THRESHOLD_MS: f32 = 100.0;
 const MAX_CLIENTS: usize = 100;
@@ -57,7 +54,7 @@ fn free_port() -> u16 {
 fn build_server_app(port: u16) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_millis(16))));
-    app.add_plugins(RaveEngineLib::common::assets_path::asset_plugin());
+    app.add_plugins(RaveEngineLib::common::core::assets::asset_plugin());
     app.init_asset::<bevy::render::mesh::Mesh>();
     app.add_plugins(StatesPlugin);
     app.add_plugins(TransformPlugin);
@@ -69,6 +66,7 @@ fn build_server_app(port: u16) -> App {
         netcode_key: [0u8; 32],
         protocol_id: 0,
         allow_unauthenticated: true,
+        playtest_identity: RaveEngineLib::common::net::auth::PlaytestIdentity::default(),
     });
     app.init_resource::<PingSnapshot>();
     app.add_systems(Update, sample_pings);

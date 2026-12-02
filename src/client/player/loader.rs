@@ -6,13 +6,14 @@ use crate::common::game::bricks::{
     BRICK_METALLIC, BRICK_PERCEPTUAL_ROUGHNESS, BRICK_REFLECTANCE,
 };
 
-pub const AVATAR_BODY_PARTS: [(&str, &str); 6] = [
+pub const AVATAR_BODY_PARTS: [(&str, &str); 7] = [
     ("Head", "content/game/character/Head.obj"),
     ("Torso", "content/game/character/Torso.obj"),
     ("LeftArm", "content/game/character/LeftArm.obj"),
     ("RightArm", "content/game/character/RightArm.obj"),
     ("LeftLeg", "content/game/character/LeftLeg.obj"),
     ("RightLeg", "content/game/character/RightLeg.obj"),
+    ("TShirt", "content/game/character/TShirt.obj"),
 ];
 
 pub struct AvatarBodyPart {
@@ -58,7 +59,7 @@ pub fn load_obj_file(
         ..Default::default()
     };
 
-    let base_path = crate::common::assets_path::resolve_asset_path(path)
+    let base_path = crate::common::core::assets::resolve_asset_path(path)
         .to_string_lossy()
         .into_owned();
 
@@ -149,7 +150,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_all_six_body_parts_with_normals() {
+    fn loads_all_body_parts_with_normals() {
         let mut meshes = Assets::<Mesh>::default();
         let mut materials = Assets::<StandardMaterial>::default();
         let assets = AvatarBodyAssets::load(&mut meshes, &mut materials);
@@ -158,7 +159,13 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg"
+                "Head",
+                "Torso",
+                "LeftArm",
+                "RightArm",
+                "LeftLeg",
+                "RightLeg",
+                "TShirt"
             ]
         );
 

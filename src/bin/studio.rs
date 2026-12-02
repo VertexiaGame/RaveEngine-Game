@@ -1,4 +1,4 @@
-#[cfg(target_os = "android")] //Hey android, die!!
+#[cfg(target_os = "android")]
 fn main() {}
 
 #[cfg(not(target_os = "android"))]
@@ -73,15 +73,9 @@ mod desktop_studio {
             .add_plugins(DefaultPlugins.set(LogPlugin {
                 filter: "info,wgpu=warn,naga=warn,wgpu_hal=warn,wgpu_core=warn,offset_allocator=off".to_string(),
                 ..default()
-            }).set(RaveEngineLib::common::assets_path::asset_plugin()).set(bevy::render::RenderPlugin {
-                render_creation: bevy::render::settings::RenderCreation::Automatic(Box::new(
-                    bevy::render::settings::WgpuSettings {
-                        disabled_features: Some(bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY),
-                        ..default()
-                    }
-                )),
-                ..default()
-            }))
+            }).set(RaveEngineLib::common::core::assets::asset_plugin()).set(
+                RaveEngineLib::common::core::render_plugin(),
+            ))
             .add_plugins(lightyear::prelude::client::ClientPlugins {
                 tick_duration: core::time::Duration::from_secs_f64(1.0 / 60.0),
             })

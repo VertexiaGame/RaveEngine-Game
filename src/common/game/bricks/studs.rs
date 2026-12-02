@@ -19,6 +19,8 @@ pub struct StudsAssets {
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct StudsExtension {
+    #[uniform(20)]
+    pub stud_style: Vec4,
     #[texture(100)]
     #[sampler(101)]
     pub stud_texture: Handle<Image>,
@@ -34,6 +36,19 @@ pub struct StudsExtension {
     #[texture(108)]
     #[sampler(109)]
     pub inlet_height_texture: Handle<Image>,
+}
+
+impl StudsExtension {
+    pub fn from_assets(studs_assets: &StudsAssets, style: u8) -> Self {
+        Self {
+            stud_style: Vec4::new(style as f32, 0.0, 0.0, 0.0),
+            stud_texture: studs_assets.stud.clone(),
+            stud_ambient_texture: studs_assets.stud_ambient.clone(),
+            stud_height_texture: studs_assets.stud_height.clone(),
+            inlet_ambient_texture: studs_assets.inlet_ambient.clone(),
+            inlet_height_texture: studs_assets.inlet_height.clone(),
+        }
+    }
 }
 
 impl MapSamplers for StudsExtension {}
@@ -122,7 +137,7 @@ pub fn configure_studs_samplers(
     }
 }
 
-fn configure_studs_image(handle: &Handle<Image>, images: &mut Assets<Image>) -> bool {
+pub(crate) fn configure_studs_image(handle: &Handle<Image>, images: &mut Assets<Image>) -> bool {
     let Some(mut image) = images.get_mut(handle) else {
         return false;
     };
@@ -140,7 +155,7 @@ fn configure_studs_image(handle: &Handle<Image>, images: &mut Assets<Image>) -> 
     true
 }
 
-fn generate_mipmaps(image: &mut Image) {
+pub(crate) fn generate_mipmaps(image: &mut Image) {
     if image.texture_descriptor.mip_level_count > 1 {
         return;
     }

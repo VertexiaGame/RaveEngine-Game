@@ -12,6 +12,7 @@ pub struct PlayerMoveMessage {
     pub grounded: bool,
     pub yaw: f32,
     pub in_first_person: bool,
+    pub in_shift_lock: bool,
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone)]
@@ -28,6 +29,17 @@ pub struct KickMessage {
 pub struct AuthSuccessMessage {
     pub uid: i32,
     pub username: String,
+}
+
+#[derive(Message, Serialize, Deserialize, Debug, Clone)]
+pub struct AvatarAssetRequest {
+    pub key: String,
+}
+
+#[derive(Message, Serialize, Deserialize, Debug, Clone)]
+pub struct AvatarAssetUrl {
+    pub key: String,
+    pub url: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

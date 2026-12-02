@@ -51,7 +51,7 @@ pub struct StudioUiTextureIds {
 }
 
 fn load_icon_image(path: &str, images: &mut Assets<Image>) -> Handle<Image> {
-    let bytes = std::fs::read(crate::common::assets_path::resolve_asset_path(path))
+    let bytes = std::fs::read(crate::common::core::assets::resolve_asset_path(path))
         .unwrap_or_default();
     if bytes.is_empty() {
         return Handle::default();
@@ -137,7 +137,6 @@ pub fn setup_ui_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>
     if texture_icon == Handle::default() {
         texture_icon = image_icon.clone();
     }
-    // sound.png is optional (falls back to the image icon when missing).
     let mut sound_icon = load_icon_image("content/studio/icons/Items/sound.png", &mut images);
     if sound_icon == Handle::default() {
         sound_icon = image_icon.clone();

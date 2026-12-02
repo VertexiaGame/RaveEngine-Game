@@ -272,6 +272,7 @@ pub fn draw_onboarding(
                                     gravity_scale: 1.0,
                                     mass: 1.0,
                                     show_studs: true,
+                                    material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                 });
                                 bricks.push(crate::common::core::vrtx::VrtxBrick {
                                     name: "Part0".to_string(),
@@ -285,6 +286,7 @@ pub fn draw_onboarding(
                                     gravity_scale: 1.0,
                                     mass: 1.0,
                                     show_studs: true,
+                                    material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                 });
                             }
 
@@ -295,6 +297,7 @@ pub fn draw_onboarding(
                                     ssao: false,
                                     contact_shadows: false,
                                     bloom: true,
+                                    show_studs: true,
                                 },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players: crate::common::core::vrtx::VrtxPlayers::default(),
@@ -323,6 +326,7 @@ pub fn draw_onboarding(
                                         mass: 1.0,
                                     },
                                     crate::common::game::bricks::components::BrickColor { color: Color::srgb(0.22, 0.52, 0.28) },
+                                    crate::common::game::bricks::components::BrickMaterial::default(),
                                     CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
                                     Pickable::default(),
                                     Name::new("Baseplate"),

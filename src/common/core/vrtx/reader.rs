@@ -213,6 +213,14 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
 
     let show_studs = if version >= 6 { read_u8(r)? != 0 } else { true };
 
+    let material = if version >= 15 {
+        let material_byte = read_u8(r)?;
+        crate::common::game::bricks::components::BrickMaterial::from_u8(material_byte)
+            .unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic)
+    } else {
+        crate::common::game::bricks::components::BrickMaterial::SmoothPlastic
+    };
+
     Ok(VrtxBrick {
         name,
         transform,
@@ -225,6 +233,7 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
         gravity_scale,
         mass,
         show_studs,
+        material,
     })
 }
 
@@ -379,14 +388,16 @@ fn read_sound(r: &mut impl Read) -> std::io::Result<VrtxSound> {
     })
 }
 
-fn read_v1_header(r: &mut impl Read) -> std::io::Result<(Vec3, VrtxSettings, Transform, u32)> {
+fn read_v1_header(r: &mut impl Read, version: u32) -> std::io::Result<(Vec3, VrtxSettings, Transform, u32)> {
     let gravity = read_vec3(r)?;
     let mut settings_bytes = [0u8; 3];
     r.read_exact(&mut settings_bytes)?;
+    let show_studs = if version >= 16 { read_u8(r)? != 0 } else { true };
     let settings = VrtxSettings {
         ssao: settings_bytes[0] != 0,
         contact_shadows: settings_bytes[1] != 0,
         bloom: settings_bytes[2] != 0,
+        show_studs,
     };
 
     let camera_transform = Transform {
@@ -401,7 +412,7 @@ fn read_v1_header(r: &mut impl Read) -> std::io::Result<(Vec3, VrtxSettings, Tra
 
 pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
     debug!("load_from_file: Attempting to open file: {}", path);
-    let resolved = crate::common::assets_path::resolve_vrtx_path(path);
+    let resolved = crate::common::core::assets::resolve_vrtx_path(path);
     let mut file = File::open(&resolved).or_else(|_| File::open(path))?;
     let mut data = Vec::new();
     file.read_to_end(&mut data)?;
@@ -420,13 +431,14 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         }
 
         let (gravity, settings, camera_transform, count) = if version >= 1 {
-            read_v1_header(&mut reader)?
+            read_v1_header(&mut reader, version)?
         } else if version == 0 {
             let gravity = read_vec3(&mut reader)?;
             let settings = VrtxSettings {
                 ssao: false,
                 contact_shadows: false,
                 bloom: true,
+                show_studs: true,
             };
             let camera_transform =
                 Transform::from_xyz(-10.0, 10.0, -10.0).looking_at(Vec3::ZERO, Vec3::Y);

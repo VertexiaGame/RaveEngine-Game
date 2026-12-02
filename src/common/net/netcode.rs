@@ -15,7 +15,6 @@ pub fn parse_hex_key(s: &str) -> Option<[u8; 32]> {
 pub fn format_hex_key(key: &[u8; 32]) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
-//Wow okay
 pub fn netcode_private_key(cli: Option<&str>) -> [u8; 32] {
     if let Some(value) = cli {
         if let Some(key) = parse_hex_key(value) {

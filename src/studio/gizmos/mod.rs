@@ -1,0 +1,10 @@
+pub mod assets;
+pub mod components;
+pub mod outline;
+pub mod sync;
+pub use components::{GizmoAssets, ToolGizmo};
+pub(crate) use components::GizmoConfiguration;
+pub(crate) use assets::{configuration_changed, ensure_gizmo_assets};
+pub(crate) use sync::{selection_bounds, update_gizmos};
+pub use sync::sync_gizmos;
+pub use outline::draw_selection_outline;

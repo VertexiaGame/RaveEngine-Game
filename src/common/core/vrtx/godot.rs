@@ -21,7 +21,7 @@ pub(crate) enum GodotVariant {
 
 pub(crate) struct GodotParser<'a> {
     data: &'a [u8],
-    offset: usize,
+    pub(crate) offset: usize,
 }
 
 impl<'a> GodotParser<'a> {
@@ -444,7 +444,7 @@ pub(crate) fn decompress_gcpf_file(data: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(uncompressed_data)
 }
 
-fn collect_bricks_recursive(
+pub(crate) fn collect_bricks_recursive(
     nodes: &[GodotVariant],
     parent_transform: Transform,
     bricks: &mut Vec<VrtxBrick>,
@@ -461,22 +461,40 @@ fn collect_bricks_recursive(
             };
 
             let local_pos = match &data[1] {
-                GodotVariant::Vector3(v) => *v,
+                GodotVariant::Vector3(v) if v.is_finite() => *v,
                 _ => Vec3::ZERO,
             };
 
             let local_rot = match &data[2] {
-                GodotVariant::Vector3(v) => Quat::from_euler(EulerRot::YXZ, v.y, v.x, v.z),
+                GodotVariant::Vector3(v) if v.is_finite() => {
+                    Quat::from_euler(EulerRot::YXZ, v.y, v.x, v.z)
+                }
                 _ => Quat::IDENTITY,
+            };
+            let local_rot = if local_rot.is_finite() && local_rot.is_normalized() {
+                local_rot
+            } else {
+                Quat::IDENTITY
             };
 
             let local_scale = match &data[3] {
-                GodotVariant::Vector3(v) => *v,
+                GodotVariant::Vector3(v) if v.is_finite() => *v,
                 _ => Vec3::ONE,
             };
 
             let color = match &data[4] {
-                GodotVariant::Color(c) => *c,
+                GodotVariant::Color(c) => {
+                    let srgba = c.to_srgba();
+                    if srgba.red.is_finite()
+                        && srgba.green.is_finite()
+                        && srgba.blue.is_finite()
+                        && srgba.alpha.is_finite()
+                    {
+                        *c
+                    } else {
+                        Color::WHITE
+                    }
+                }
                 _ => Color::WHITE,
             };
 
@@ -520,7 +538,7 @@ fn collect_bricks_recursive(
                         crate::common::game::bricks::components::BrickShape::Block,
                     );
 
-            let is_standard_brick = data.len() >= 15
+            let is_standard_brick = data.len() >= 10
                 && match &data[0] {
                     GodotVariant::String(s) => {
                         s != "NPC"
@@ -541,24 +559,89 @@ fn collect_bricks_recursive(
                     _ => false,
                 };
 
-            let bevy_scale = if is_standard_brick {
-                local_scale / shape.base_size_studs()
+            let orientation_correction = match shape {
+                crate::common::game::bricks::components::BrickShape::Cylinder => {
+                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)
+                }
+                crate::common::game::bricks::components::BrickShape::Wedge
+                | crate::common::game::bricks::components::BrickShape::CornerWedge => {
+                    Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
+                }
+                _ => Quat::IDENTITY,
+            };
+
+            let local_rot_corrected = if is_standard_brick {
+                local_rot * orientation_correction
             } else {
-                local_scale
+                local_rot
+            };
+            let local_rot_corrected =
+                if local_rot_corrected.is_finite() && local_rot_corrected.is_normalized() {
+                    local_rot_corrected
+                } else {
+                    Quat::IDENTITY
+                };
+
+            let bevy_scale = if is_standard_brick {
+                let divided = match shape {
+                    crate::common::game::bricks::components::BrickShape::Cylinder => {
+                        Vec3::new(
+                            local_scale.y / 4.0,
+                            local_scale.x / 2.0,
+                            local_scale.z / 2.0,
+                        )
+                    }
+                    crate::common::game::bricks::components::BrickShape::Wedge
+                    | crate::common::game::bricks::components::BrickShape::CornerWedge => {
+                        Vec3::new(
+                            local_scale.z / 4.0,
+                            local_scale.y / 1.0,
+                            local_scale.x / 2.0,
+                        )
+                    }
+                    _ => local_scale / shape.base_size_studs(),
+                };
+                if divided.is_finite() {
+                    divided.max(Vec3::splat(0.01))
+                } else {
+                    Vec3::ONE
+                }
+            } else if local_scale.is_finite() {
+                local_scale.max(Vec3::splat(0.01))
+            } else {
+                Vec3::ONE
             };
 
             let local_transform = Transform {
                 translation: local_pos,
-                rotation: local_rot,
+                rotation: local_rot_corrected,
                 scale: bevy_scale,
             };
 
-            let global_translation = parent_transform.translation
-                + parent_transform
-                    .rotation
-                    .mul_vec3(local_transform.translation * 0.28);
-            let global_rotation = parent_transform.rotation * local_transform.rotation;
-            let global_scale = parent_transform.scale * local_transform.scale;
+            let scaled_offset = if parent_transform.scale.is_finite() {
+                parent_transform.scale * local_transform.translation * 0.28
+            } else {
+                local_transform.translation * 0.28
+            };
+            let scaled_offset = if scaled_offset.is_finite() {
+                scaled_offset
+            } else {
+                Vec3::ZERO
+            };
+            let global_translation =
+                parent_transform.translation + parent_transform.rotation.mul_vec3(scaled_offset);
+            let global_rotation = if (parent_transform.rotation * local_transform.rotation)
+                .is_finite()
+            {
+                parent_transform.rotation * local_transform.rotation
+            } else {
+                Quat::IDENTITY
+            };
+            let global_scale = if (parent_transform.scale * local_transform.scale).is_finite() {
+                (parent_transform.scale * local_transform.scale).max(Vec3::splat(0.01))
+            } else {
+                Vec3::ONE
+            };
 
             let global_transform = Transform {
                 translation: global_translation,
@@ -579,6 +662,7 @@ fn collect_bricks_recursive(
                     gravity_scale: 1.0,
                     mass: 1.0,
                     show_studs,
+                    material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                 });
             }
 
@@ -623,6 +707,12 @@ fn collect_bricks_recursive(
                 }
             } else {
                 data.get(9)
+            };
+            let children_var = match children_var {
+                Some(GodotVariant::Array(_)) => children_var,
+                _ => data
+                    .iter()
+                    .find(|v| matches!(v, GodotVariant::Array(_))),
             };
 
             if let Some(GodotVariant::Array(children)) = children_var {
@@ -686,6 +776,7 @@ pub(crate) fn parse_godot_vrtx(decompressed: &[u8]) -> std::io::Result<VrtxFileS
             ssao: false,
             contact_shadows: false,
             bloom: true,
+            show_studs: true,
         };
 
         let camera_transform =

@@ -25,6 +25,7 @@ struct GraphicsPreset {
     ssao: bool,
     contact_shadows: bool,
     bloom: bool,
+    taa: bool,
 }
 
 const QUALITY_PRESETS: [GraphicsPreset; 3] = [
@@ -39,30 +40,33 @@ const QUALITY_PRESETS: [GraphicsPreset; 3] = [
         ssao: false,
         contact_shadows: false,
         bloom: false,
+        taa: false,
     },
     GraphicsPreset {
         name: "Medium",
         tooltip: "Balanced quality and performance.",
         msaa: MsaaQuality::Sample2,
         shadow_quality: ShadowQuality::Medium,
-        shadow_filter: ShadowFilter::Fast,
+        shadow_filter: ShadowFilter::HighQuality,
         view_distance: ViewDistance::Medium,
         cloud_quality: CloudQuality::Medium,
         ssao: false,
         contact_shadows: false,
         bloom: true,
+        taa: false,
     },
     GraphicsPreset {
         name: "High",
-        tooltip: "Best visual quality — suited for dedicated GPUs.",
-        msaa: MsaaQuality::Sample4,
+        tooltip: "Best visual quality — TAA, 4K shadows with 4 cascades, Ultra SSAO, tuned bloom. Suited for dedicated GPUs.",
+        msaa: MsaaQuality::Off,
         shadow_quality: ShadowQuality::High,
-        shadow_filter: ShadowFilter::HighQuality,
+        shadow_filter: ShadowFilter::Temporal,
         view_distance: ViewDistance::High,
         cloud_quality: CloudQuality::High,
         ssao: true,
         contact_shadows: true,
         bloom: true,
+        taa: true,
     },
 ];
 
@@ -76,6 +80,7 @@ impl GraphicsPreset {
             && self.ssao == g.ssao
             && self.contact_shadows == g.contact_shadows
             && self.bloom == g.bloom
+            && self.taa == g.taa
     }
 
     fn apply(&self, g: &mut GraphicsSettings) {
@@ -87,6 +92,7 @@ impl GraphicsPreset {
         g.ssao = self.ssao;
         g.contact_shadows = self.contact_shadows;
         g.bloom = self.bloom;
+        g.taa = self.taa;
     }
 }
 
@@ -140,6 +146,7 @@ fn shadow_filter_label(filter: ShadowFilter) -> &'static str {
     match filter {
         ShadowFilter::Fast => "Fast (Hardware)",
         ShadowFilter::HighQuality => "High Quality",
+        ShadowFilter::Temporal => "Temporal (TAA)",
     }
 }
 
@@ -235,6 +242,15 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
             );
             ui.end_row();
         });
+    ui.checkbox(&mut graphics_settings.taa, "Temporal Anti-Aliasing (TAA)")
+        .on_hover_text(
+            "Smoothest edges and cleaner SSAO/shadows. Forces MSAA off and upgrades shadow filtering to temporal + sharpening.",
+        );
+    if graphics_settings.taa && graphics_settings.msaa != MsaaQuality::Off {
+        ui.label(muted(
+            "Note: MSAA is automatically disabled while TAA is on (they are mutually exclusive).",
+        ));
+    }
 
     section_title(ui, "Shadows");
     egui::Grid::new("settings_shadow_grid")
@@ -261,11 +277,20 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
                 ui,
                 "shadow_filter",
                 &mut graphics_settings.shadow_filter,
-                &[ShadowFilter::Fast, ShadowFilter::HighQuality],
+                &[
+                    ShadowFilter::Fast,
+                    ShadowFilter::HighQuality,
+                    ShadowFilter::Temporal,
+                ],
                 shadow_filter_label,
             );
             ui.end_row();
         });
+    if graphics_settings.taa && graphics_settings.shadow_filter != ShadowFilter::Temporal {
+        ui.label(muted(
+            "Note: TAA is on, so temporal shadow filtering is used regardless of this setting.",
+        ));
+    }
 
     section_title(ui, "World Detail");
     egui::Grid::new("settings_world_grid")
@@ -303,11 +328,11 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         &mut graphics_settings.ssao,
         "Screen Space Ambient Occlusion (SSAO)",
     )
-    .on_hover_text("Depth shading where surfaces meet.");
+    .on_hover_text("Depth shading where surfaces meet. High tier uses Ultra quality.");
     ui.checkbox(&mut graphics_settings.contact_shadows, "Contact Shadows")
-        .on_hover_text("Tight shadows where objects touch surfaces.");
+        .on_hover_text("Tight shadows where objects touch surfaces. High tier uses 32-step rays.");
     ui.checkbox(&mut graphics_settings.bloom, "Bloom")
-        .on_hover_text("Soft glow around bright areas.");
+        .on_hover_text("Soft glow around bright areas. High tier uses a stronger tuned preset.");
 
     ui.add_space(8.0);
     ui.label(muted(

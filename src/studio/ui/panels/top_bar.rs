@@ -121,6 +121,7 @@ pub fn draw_top_bar(
     file_dialog_state: &crate::studio::ui::resources::FileDialogState,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
+    brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     workspace_studs: &mut ResMut<crate::common::game::bricks::WorkspaceShowStuds>,
     show_audio: &mut ResMut<crate::studio::sound_icons::StudioShowAudio>,
@@ -143,8 +144,27 @@ pub fn draw_top_bar(
     copied_buffer: &mut ResMut<crate::studio::ui::CopiedEntityBuffer>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
-    is_logged_in: bool,
+    auth_creds: Option<crate::studio::auth::StoredCredentials>,
+    avatar_texture: Option<egui::TextureId>,
+    publish_window: &mut crate::studio::publish::PublishWindow,
+    layout: &mut crate::studio::ui::layout::StudioLayout,
 ) {
+    let is_logged_in = auth_creds.is_some();
+    let playtest_ukey = auth_creds
+        .as_ref()
+        .map(|c| c.ukey.clone())
+        .filter(|ukey| !ukey.is_empty())
+        .unwrap_or_else(|| "studio_play_local_key".to_string());
+    let playtest_identity = auth_creds
+        .as_ref()
+        .filter(|c| !c.ukey.is_empty())
+        .map(|c| crate::common::net::auth::PlaytestIdentity {
+            ukey: c.ukey.clone(),
+            uid: c.uid,
+            username: c.username.clone(),
+        })
+        .unwrap_or_default();
+    let auth_username = auth_creds.as_ref().map(|c| c.username.clone()).unwrap_or_default();
     ui.style_mut().interaction.selectable_labels = false;
 
     egui::Frame::NONE
@@ -209,6 +229,7 @@ pub fn draw_top_bar(
                                         gravity_scale,
                                         mass,
                                         show_studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
+                                        material: brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
                                     });
                                 }
                             }
@@ -383,6 +404,7 @@ pub fn draw_top_bar(
                                     ssao: graphics_settings.ssao,
                                     contact_shadows: graphics_settings.contact_shadows,
                                     bloom: graphics_settings.bloom,
+                                    show_studs: workspace_studs.enabled,
                                 },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players,
@@ -422,6 +444,21 @@ pub fn draw_top_bar(
                                 }
                             });
                             ui.close_menu();
+                        }
+                        ui.separator();
+                        let publish_res = ui.add_enabled(is_logged_in, egui::Button::new("Publish to VERTEXIA")).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
+                        if publish_res.clicked() {
+                            if is_logged_in {
+                                if publish_window.title.trim().is_empty() && !onboarding_data.name.trim().is_empty() {
+                                    publish_window.title = onboarding_data.name.clone();
+                                }
+                                publish_window.open = true;
+                                publish_window.status = None;
+                                if publish_window.editing_game_id.is_none() {
+                                    publish_window.show_create_form = false;
+                                }
+                                ui.close_menu();
+                            }
                         }
                     });
                     is_hovered = file_button_res.response.hovered();
@@ -475,10 +512,11 @@ pub fn draw_top_bar(
                                     copied_buffer.physics = phys_opt.cloned();
                                     copied_buffer.show_studs = studs_query.get(primary).map(|s| s.enabled).unwrap_or(true);
                                     copied_buffer.color = brick_colors.get(primary).ok().map(|bc| bc.color);
+                                    copied_buffer.brick_material = brick_materials.get(primary).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic);
                                 }
                             }
                             for entity in selection.entities.drain(..).collect::<Vec<_>>() {
-                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, mesh_assets, sound_assets) {
+                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
                                     history.push_command(crate::studio::tools::UndoCommand::Delete { entity, data });
                                 }
                                 commands.entity(entity).try_despawn();
@@ -505,6 +543,7 @@ pub fn draw_top_bar(
                                     copied_buffer.physics = phys_opt.cloned();
                                     copied_buffer.show_studs = studs_query.get(primary).map(|s| s.enabled).unwrap_or(true);
                                     copied_buffer.color = brick_colors.get(primary).ok().map(|bc| bc.color);
+                                    copied_buffer.brick_material = brick_materials.get(primary).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic);
                                 }
                             }
                             ui.close_menu();
@@ -531,6 +570,7 @@ pub fn draw_top_bar(
                                         crate::common::game::bricks::components::BrickShapeComponent { shape: copied_buffer.shape },
                                         crate::common::game::bricks::components::BrickStuds { enabled: copied_buffer.show_studs },
                                         crate::common::game::bricks::components::BrickColor { color: copied_buffer.color.unwrap_or(Color::srgb(0.84, 0.24, 0.16)) },
+                                        copied_buffer.brick_material,
                                     ));
                                 }
                                 if let Some(phys) = copied_buffer.physics {
@@ -553,6 +593,7 @@ pub fn draw_top_bar(
                                     physics: copied_buffer.physics.clone(),
                                     studs: copied_buffer.show_studs,
                                     color: copied_buffer.color,
+                                    material: copied_buffer.brick_material,
                                 };
                                 history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: new_entity, data });
                                 selection.entity = Some(new_entity);
@@ -567,8 +608,7 @@ pub fn draw_top_bar(
                             let to_duplicate: Vec<Entity> = selection.entities.clone();
                             let mut new_entities = Vec::new();
                             for entity in to_duplicate {
-                                if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, mesh_assets, sound_assets) {
-                                    data.transform.translation += Vec3::new(2.0 * 0.28, 0.0, 2.0 * 0.28);
+                                if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
                                     let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &data);
                                     history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: new_entity, data });
                                     new_entities.push(new_entity);
@@ -585,7 +625,7 @@ pub fn draw_top_bar(
                         }
                         if ui.add_enabled(has_selection, egui::Button::new("Delete  Del")).clicked() {
                             for entity in selection.entities.drain(..).collect::<Vec<_>>() {
-                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, mesh_assets, sound_assets) {
+                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
                                     history.push_command(crate::studio::tools::UndoCommand::Delete { entity, data });
                                 }
                                 commands.entity(entity).try_despawn();
@@ -690,18 +730,13 @@ pub fn draw_top_bar(
                                 standard_material: None,
                                 studs_material: Some(MeshMaterial3d(studs_materials.add(ExtendedMaterial {
                                     base: StandardMaterial { base_color: Color::srgb(0.84, 0.24, 0.16), perceptual_roughness: BRICK_PERCEPTUAL_ROUGHNESS, reflectance: BRICK_REFLECTANCE, metallic: BRICK_METALLIC, ..default() },
-                                    extension: crate::common::game::bricks::studs::StudsExtension {
-                                        stud_texture: studs_assets.stud.clone(),
-                                        stud_ambient_texture: studs_assets.stud_ambient.clone(),
-                                        stud_height_texture: studs_assets.stud_height.clone(),
-                                        inlet_ambient_texture: studs_assets.inlet_ambient.clone(),
-                                        inlet_height_texture: studs_assets.inlet_height.clone(),
-                                    },
+                                    extension: crate::common::game::bricks::studs::StudsExtension::from_assets(studs_assets, crate::common::game::bricks::studs_style_for_shape(shape)),
                                 }))),
                                 parent: None,
                                 physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
                                 studs: workspace_studs.enabled,
                                 color: None,
+                                material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                             };
                             history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: new_entity, data });
                             ui.close_menu();
@@ -751,18 +786,13 @@ pub fn draw_top_bar(
                                 standard_material: None,
                                 studs_material: Some(MeshMaterial3d(studs_materials.add(ExtendedMaterial {
                                     base: StandardMaterial { base_color: Color::srgb(0.84, 0.24, 0.16), perceptual_roughness: BRICK_PERCEPTUAL_ROUGHNESS, reflectance: BRICK_REFLECTANCE, metallic: BRICK_METALLIC, ..default() },
-                                    extension: crate::common::game::bricks::studs::StudsExtension {
-                                        stud_texture: studs_assets.stud.clone(),
-                                        stud_ambient_texture: studs_assets.stud_ambient.clone(),
-                                        stud_height_texture: studs_assets.stud_height.clone(),
-                                        inlet_ambient_texture: studs_assets.inlet_ambient.clone(),
-                                        inlet_height_texture: studs_assets.inlet_height.clone(),
-                                    },
+                                    extension: crate::common::game::bricks::studs::StudsExtension::from_assets(studs_assets, crate::common::game::bricks::studs_style_for_shape(shape)),
                                 }))),
                                 parent: None,
                                 physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
                                 studs: workspace_studs.enabled,
                                 color: None,
+                                material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                             };
                             history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: new_entity, data });
                             ui.close_menu();
@@ -937,10 +967,7 @@ pub fn draw_top_bar(
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Toggle Output").clicked() {
-                            crate::scripting::output::push(crate::scripting::output::OutputLevel::Info, "View", None, "Output panel toggled".to_string(), None);
-                            ui.close_menu();
-                        }
+                        layout.view_menu(ui);
                     });
                     is_view_hovered_flag = view_button_res.response.hovered();
                 });
@@ -989,7 +1016,7 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, mesh_assets, sound_assets) {
+                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
                                         backup_bricks.push(data);
                                     }
                                     commands.entity(entity).despawn();
@@ -1070,7 +1097,7 @@ pub fn draw_top_bar(
                             let state = crate::common::core::vrtx::VrtxFileState {
                                 version: crate::common::core::vrtx::FORMAT_VERSION,
                                 gravity: Vec3::new(0.0, -186.9 * 0.28, 0.0),
-                                settings: crate::common::core::vrtx::VrtxSettings { ssao: graphics_settings.ssao, contact_shadows: graphics_settings.contact_shadows, bloom: graphics_settings.bloom },
+                                settings: crate::common::core::vrtx::VrtxSettings { ssao: graphics_settings.ssao, contact_shadows: graphics_settings.contact_shadows, bloom: graphics_settings.bloom, show_studs: workspace_studs.enabled },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players,
                                 camera_transform: Transform::IDENTITY,
@@ -1078,7 +1105,7 @@ pub fn draw_top_bar(
                                     let mut current_color = Color::Srgba(Srgba::new(0.84, 0.24, 0.16, 1.0));
                                     if let Some(ref studs_material_handle) = b.studs_material { if let Some(mat) = studs_materials.get(&studs_material_handle.0) { current_color = mat.base.base_color; } } else if let Some(ref mat_handle) = b.standard_material { if let Some(mat) = materials.get(&mat_handle.0) { current_color = mat.base.base_color; } }
                                     let (physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass) = if let Some(phys) = b.physics { (phys.enabled, phys.bounciness, phys.player_can_collide, phys.friction, phys.gravity_scale, phys.mass) } else { (true, 0.3, true, 0.3, 1.0, 1.0) };
-                                    crate::common::core::vrtx::VrtxBrick { name: b.name.clone(), transform: b.transform, shape: b.shape, color: current_color, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass, show_studs: b.studs }
+                                    crate::common::core::vrtx::VrtxBrick { name: b.name.clone(), transform: b.transform, shape: b.shape, color: current_color, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass, show_studs: b.studs, material: b.material }
                                 }).collect(),
                                 scripts: playtest_backup.scripts.clone(),
                                 images: playtest_backup.images.clone(),
@@ -1091,16 +1118,16 @@ pub fn draw_top_bar(
                                 let playtest_port = crate::app::server::bootstrap::pick_free_playtest_port();
                                 let playtest_key: [u8; 32] = rand::random();
                                 let playtest_protocol_id: u64 = rand::random();
-                                let server_app = crate::app::server::bootstrap::RaveServerApp::new(crate::app::server::config::ServerAppConfig { port: playtest_port, map_path: temp_map_path, bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), netcode_key: playtest_key, protocol_id: playtest_protocol_id, allow_unauthenticated: true });
+                                let server_app = crate::app::server::bootstrap::RaveServerApp::new(crate::app::server::config::ServerAppConfig { port: playtest_port, map_path: temp_map_path, bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), netcode_key: playtest_key, protocol_id: playtest_protocol_id, allow_unauthenticated: true, playtest_identity: playtest_identity.clone() });
                                 std::thread::spawn(move || { server_app.run(); });
                                 std::thread::sleep(std::time::Duration::from_millis(100));
                                 let server_addr = std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), playtest_port);
                                 let client_id = rand::random::<u64>();
                                 commands.insert_resource(crate::client::LocalClientId(client_id));
-                                commands.insert_resource(crate::client::ClientUkey("studio_play_local_key".to_string()));
+                                commands.insert_resource(crate::client::ClientUkey(playtest_ukey.clone()));
                                 let auth = lightyear::prelude::Authentication::Manual { server_addr, client_id, private_key: playtest_key, protocol_id: playtest_protocol_id };
                                 let netcode_config = lightyear::prelude::client::NetcodeConfig { client_timeout_secs: 15, ..default() };
-                                let client_entity = commands.spawn((lightyear::prelude::client::Client::default(), lightyear::prelude::UdpIo::default(), lightyear::prelude::client::NetcodeClient::new(auth, netcode_config).unwrap(), lightyear::prelude::LocalAddr(std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 0)), lightyear::prelude::PeerAddr(server_addr), crate::studio::ui::resources::InEditorPlaytestClient)).id();
+                                let client_entity = commands.spawn((lightyear::prelude::client::Client::default(), lightyear::prelude::Transport::new(lightyear::prelude::PriorityConfig::default()), lightyear::prelude::UdpIo::default(), lightyear::prelude::client::NetcodeClient::new(auth, netcode_config).unwrap(), lightyear::prelude::LocalAddr(std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 0)), lightyear::prelude::PeerAddr(server_addr), crate::studio::ui::resources::InEditorPlaytestClient)).id();
                                 commands.trigger(lightyear::prelude::client::Connect { entity: client_entity });
                             }
                             ui.close_menu();
@@ -1196,6 +1223,24 @@ pub fn draw_top_bar(
                             .color(egui::Color32::from_rgb(100, 100, 100))
                             .size(13.0)
                     );
+                    if is_logged_in && !auth_username.is_empty() {
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new(&auth_username)
+                                .color(egui::Color32::from_rgb(40, 40, 40))
+                                .size(13.0)
+                                .strong(),
+                        );
+                        if let Some(tex) = avatar_texture {
+                            ui.add(egui::Image::new((tex, egui::vec2(24.0, 24.0))).corner_radius(4.0));
+                        } else {
+                            ui.label(
+                                egui::RichText::new("⬤")
+                                    .color(egui::Color32::from_rgb(116, 35, 203))
+                                    .size(16.0),
+                            );
+                        }
+                    }
                 });
             });
         });
@@ -1402,18 +1447,13 @@ pub fn draw_top_bar(
                                                     reflectance: 0.1,
                                                     ..default()
                                                 },
-                                                extension: crate::common::game::bricks::studs::StudsExtension {
-                                                    stud_texture: studs_assets.stud.clone(),
-                                                    stud_ambient_texture: studs_assets.stud_ambient.clone(),
-                                                    stud_height_texture: studs_assets.stud_height.clone(),
-                                                    inlet_ambient_texture: studs_assets.inlet_ambient.clone(),
-                                                    inlet_height_texture: studs_assets.inlet_height.clone(),
-                                                },
+                                                extension: crate::common::game::bricks::studs::StudsExtension::from_assets(studs_assets, crate::common::game::bricks::studs_style_for_shape(shape)),
                                             }))),
                                             parent: None,
                                             physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
                                             studs: workspace_studs.enabled,
                                             color: None,
+                                            material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                         };
 
                                         history.push_command(crate::studio::tools::UndoCommand::Spawn {
@@ -1872,7 +1912,7 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, mesh_assets, sound_assets) {
+                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
                                         backup_bricks.push(data);
                                     }
                                     commands.entity(entity).despawn();
@@ -2032,6 +2072,7 @@ pub fn draw_top_bar(
                                     ssao: graphics_settings.ssao,
                                     contact_shadows: graphics_settings.contact_shadows,
                                     bloom: graphics_settings.bloom,
+                                    show_studs: workspace_studs.enabled,
                                 },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players,
@@ -2064,6 +2105,7 @@ pub fn draw_top_bar(
                                         gravity_scale,
                                         mass,
                                         show_studs: b.studs,
+                                        material: b.material,
                                     }
                                 }).collect(),
                                 scripts: playtest_backup.scripts.clone(),
@@ -2088,6 +2130,7 @@ pub fn draw_top_bar(
                                         netcode_key: playtest_key,
                                         protocol_id: playtest_protocol_id,
                                         allow_unauthenticated: true,
+                                        playtest_identity: playtest_identity.clone(),
                                     }
                                 );
                                 std::thread::spawn(move || {
@@ -2103,7 +2146,7 @@ pub fn draw_top_bar(
                                 let client_id = rand::random::<u64>();
 
                                 commands.insert_resource(crate::client::LocalClientId(client_id));
-                                commands.insert_resource(crate::client::ClientUkey("studio_play_local_key".to_string()));
+                                commands.insert_resource(crate::client::ClientUkey(playtest_ukey.clone()));
 
                                 let auth = lightyear::prelude::Authentication::Manual {
                                     server_addr,
@@ -2119,6 +2162,7 @@ pub fn draw_top_bar(
 
                                 let client_entity = commands.spawn((
                                     lightyear::prelude::client::Client::default(),
+                                    lightyear::prelude::Transport::new(lightyear::prelude::PriorityConfig::default()),
                                     lightyear::prelude::UdpIo::default(),
                                     lightyear::prelude::client::NetcodeClient::new(auth, netcode_config).unwrap(),
                                     lightyear::prelude::LocalAddr(std::net::SocketAddr::new(

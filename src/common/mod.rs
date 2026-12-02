@@ -1,7 +1,7 @@
-pub mod assets_path;
 pub mod core;
 pub mod game;
 pub mod net;
+pub use core::assets as assets_path;
 
 use bevy::prelude::*;
 

@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
 const ASSET_WORKERS: usize = 4;
 const ASSET_QUEUE_CAP: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AssetKind {
     Image,
     Mesh,
@@ -20,7 +21,8 @@ struct AssetWorkers {
 
 impl AssetWorkers {
     fn start() -> Self {
-        let (job_tx, job_rx) = crossbeam_channel::bounded::<(u32, AssetKind, Option<String>)>(ASSET_QUEUE_CAP);
+        let (job_tx, job_rx) =
+            crossbeam_channel::bounded::<(u32, AssetKind, Option<String>)>(ASSET_QUEUE_CAP);
         let (res_tx, res_rx) =
             crossbeam_channel::bounded::<(u32, AssetKind, Result<Vec<u8>, String>)>(
                 ASSET_QUEUE_CAP,
@@ -100,7 +102,10 @@ fn fetch_texture_bytes(asset_id: u32, user_ukey: Option<&str>) -> Result<Vec<u8>
 }
 
 #[derive(Resource, Default)]
-pub struct AssetFetchPool(Option<std::sync::Arc<AssetWorkers>>);
+pub struct AssetFetchPool(
+    Option<std::sync::Arc<AssetWorkers>>,
+    std::sync::Mutex<HashMap<(u32, AssetKind), (u32, Instant)>>,
+);
 
 impl AssetFetchPool {
     pub fn ensure_started(&mut self) {
@@ -113,25 +118,67 @@ impl AssetFetchPool {
         self.submit_kind(asset_id, AssetKind::Image, user_ukey)
     }
 
-    pub fn submit_kind(
-        &self,
-        asset_id: u32,
-        kind: AssetKind,
-        user_ukey: Option<String>,
-    ) -> bool {
+    pub fn submit_kind(&self, asset_id: u32, kind: AssetKind, user_ukey: Option<String>) -> bool {
+        if self
+            .1
+            .lock()
+            .unwrap()
+            .get(&(asset_id, kind))
+            .is_some_and(|(_, until)| *until > Instant::now())
+        {
+            return false;
+        }
         match &self.0 {
             Some(workers) => workers.tx.try_send((asset_id, kind, user_ukey)).is_ok(),
             None => false,
         }
     }
 
+    pub fn record_failure(&self, asset_id: u32, kind: AssetKind) {
+        let mut retries = self.1.lock().unwrap();
+        let attempts = retries
+            .get(&(asset_id, kind))
+            .map_or(1, |(n, _)| n.saturating_add(1));
+        let delay = Duration::from_secs((1u64 << attempts.min(6)).min(60));
+        retries.insert((asset_id, kind), (attempts, Instant::now() + delay));
+    }
+
+    pub fn clear_failure(&self, asset_id: u32, kind: AssetKind) {
+        self.1.lock().unwrap().remove(&(asset_id, kind));
+    }
+
     pub fn drain_results(&self) -> Vec<(u32, AssetKind, Result<Vec<u8>, String>)> {
         match &self.0 {
             Some(workers) => {
                 let rx = workers.rx.lock().unwrap();
-                rx.try_iter().collect()
+                let results: Vec<_> = rx.try_iter().collect();
+                for (id, kind, result) in &results {
+                    if result.is_err() {
+                        self.record_failure(*id, *kind);
+                    } else if !matches!(kind, AssetKind::Mesh | AssetKind::MeshTexture) {
+                        self.clear_failure(*id, *kind);
+                    }
+                }
+                results
             }
             None => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_are_throttled_by_asset_and_kind() {
+        let pool = AssetFetchPool::default();
+        pool.record_failure(7, AssetKind::Mesh);
+        let retries = pool.1.lock().unwrap();
+        assert!(retries[&(7, AssetKind::Mesh)].1 > Instant::now());
+        assert!(!retries.contains_key(&(7, AssetKind::MeshTexture)));
+        drop(retries);
+        pool.clear_failure(7, AssetKind::Mesh);
+        assert!(pool.1.lock().unwrap().is_empty());
     }
 }

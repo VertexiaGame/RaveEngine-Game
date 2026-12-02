@@ -40,9 +40,27 @@ pub enum ShadowQuality {
 impl ShadowQuality {
     pub fn shadow_map_size(self) -> usize {
         match self {
-            ShadowQuality::Off | ShadowQuality::Low => 512,
-            ShadowQuality::Medium => 1024,
-            ShadowQuality::High => 2048,
+            ShadowQuality::Off => 512,
+            ShadowQuality::Low => 1024,
+            ShadowQuality::Medium => 2048,
+            ShadowQuality::High => 4096,
+        }
+    }
+
+    pub fn cascade_count(self) -> usize {
+        match self {
+            ShadowQuality::Off => 1,
+            ShadowQuality::Low => 2,
+            ShadowQuality::Medium => 3,
+            ShadowQuality::High => 4,
+        }
+    }
+
+    pub fn shadow_bias(self) -> (f32, f32) {
+        match self {
+            ShadowQuality::Off | ShadowQuality::Low => (0.03, 1.0),
+            ShadowQuality::Medium => (0.02, 0.6),
+            ShadowQuality::High => (0.015, 0.4),
         }
     }
 }
@@ -75,6 +93,7 @@ impl ShadowCascades {
 pub enum ShadowFilter {
     Fast,
     HighQuality,
+    Temporal,
 }
 
 impl ShadowFilter {
@@ -82,6 +101,7 @@ impl ShadowFilter {
         match self {
             ShadowFilter::Fast => bevy::light::ShadowFilteringMethod::Hardware2x2,
             ShadowFilter::HighQuality => bevy::light::ShadowFilteringMethod::Gaussian,
+            ShadowFilter::Temporal => bevy::light::ShadowFilteringMethod::Temporal,
         }
     }
 }
@@ -127,12 +147,186 @@ pub struct GraphicsSettings {
     pub ssao: bool,
     pub contact_shadows: bool,
     pub bloom: bool,
+    pub taa: bool,
     pub msaa: MsaaQuality,
     pub shadow_quality: ShadowQuality,
     pub shadow_filter: ShadowFilter,
     pub vsync: VsyncMode,
     pub cloud_quality: CloudQuality,
     pub view_distance: ViewDistance,
+}
+
+impl GraphicsSettings {
+    pub fn effective_msaa(&self) -> Msaa {
+        if self.taa {
+            Msaa::Off
+        } else {
+            self.msaa.to_msaa()
+        }
+    }
+
+    pub fn effective_shadow_filter(&self) -> bevy::light::ShadowFilteringMethod {
+        if self.taa {
+            bevy::light::ShadowFilteringMethod::Temporal
+        } else {
+            self.shadow_filter.method()
+        }
+    }
+
+    pub fn fxaa_enabled(&self) -> bool {
+        !self.taa && self.msaa == MsaaQuality::Off
+    }
+
+    pub fn sharpening_enabled(&self) -> bool {
+        self.taa
+    }
+
+    pub fn ssao_quality(
+        &self,
+    ) -> bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel {
+        match self.shadow_quality {
+            ShadowQuality::High => {
+                bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::Ultra
+            }
+            ShadowQuality::Medium => {
+                bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::High
+            }
+            _ => bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+        }
+    }
+
+    pub fn bloom_settings(&self) -> bevy::post_process::bloom::Bloom {
+        use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+        if self.shadow_quality == ShadowQuality::High {
+            Bloom {
+                intensity: 0.28,
+                low_frequency_boost: 0.75,
+                low_frequency_boost_curvature: 0.95,
+                high_pass_frequency: 1.0,
+                prefilter: BloomPrefilter {
+                    threshold: 0.55,
+                    threshold_softness: 0.45,
+                },
+                composite_mode: BloomCompositeMode::Additive,
+                max_mip_dimension: 512,
+                scale: Vec2::ONE,
+            }
+        } else {
+            Bloom {
+                intensity: 0.18,
+                low_frequency_boost: 0.6,
+                low_frequency_boost_curvature: 0.9,
+                high_pass_frequency: 1.0,
+                prefilter: BloomPrefilter {
+                    threshold: 0.8,
+                    threshold_softness: 0.5,
+                },
+                composite_mode: BloomCompositeMode::Additive,
+                max_mip_dimension: 512,
+                scale: Vec2::ONE,
+            }
+        }
+    }
+
+    pub fn contact_shadow_settings(&self) -> bevy::pbr::ContactShadows {
+        if self.shadow_quality == ShadowQuality::High {
+            bevy::pbr::ContactShadows {
+                linear_steps: 32,
+                thickness: 0.06,
+                length: 0.5,
+            }
+        } else {
+            bevy::pbr::ContactShadows::default()
+        }
+    }
+
+    pub fn cascade_config(&self) -> bevy::light::CascadeShadowConfig {
+        use bevy::light::CascadeShadowConfigBuilder;
+        match self.shadow_quality {
+            ShadowQuality::High => CascadeShadowConfigBuilder {
+                num_cascades: 4,
+                minimum_distance: 0.1,
+                maximum_distance: 300.0,
+                first_cascade_far_bound: 10.0,
+                overlap_proportion: 0.15,
+            }
+            .build(),
+            ShadowQuality::Medium => CascadeShadowConfigBuilder {
+                num_cascades: 3,
+                minimum_distance: 0.1,
+                maximum_distance: 200.0,
+                first_cascade_far_bound: 12.0,
+                overlap_proportion: 0.2,
+            }
+            .build(),
+            ShadowQuality::Low => CascadeShadowConfigBuilder {
+                num_cascades: 2,
+                minimum_distance: 0.3,
+                maximum_distance: 120.0,
+                first_cascade_far_bound: 12.0,
+                overlap_proportion: 0.25,
+            }
+            .build(),
+            ShadowQuality::Off => CascadeShadowConfigBuilder {
+                num_cascades: 1,
+                minimum_distance: 0.3,
+                maximum_distance: 60.0,
+                first_cascade_far_bound: 60.0,
+                overlap_proportion: 0.2,
+            }
+            .build(),
+        }
+    }
+}
+
+pub fn shadows_disabled_by_env() -> bool {
+    for key in ["VERTIGO_NO_SHADOWS", "VERTIGO_DISABLE_SHADOWS"] {
+        if let Ok(value) = std::env::var(key) {
+            let normalized = value.trim().to_lowercase();
+            if matches!(normalized.as_str(), "1" | "true" | "yes" | "on") {
+                return true;
+            }
+        }
+    }
+    std::env::args().any(|arg| arg == "--no-shadows" || arg == "--disable-shadows")
+}
+
+pub fn msaa_disabled_by_env() -> bool {
+    for key in ["VERTIGO_NO_MSAA", "VERTIGO_DISABLE_MSAA"] {
+        if let Ok(value) = std::env::var(key) {
+            let normalized = value.trim().to_lowercase();
+            if matches!(normalized.as_str(), "1" | "true" | "yes" | "on") {
+                return true;
+            }
+        }
+    }
+    std::env::args().any(|arg| arg == "--no-msaa" || arg == "--disable-msaa")
+}
+
+pub fn continuous_update_forced_by_env() -> bool {
+    for key in ["VERTIGO_FORCE_CONTINUOUS", "VERTIGO_BENCH"] {
+        if let Ok(value) = std::env::var(key) {
+            let normalized = value.trim().to_lowercase();
+            if matches!(normalized.as_str(), "1" | "true" | "yes" | "on") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn gpu_culling_forced_by_env() -> bool {
+    std::env::var("VERTIGO_FORCE_GPU_CULLING").is_ok_and(|value| {
+        let normalized = value.trim().to_lowercase();
+        matches!(normalized.as_str(), "1" | "true" | "yes" | "on")
+    })
+}
+
+pub fn indirect_drawing_disabled_by_env() -> bool {
+    std::env::var("VERTIGO_NO_INDIRECT").is_ok_and(|value| {
+        let normalized = value.trim().to_lowercase();
+        matches!(normalized.as_str(), "1" | "true" | "yes" | "on")
+    })
 }
 
 impl Default for GraphicsSettings {
@@ -142,13 +336,24 @@ impl Default for GraphicsSettings {
         } else {
             CloudQuality::Medium
         };
+        let shadow_quality = if shadows_disabled_by_env() {
+            ShadowQuality::Off
+        } else {
+            ShadowQuality::Medium
+        };
+        let msaa = if msaa_disabled_by_env() {
+            MsaaQuality::Off
+        } else {
+            MsaaQuality::Sample2
+        };
         Self {
             ssao: false,
             contact_shadows: false,
             bloom: false,
-            msaa: MsaaQuality::Sample2,
-            shadow_quality: ShadowQuality::Medium,
-            shadow_filter: ShadowFilter::Fast,
+            taa: false,
+            msaa,
+            shadow_quality,
+            shadow_filter: ShadowFilter::HighQuality,
             vsync: VsyncMode::On,
             cloud_quality,
             view_distance: ViewDistance::Medium,
@@ -170,48 +375,344 @@ impl Plugin for PerformancePlugin {
     }
 }
 
+fn bloom_matches(
+    a: &bevy::post_process::bloom::Bloom,
+    b: &bevy::post_process::bloom::Bloom,
+) -> bool {
+    a.intensity == b.intensity
+        && a.low_frequency_boost == b.low_frequency_boost
+        && a.low_frequency_boost_curvature == b.low_frequency_boost_curvature
+        && a.high_pass_frequency == b.high_pass_frequency
+        && a.prefilter.threshold == b.prefilter.threshold
+        && a.prefilter.threshold_softness == b.prefilter.threshold_softness
+        && a.composite_mode == b.composite_mode
+        && a.max_mip_dimension == b.max_mip_dimension
+        && a.scale == b.scale
+}
+
 pub fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
     mut commands: Commands,
-    mut cameras: Query<&mut Msaa, With<Camera>>,
-    missing_msaa: Query<Entity, (With<Camera>, Without<Msaa>)>,
-    mut shadow_filter_methods: Query<&mut bevy::light::ShadowFilteringMethod, With<Camera3d>>,
+    main_cameras: Query<
+        (
+            Entity,
+            &Camera,
+            Option<&Msaa>,
+            Option<&bevy::light::ShadowFilteringMethod>,
+            Option<&bevy::post_process::bloom::Bloom>,
+            Option<&bevy::pbr::ScreenSpaceAmbientOcclusion>,
+            Option<&bevy::pbr::ContactShadows>,
+            Option<&bevy::anti_alias::taa::TemporalAntiAliasing>,
+            Option<&bevy::anti_alias::fxaa::Fxaa>,
+            Option<&bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening>,
+            Option<&bevy::camera::visibility::RenderLayers>,
+        ),
+        With<Camera3d>,
+    >,
+    prepass_cameras: Query<
+        (
+            Entity,
+            &Camera,
+            Option<&bevy::core_pipeline::prepass::DepthPrepass>,
+            Option<&bevy::core_pipeline::prepass::NormalPrepass>,
+            Option<&bevy::core_pipeline::prepass::MotionVectorPrepass>,
+            Option<&bevy::render::camera::TemporalJitter>,
+            Option<&bevy::render::camera::MipBias>,
+            Option<&bevy::camera::visibility::RenderLayers>,
+            Option<&bevy::render::occlusion_culling::OcclusionCulling>,
+        ),
+        With<Camera3d>,
+    >,
+    other_cameras: Query<(Entity, &Camera, Option<&Msaa>), (With<Camera>, Without<Camera3d>)>,
     mut directional_light_shadow_map: ResMut<bevy::light::DirectionalLightShadowMap>,
-    mut directional_lights: Query<&mut bevy::light::DirectionalLight>,
+    mut directional_lights: Query<(
+        Option<&mut bevy::light::CascadeShadowConfig>,
+        &mut bevy::light::DirectionalLight,
+    )>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut lighting_config: Option<ResMut<crate::client::sky::LightingConfig>>,
+    lighting_config: Option<ResMut<crate::client::sky::LightingConfig>>,
+    mut prev_applied: Local<Option<(ShadowQuality, VsyncMode)>>,
 ) {
-    let target_msaa = settings.msaa.to_msaa();
-    for mut camera_msaa in &mut cameras {
-        if *camera_msaa != target_msaa {
-            *camera_msaa = target_msaa;
-        }
+    let desired_size = settings.shadow_quality.shadow_map_size();
+    if directional_light_shadow_map.size != desired_size {
+        directional_light_shadow_map.size = desired_size;
     }
-    for entity in &missing_msaa {
-        commands.entity(entity).insert(target_msaa);
-    }
-    if settings.is_changed() {
-        let shadow_filtering = settings.shadow_filter.method();
-        for mut filtering in &mut shadow_filter_methods {
-            *filtering = shadow_filtering;
-        }
-        directional_light_shadow_map.size = settings.shadow_quality.shadow_map_size();
 
+    let effective_filter = settings.effective_shadow_filter();
+    let effective_msaa = settings.effective_msaa();
+    let want_bloom = settings.bloom;
+    let want_ssao = settings.ssao;
+    let want_contact = settings.contact_shadows;
+    let want_taa = settings.taa;
+    let want_fxaa = settings.fxaa_enabled();
+    let want_cas = settings.sharpening_enabled();
+    let desired_bloom = settings.bloom_settings();
+    let desired_ssao_quality = settings.ssao_quality();
+    let desired_contact = settings.contact_shadow_settings();
+    let desired_cascade = settings.cascade_config();
+    let (desired_depth_bias, desired_normal_bias) = settings.shadow_quality.shadow_bias();
+
+    for (
+        entity,
+        camera,
+        msaa_opt,
+        filter_opt,
+        bloom_opt,
+        ssao_opt,
+        contact_opt,
+        taa_opt,
+        fxaa_opt,
+        cas_opt,
+        render_layers_opt,
+    ) in &main_cameras
+    {
+        let is_main = camera.order == 0 && render_layers_opt.is_none();
+        if !is_main {
+            if msaa_opt.map(|m| *m != effective_msaa).unwrap_or(true) {
+                commands.entity(entity).insert(effective_msaa);
+            }
+            if want_bloom {
+                commands.entity(entity).insert(bevy::camera::Hdr);
+            }
+            continue;
+        }
+
+        if msaa_opt.map(|m| *m != effective_msaa).unwrap_or(true) {
+            commands.entity(entity).insert(effective_msaa);
+        }
+        if filter_opt.map(|f| *f != effective_filter).unwrap_or(true) {
+            commands.entity(entity).insert(effective_filter);
+        }
+
+        if want_bloom {
+            let needs_insert = match bloom_opt {
+                None => true,
+                Some(current) => !bloom_matches(current, &desired_bloom),
+            };
+            if needs_insert {
+                info!(
+                    "Graphics: bloom enabled (intensity {:.2})",
+                    desired_bloom.intensity
+                );
+                commands
+                    .entity(entity)
+                    .insert((bevy::camera::Hdr, desired_bloom.clone()));
+            }
+        } else if bloom_opt.is_some() {
+            info!("Graphics: bloom disabled");
+            commands.entity(entity).remove::<bevy::post_process::bloom::Bloom>();
+        }
+
+        if want_ssao {
+            let needs_insert = match ssao_opt {
+                None => true,
+                Some(current) => current.quality_level != desired_ssao_quality,
+            };
+            if needs_insert {
+                commands.entity(entity).insert(
+                    bevy::pbr::ScreenSpaceAmbientOcclusion {
+                        quality_level: desired_ssao_quality,
+                        constant_object_thickness: 0.25,
+                    },
+                );
+            }
+        } else if ssao_opt.is_some() {
+            commands
+                .entity(entity)
+                .remove::<bevy::pbr::ScreenSpaceAmbientOcclusion>();
+        }
+
+        if want_contact {
+            let needs_insert = match contact_opt {
+                None => true,
+                Some(current) => {
+                    current.linear_steps != desired_contact.linear_steps
+                        || current.thickness != desired_contact.thickness
+                        || current.length != desired_contact.length
+                }
+            };
+            if needs_insert {
+                commands.entity(entity).insert(desired_contact);
+            }
+        } else if contact_opt.is_some() {
+            commands
+                .entity(entity)
+                .remove::<bevy::pbr::ContactShadows>();
+        }
+
+        if want_taa {
+            if taa_opt.is_none() {
+                info!("Graphics: TAA enabled, MSAA forced off");
+                commands.entity(entity).insert((
+                    bevy::anti_alias::taa::TemporalAntiAliasing::default(),
+                    bevy::core_pipeline::prepass::MotionVectorPrepass,
+                    bevy::core_pipeline::prepass::DepthPrepass,
+                ));
+            }
+        } else if taa_opt.is_some() {
+            info!("Graphics: TAA disabled");
+            commands
+                .entity(entity)
+                .remove::<bevy::anti_alias::taa::TemporalAntiAliasing>();
+        }
+
+        if want_fxaa {
+            if fxaa_opt.is_none() {
+                commands
+                    .entity(entity)
+                    .insert(bevy::anti_alias::fxaa::Fxaa::default());
+            }
+        } else if fxaa_opt.is_some() {
+            commands
+                .entity(entity)
+                .remove::<bevy::anti_alias::fxaa::Fxaa>();
+        }
+
+        if want_cas {
+            let needs_insert = match cas_opt {
+                None => true,
+                Some(current) => {
+                    current.enabled != true
+                        || current.sharpening_strength != 0.45
+                        || current.denoise != false
+                }
+            };
+            if needs_insert {
+                commands.entity(entity).insert(
+                    bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
+                        enabled: true,
+                        sharpening_strength: 0.45,
+                        denoise: false,
+                    },
+                );
+            }
+        } else if cas_opt.is_some() {
+            commands.entity(entity).remove::<
+                bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening,
+            >();
+        }
+    }
+
+    {
+        let base_need_depth = want_ssao || want_contact || want_taa;
+        let base_need_normal = want_ssao;
+        let need_motion = want_taa;
+        for (
+            entity,
+            camera,
+            depth_opt,
+            normal_opt,
+            motion_opt,
+            jitter_opt,
+            mip_opt,
+            render_layers_opt,
+            occlusion_opt,
+        ) in &prepass_cameras
+        {
+            let is_main = camera.order == 0 && render_layers_opt.is_none();
+            if !is_main {
+                continue;
+            }
+            let need_depth = base_need_depth || occlusion_opt.is_some();
+            let need_normal = base_need_normal || occlusion_opt.is_some();
+            if need_depth && depth_opt.is_none() {
+                commands
+                    .entity(entity)
+                    .insert(bevy::core_pipeline::prepass::DepthPrepass);
+            } else if !need_depth && depth_opt.is_some() {
+                commands
+                    .entity(entity)
+                    .remove::<bevy::core_pipeline::prepass::DepthPrepass>();
+            }
+            if need_normal && normal_opt.is_none() {
+                commands
+                    .entity(entity)
+                    .insert(bevy::core_pipeline::prepass::NormalPrepass);
+            } else if !need_normal && normal_opt.is_some() {
+                commands
+                    .entity(entity)
+                    .remove::<bevy::core_pipeline::prepass::NormalPrepass>();
+            }
+            if need_motion && motion_opt.is_none() {
+                commands.entity(entity).insert(
+                    bevy::core_pipeline::prepass::MotionVectorPrepass,
+                );
+            } else if !need_motion
+                && motion_opt.is_some()
+                && !need_depth
+                && !need_normal
+            {
+                commands.entity(entity).remove::<
+                    bevy::core_pipeline::prepass::MotionVectorPrepass,
+                >();
+            }
+            if !want_taa {
+                if jitter_opt.is_some() {
+                    commands
+                        .entity(entity)
+                        .remove::<bevy::render::camera::TemporalJitter>();
+                }
+                if mip_opt.is_some() {
+                    commands
+                        .entity(entity)
+                        .remove::<bevy::render::camera::MipBias>();
+                }
+            }
+        }
+    }
+
+    for (entity, _camera, msaa_opt) in &other_cameras {
+        if msaa_opt.map(|m| *m != effective_msaa).unwrap_or(true) {
+            commands.entity(entity).insert(effective_msaa);
+        }
+        if want_bloom {
+            commands.entity(entity).insert(bevy::camera::Hdr);
+        }
+    }
+
+    for (cascade_opt, mut light) in &mut directional_lights {
+        if let Some(mut cascade) = cascade_opt {
+            if cascade.bounds != desired_cascade.bounds
+                || cascade.overlap_proportion != desired_cascade.overlap_proportion
+                || cascade.minimum_distance != desired_cascade.minimum_distance
+            {
+                *cascade = desired_cascade.clone();
+            }
+            if (light.shadow_depth_bias - desired_depth_bias).abs() > f32::EPSILON {
+                light.shadow_depth_bias = desired_depth_bias;
+            }
+            if (light.shadow_normal_bias - desired_normal_bias).abs() > f32::EPSILON {
+                light.shadow_normal_bias = desired_normal_bias;
+            }
+            if light.contact_shadows_enabled != want_contact {
+                light.contact_shadows_enabled = want_contact;
+            }
+        }
+    }
+
+    let prev = *prev_applied;
+    let current = (settings.shadow_quality, settings.vsync);
+    if prev != Some(current) {
+        *prev_applied = Some(current);
         let present_mode = match settings.vsync {
             VsyncMode::Off => PresentMode::Immediate,
             VsyncMode::On => PresentMode::Fifo,
             VsyncMode::Adaptive => PresentMode::AutoVsync,
         };
         for mut window in &mut windows {
-            window.present_mode = present_mode;
+            if window.present_mode != present_mode {
+                window.present_mode = present_mode;
+            }
         }
 
         if settings.shadow_quality == ShadowQuality::Off {
-            for mut light in &mut directional_lights {
+            for (_, mut light) in &mut directional_lights {
                 light.shadow_maps_enabled = false;
             }
-        } else if let Some(mut lighting) = lighting_config {
-            lighting.set_changed();
+        } else if prev.map(|(quality, _)| quality) != Some(settings.shadow_quality) {
+            if let Some(mut lighting) = lighting_config {
+                lighting.set_changed();
+            }
         }
     }
 }
@@ -231,6 +732,12 @@ pub fn manage_winit_performance(
     mouse_buttons: Option<Res<ButtonInput<MouseButton>>>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
 ) {
+    if continuous_update_forced_by_env() {
+        winit_settings.focused_mode = UpdateMode::Continuous;
+        winit_settings.unfocused_mode = UpdateMode::Continuous;
+        return;
+    }
+
     let current_time = time.elapsed_secs();
 
     let mut is_hovered = false;
@@ -335,5 +842,281 @@ pub fn manage_winit_performance(
         winit_settings.unfocused_mode = UpdateMode::Continuous;
     } else {
         winit_settings.unfocused_mode = UpdateMode::reactive_low_power(Duration::from_secs(60));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_with(shadow: ShadowQuality, taa: bool, msaa: MsaaQuality) -> GraphicsSettings {
+        GraphicsSettings {
+            ssao: false,
+            contact_shadows: false,
+            bloom: false,
+            taa,
+            msaa,
+            shadow_quality: shadow,
+            shadow_filter: ShadowFilter::HighQuality,
+            vsync: VsyncMode::On,
+            cloud_quality: CloudQuality::Medium,
+            view_distance: ViewDistance::Medium,
+        }
+    }
+
+    #[test]
+    fn high_shadow_tier_uses_4k_maps_and_four_cascades() {
+        assert_eq!(ShadowQuality::High.shadow_map_size(), 4096);
+        assert_eq!(ShadowQuality::High.cascade_count(), 4);
+        assert_eq!(ShadowQuality::Medium.shadow_map_size(), 2048);
+        assert_eq!(ShadowQuality::Low.shadow_map_size(), 1024);
+        let cfg = settings_with(ShadowQuality::High, true, MsaaQuality::Off).cascade_config();
+        assert_eq!(cfg.bounds.len(), 4);
+        let medium = settings_with(ShadowQuality::Medium, false, MsaaQuality::Sample2)
+            .cascade_config();
+        assert_eq!(medium.bounds.len(), 3);
+    }
+
+    #[test]
+    fn taa_forces_msaa_off_and_temporal_filtering() {
+        let taa_on = settings_with(ShadowQuality::High, true, MsaaQuality::Sample4);
+        assert_eq!(taa_on.effective_msaa(), Msaa::Off);
+        assert_eq!(
+            taa_on.effective_shadow_filter(),
+            bevy::light::ShadowFilteringMethod::Temporal
+        );
+        let taa_off = settings_with(ShadowQuality::Medium, false, MsaaQuality::Sample2);
+        assert_eq!(taa_off.effective_msaa(), MsaaQuality::Sample2.to_msaa());
+        assert_eq!(
+            taa_off.effective_shadow_filter(),
+            bevy::light::ShadowFilteringMethod::Gaussian
+        );
+    }
+
+    #[test]
+    fn high_tier_gets_stronger_bloom_and_ultra_ssao() {
+        let high = settings_with(ShadowQuality::High, true, MsaaQuality::Off);
+        let medium = settings_with(ShadowQuality::Medium, false, MsaaQuality::Sample2);
+        assert!(high.bloom_settings().intensity > medium.bloom_settings().intensity);
+        assert_eq!(
+            high.ssao_quality(),
+            bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::Ultra
+        );
+        assert_eq!(
+            medium.ssao_quality(),
+            bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::High
+        );
+        assert!(high.contact_shadow_settings().linear_steps >= 32);
+    }
+
+    #[test]
+    fn fxaa_only_when_no_msaa_and_no_taa() {
+        assert!(settings_with(ShadowQuality::Off, false, MsaaQuality::Off).fxaa_enabled());
+        assert!(!settings_with(ShadowQuality::Medium, false, MsaaQuality::Sample2).fxaa_enabled());
+        assert!(!settings_with(ShadowQuality::High, true, MsaaQuality::Off).fxaa_enabled());
+        assert!(settings_with(ShadowQuality::High, true, MsaaQuality::Off).sharpening_enabled());
+    }
+
+    #[test]
+    fn high_bias_reduces_peter_panning_vs_low() {
+        let (_, high_normal) = ShadowQuality::High.shadow_bias();
+        let (_, low_normal) = ShadowQuality::Low.shadow_bias();
+        assert!(high_normal < low_normal);
+    }
+
+    #[test]
+    fn post_stack_syncs_bloom_ssao_taa_to_cameras() {
+        let mut app = App::new();
+        app.insert_resource(settings_with(ShadowQuality::High, true, MsaaQuality::Off));
+        app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
+        let cam = app
+            .world_mut()
+            .spawn((Camera3d::default(), Camera { order: 0, ..default() }))
+            .id();
+        let gizmo = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    order: 1,
+                    ..default()
+                },
+                bevy::camera::visibility::RenderLayers::layer(1),
+                Msaa::Sample2,
+            ))
+            .id();
+        app.add_systems(Last, apply_graphics_settings);
+        app.update();
+        assert!(app.world().get::<bevy::post_process::bloom::Bloom>(cam).is_none());
+        {
+            let mut settings = app.world_mut().resource_mut::<GraphicsSettings>();
+            settings.bloom = true;
+            settings.ssao = true;
+            settings.contact_shadows = true;
+        }
+        app.update();
+        assert!(app.world().get::<bevy::post_process::bloom::Bloom>(cam).is_some());
+        assert!(
+            app.world().get::<bevy::camera::Hdr>(cam).is_some(),
+            "Bloom must be bundled with Hdr"
+        );
+        assert!(app
+            .world()
+            .get::<bevy::pbr::ScreenSpaceAmbientOcclusion>(cam)
+            .is_some());
+        assert!(app.world().get::<bevy::pbr::ContactShadows>(cam).is_some());
+        assert!(app
+            .world()
+            .get::<bevy::anti_alias::taa::TemporalAntiAliasing>(cam)
+            .is_some());
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::MotionVectorPrepass>(cam)
+                .is_some(),
+            "TAA must be bundled with motion vectors"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::DepthPrepass>(cam)
+                .is_some(),
+            "TAA must be bundled with a depth prepass"
+        );
+        assert_eq!(
+            app.world().get::<Msaa>(cam),
+            Some(&Msaa::Off),
+            "TAA must force MSAA off"
+        );
+        assert_eq!(
+            app.world().get::<Msaa>(gizmo),
+            Some(&Msaa::Off),
+            "shared-target cameras must mirror effective MSAA"
+        );
+        assert!(
+            app.world().get::<bevy::camera::Hdr>(gizmo).is_some(),
+            "shared-target cameras must mirror HDR"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::post_process::bloom::Bloom>(gizmo)
+                .is_none(),
+            "post effects stay on the main camera only"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::anti_alias::taa::TemporalAntiAliasing>(gizmo)
+                .is_none(),
+            "post effects stay on the main camera only"
+        );
+    }
+
+    #[test]
+    fn occlusion_culling_keeps_depth_prepass_with_msaa() {
+        let mut app = App::new();
+        app.insert_resource(settings_with(
+            ShadowQuality::Off,
+            false,
+            MsaaQuality::Sample2,
+        ));
+        app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 512 });
+        let cam = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    order: 0,
+                    ..default()
+                },
+                bevy::core_pipeline::prepass::DepthPrepass,
+                bevy::render::occlusion_culling::OcclusionCulling,
+            ))
+            .id();
+        app.add_systems(Last, apply_graphics_settings);
+        app.update();
+        app.update();
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::DepthPrepass>(cam)
+                .is_some(),
+            "DepthPrepass must be kept while OcclusionCulling is enabled"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::NormalPrepass>(cam)
+                .is_some(),
+            "NormalPrepass must be kept while OcclusionCulling is enabled"
+        );
+    }
+
+    #[test]
+    fn taa_off_keeps_motion_vectors_while_other_prepasses_remain() {
+        let mut app = App::new();
+        app.insert_resource(settings_with(ShadowQuality::Medium, true, MsaaQuality::Off));
+        app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
+        let occluded = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    order: 0,
+                    ..default()
+                },
+                bevy::core_pipeline::prepass::DepthPrepass,
+                bevy::core_pipeline::prepass::NormalPrepass,
+                bevy::render::occlusion_culling::OcclusionCulling,
+            ))
+            .id();
+        let plain = app
+            .world_mut()
+            .spawn((Camera3d::default(), Camera { order: 0, ..default() }))
+            .id();
+        app.add_systems(Last, apply_graphics_settings);
+        app.update();
+        app.update();
+        for cam in [occluded, plain] {
+            assert!(
+                app.world()
+                    .get::<bevy::anti_alias::taa::TemporalAntiAliasing>(cam)
+                    .is_some(),
+                "TAA should be applied"
+            );
+            assert!(
+                app.world()
+                    .get::<bevy::core_pipeline::prepass::MotionVectorPrepass>(cam)
+                    .is_some(),
+                "motion vectors should be applied with TAA"
+            );
+        }
+
+        {
+            let mut settings = app.world_mut().resource_mut::<GraphicsSettings>();
+            settings.taa = false;
+        }
+        app.update();
+        app.update();
+
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::MotionVectorPrepass>(occluded)
+                .is_some(),
+            "motion vectors must be kept while other prepasses remain"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::anti_alias::taa::TemporalAntiAliasing>(occluded)
+                .is_none(),
+            "TAA itself must be removed"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::MotionVectorPrepass>(plain)
+                .is_none(),
+            "full teardown must remove motion vectors with the rest"
+        );
+        assert!(
+            app.world()
+                .get::<bevy::core_pipeline::prepass::DepthPrepass>(plain)
+                .is_none(),
+            "full teardown must remove depth with the rest"
+        );
     }
 }

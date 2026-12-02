@@ -440,6 +440,8 @@ fn get_ray_direction(frag_coord: vec2f) -> vec3f {
 
 @compute @workgroup_size(8, 8, 1)
 fn init(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
+    storageBarrier();
+
     if (invocation_id.y >= config.init_rows) {
         return;
     }
@@ -456,14 +458,14 @@ fn init(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     let worley_col = render_clouds_worley(xyz / WORLEY_RESOLUTION_F32);
     let atlas_col = render_clouds_atlas(vec2f(index.x, inverted_y_coord));
 
-    storageBarrier();
-
     textureStore(clouds_atlas_texture, vec2u(invocation_id.x, base_y), atlas_col);
     textureStore(clouds_worley_texture, vec3u(u32(xyz.x), u32(xyz.y), u32(xyz.z)), worley_col);
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn update(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
+    storageBarrier();
+
     if (f32(invocation_id.x) >= config.render_resolution.x || f32(invocation_id.y) >= config.render_resolution.y) {
         return;
     }
@@ -479,8 +481,6 @@ fn update(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
         col = get_clouds_color(frag_coord, config.inverse_camera_view, ray_dir, ray_origin);
     }
     let sky_color = vec4f(get_sky_color(ray_dir), 1.0);
-
-    storageBarrier();
 
     textureStore(clouds_render_texture, invocation_id.xy, col);
     textureStore(sky_texture, invocation_id.xy, sky_color);

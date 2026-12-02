@@ -7,12 +7,13 @@ pub struct ServerAppConfig {
     pub netcode_key: [u8; 32],
     pub protocol_id: u64,
     pub allow_unauthenticated: bool,
+    pub playtest_identity: crate::common::net::auth::PlaytestIdentity,
 }
 
 impl ServerAppConfig {
     pub fn from_env_and_args() -> Self {
-        let mut port = 5000; //default
-        let mut map_path = crate::common::assets_path::resolve_vrtx_path("assets/maps/default.vrtx")
+        let mut port = 5000;
+        let mut map_path = crate::common::core::assets::resolve_vrtx_path("assets/maps/default.vrtx")
             .to_string_lossy()
             .into_owned();
         let mut bind_addr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
@@ -57,6 +58,7 @@ impl ServerAppConfig {
             ),
             protocol_id: crate::common::net::netcode::netcode_protocol_id(protocol_id_cli),
             allow_unauthenticated,
+            playtest_identity: crate::common::net::auth::PlaytestIdentity::default(),
         }
     }
 }

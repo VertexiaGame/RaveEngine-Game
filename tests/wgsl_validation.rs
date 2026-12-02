@@ -1,7 +1,5 @@
 use naga::front::wgsl::parse_str;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-//this saves so much time!
-//validate the shaders everywhere !
 
 
 #[test]
@@ -25,7 +23,6 @@ fn clouds_shaders_parse_and_validate() {
 
 #[test]
 fn translucent_shadow_prepass_parses_and_validates() {
-    //i love hardcoding things
     let stubs = r#"
 #define_import_path bevy_pbr::pbr_types
 const STANDARD_MATERIAL_FLAGS_UNLIT_BIT: u32 = 0u;

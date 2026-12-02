@@ -1,7 +1,6 @@
 use bevy_egui::{EguiContexts, egui};
 
 
-//notice: partly vibecoded.
 fn rounded_vertical_gradient(
     rect: egui::Rect,
     corner_radius: f32,

@@ -26,18 +26,8 @@ impl RaveClientApp {
         app.add_plugins(
             DefaultPlugins
                 .set(log_plugin)
-                .set(crate::app::common::assets::asset_plugin())
-                .set(bevy::render::RenderPlugin {
-                    render_creation: bevy::render::settings::RenderCreation::Automatic(Box::new(
-                        bevy::render::settings::WgpuSettings {
-                            disabled_features: Some(
-                                bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY,
-                            ),
-                            ..default()
-                        },
-                    )),
-                    ..default()
-                }),
+                .set(crate::common::core::assets::asset_plugin())
+                .set(crate::common::core::render_plugin()),
         );
         app.insert_resource(ClientConnectSettings {
             ip: self.config.ip,

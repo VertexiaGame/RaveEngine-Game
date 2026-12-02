@@ -1,7 +1,7 @@
 use bevy::camera_controller::free_camera::FreeCamera;
 use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -14,7 +14,7 @@ pub fn setup_studio(
 ) {
     egui_global_settings.auto_create_primary_context = false;
 
-    let editor_msaa = graphics_settings.msaa.to_msaa();
+    let editor_msaa = graphics_settings.effective_msaa();
 
     let mut camera = commands.spawn((
         Camera3d::default(),
@@ -25,6 +25,7 @@ pub fn setup_studio(
             ..default()
         }),
         editor_msaa,
+        graphics_settings.effective_shadow_filter(),
         Transform::from_xyz(-10.0, 10.0, -10.0).looking_at(Vec3::ZERO, Vec3::Y),
         MeshPickingCamera,
         FreeCamera::default(),
@@ -34,10 +35,31 @@ pub fn setup_studio(
     ));
 
     if graphics_settings.ssao {
-        camera.insert(ScreenSpaceAmbientOcclusion::default());
+        camera.insert(ScreenSpaceAmbientOcclusion {
+            quality_level: graphics_settings.ssao_quality(),
+            constant_object_thickness: 0.25,
+        });
     }
     if graphics_settings.contact_shadows {
-        camera.insert(ContactShadows::default());
+        camera.insert(graphics_settings.contact_shadow_settings());
+    }
+    if graphics_settings.bloom {
+        camera.insert((bevy::camera::Hdr, graphics_settings.bloom_settings()));
+    }
+    if graphics_settings.taa {
+        camera.insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
+        camera.insert(bevy::core_pipeline::prepass::MotionVectorPrepass);
+    } else if graphics_settings.fxaa_enabled() {
+        camera.insert(bevy::anti_alias::fxaa::Fxaa::default());
+    }
+    if graphics_settings.sharpening_enabled() {
+        camera.insert(
+            bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
+                enabled: true,
+                sharpening_strength: 0.45,
+                denoise: false,
+            },
+        );
     }
 
     commands.spawn((

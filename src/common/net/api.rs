@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-pub const API_BASE_URL: &str = "http://localhost:3000";
+pub const API_BASE_URL: &str = "https://beta2.vertexia.xyz";
 
 pub fn api_base() -> String {
     if let Ok(value) = std::env::var("VERTIGO_API_DOMAIN") {

@@ -3,7 +3,6 @@ pub mod config;
 pub mod images;
 pub mod render;
 pub mod skybox;
-pub mod ui;
 pub mod uniforms;
 
 pub use config::CloudsConfig;
@@ -15,7 +14,6 @@ use self::{
     images::{RENDER_HEIGHT, RENDER_WIDTH, build_images, build_render_images_with_size},
     render::{CloudsMaterial, CloudsShaderPlugin},
     skybox::{SkyboxMaterials, init_skybox_mesh, update_skybox_transform},
-    ui::ui_system,
     uniforms::CloudsImage,
 };
 
@@ -35,7 +33,6 @@ impl Plugin for CloudsPlugin {
                 (update_skybox_transform, update_camera_matrices)
                     .after(TransformSystems::Propagate),
             );
-        app.add_systems(bevy_egui::EguiPrimaryContextPass, ui_system);
     }
 }
 

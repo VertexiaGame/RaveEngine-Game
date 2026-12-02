@@ -1,0 +1,41 @@
+use super::collisions::*;
+use super::lifecycle::*;
+use super::players::*;
+use super::services::*;
+use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
+use crate::scripting::vm::client_vm::ClientScriptVM;
+use crate::scripting::vm::scheduler::{
+    LuaScheduler, LuaTask, PreviousCollisions, ServiceEntities, yielded_to_wake,
+};
+use crate::scripting::vm::server_vm::{ServerScriptVM, WorldRef};
+use avian3d::prelude::CollidingEntities;
+use bevy::prelude::*;
+use mlua::prelude::*;
+use std::sync::{Arc, Mutex};
+
+pub struct ScriptingPlugin;
+
+impl Plugin for ScriptingPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ServiceEntities>()
+            .init_resource::<PreviousCollisions>()
+            .register_type::<ServerScript>()
+            .register_type::<LocalScript>()
+            .register_type::<ModuleScript>()
+            .add_systems(
+                Update,
+                (
+                    discover_and_run_server_scripts,
+                    discover_and_run_local_scripts,
+                    detect_touched_collisions,
+                    detect_player_added_events,
+                    trigger_run_service_events,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                (cache_service_entities, sweep_stale_connections),
+            );
+    }
+}

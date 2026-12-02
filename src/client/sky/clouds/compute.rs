@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     render::{
         Extract, Render, RenderApp, RenderSystems,
+        diagnostic::RecordDiagnostics,
         extract_resource::ExtractResourcePlugin,
         render_asset::RenderAssets,
         render_resource::{
@@ -399,13 +400,22 @@ fn run_clouds_compute_pass(
         return;
     };
 
+    let pass_label = if pipeline_to_run == pipeline.init_pipeline {
+        "clouds_init"
+    } else {
+        "clouds_update"
+    };
+    let diagnostics = render_context.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = render_context
         .command_encoder()
         .begin_compute_pass(&ComputePassDescriptor::default());
+    let pass_span = diagnostics.pass_span(&mut pass, pass_label);
     pass.set_bind_group(0, &uniform_bind_group.0, &[]);
     pass.set_bind_group(1, &texture_bind_group.0, &[]);
     pass.set_pipeline(compute_pipeline);
     pass.dispatch_workgroups(dispatch_groups.0, dispatch_groups.1, 1);
+    pass_span.end(&mut pass);
     drop(pass);
 
     if pipeline_to_run == pipeline.update_pipeline {
