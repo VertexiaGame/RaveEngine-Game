@@ -1,6 +1,9 @@
 name: Cross-platform Debug Build
 
 on:
+  # allow manual workflow run
+  workflow_dispatch:
+  
   push:
     branches: [ main, workflows ]
   pull_request:
