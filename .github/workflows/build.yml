@@ -1,0 +1,105 @@
+name: Cross-platform Debug Build
+
+on:
+  push:
+    branches: [ main, workflows ]
+  pull_request:
+    branches: [ main, workflows ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.os_name }} (${{ matrix.profile }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            os_name: Linux
+            profile: debug
+            cargo_flag: ""
+            target_dir: debug
+            artifact_ext: ""
+
+          - os: ubuntu-latest
+            os_name: Linux
+            profile: release
+            cargo_flag: "--release"
+            target_dir: release
+            artifact_ext: ""
+
+          - os: windows-latest
+            os_name: Windows
+            profile: debug
+            cargo_flag: ""
+            target_dir: debug
+            artifact_ext: ".exe"
+
+          - os: windows-latest
+            os_name: Windows
+            profile: release
+            cargo_flag: "--release"
+            target_dir: release
+            artifact_ext: ".exe"
+            
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            cmake \
+            clang \
+            lld \
+            libasound2-dev \
+            libudev-dev \
+            libx11-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libvulkan-dev \
+            libfontconfig-dev \
+            libssl-dev
+            
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os_name }}-${{ matrix.profile }}
+
+      - name: Build all binaries (${{ matrix.profile }})
+        run: cargo build --workspace --bins --verbose ${{ matrix.cargo_flag }}
+
+      - name: Put binaries and assets together
+        shell: bash
+        run: |
+          rm -rf pkg
+          mkdir -p pkg
+          cp "target/${{ matrix.target_dir }}/RaveEngineStudio${{ matrix.artifact_ext }}" pkg/
+          cp "target/${{ matrix.target_dir }}/RaveEngineClient${{ matrix.artifact_ext }}" pkg/
+          cp "target/${{ matrix.target_dir }}/RaveEngineServer${{ matrix.artifact_ext }}" pkg/
+          if [ -d "assets" ]; then
+            cp -r assets pkg/assets
+          fi
+
+      - name: Upload everything
+        uses: actions/upload-artifact@v7
+        with:
+          name: RaveEngine-Game-${{ matrix.os_name }}-${{ matrix.profile }}
+          path: pkg/**
+          if-no-files-found: warn
