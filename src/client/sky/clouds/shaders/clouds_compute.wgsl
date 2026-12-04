@@ -210,6 +210,10 @@ fn get_ray(ray_origin: vec3f, ray_dir: vec3f, max_dist: f32) -> Ray {
 }
 
 fn raymarch(ray_origin: vec3f, ray_dir: vec3f, max_dist: f32) -> RaymarchResult {
+	if (ray_dir.y <= 0.0) {
+	    return RaymarchResult(max_dist, vec4f(0.0, 0.0, 0.0, 1.0));
+	}
+
     let ray = get_ray(ray_origin, ray_dir, max_dist);
 
     if (ray.start > max_dist) {
