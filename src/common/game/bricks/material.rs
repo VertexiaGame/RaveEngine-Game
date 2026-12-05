@@ -74,12 +74,7 @@ impl Default for WorkspaceShowStuds {
 pub fn quantize_color(base_color: Color) -> Color {
     let srgba = base_color.to_srgba();
     let quantize = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() / 255.0;
-    Color::srgba(
-        quantize(srgba.red),
-        quantize(srgba.green),
-        quantize(srgba.blue),
-        quantize(srgba.alpha),
-    )
+    Color::srgba(1.0, 1.0, 1.0, quantize(srgba.alpha))
 }
 
 pub(crate) fn color_cache_key(base_color: Color) -> [u8; 4] {
