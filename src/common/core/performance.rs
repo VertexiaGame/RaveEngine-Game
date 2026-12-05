@@ -614,7 +614,7 @@ pub fn apply_graphics_settings(
                 continue;
             }
             let need_depth = base_need_depth || occlusion_opt.is_some();
-            let need_normal = base_need_normal || occlusion_opt.is_some();
+            let need_normal = base_need_normal;
             if need_depth && depth_opt.is_none() {
                 commands
                     .entity(entity)
