@@ -1,5 +1,5 @@
 use bevy::camera_controller::free_camera::FreeCamera;
-use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
+use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::prelude::*;
@@ -30,7 +30,6 @@ pub fn setup_studio(
         MeshPickingCamera,
         FreeCamera::default(),
         DepthPrepass,
-        NormalPrepass,
         bevy::render::occlusion_culling::OcclusionCulling,
     ));
 
