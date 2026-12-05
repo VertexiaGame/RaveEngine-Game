@@ -614,7 +614,7 @@ pub fn apply_graphics_settings(
                 continue;
             }
             let need_depth = base_need_depth || occlusion_opt.is_some();
-            let need_normal = base_need_normal || occlusion_opt.is_some();
+            let need_normal = base_need_normal;
             if need_depth && depth_opt.is_none() {
                 commands
                     .entity(entity)
@@ -1042,8 +1042,8 @@ mod tests {
         assert!(
             app.world()
                 .get::<bevy::core_pipeline::prepass::NormalPrepass>(cam)
-                .is_some(),
-            "NormalPrepass must be kept while OcclusionCulling is enabled"
+                .is_none(),
+            "Occlusion culling should skip the normal prepass when SSAO is off"
         );
     }
 

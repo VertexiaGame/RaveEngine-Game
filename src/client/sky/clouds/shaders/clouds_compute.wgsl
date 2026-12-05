@@ -128,17 +128,30 @@ fn get_cloud_map_density(pos: vec3f, normalized_height: f32) -> f32 {
 
     var m = cloud_map_base(ps, normalized_height) * cloud_gradient(normalized_height);
 
+	// about 80% of the primary density checks that survived the horizon test could skip the detail texture lookup
+    // (skip the detail lookup when cloud density is already too low)
+	let coverage_start = 1.0 - config.clouds_coverage;
+	let coverage_end = coverage_start + config.clouds_base_edge_softness;
+	
+	// detail can only lower density when its strength is non negative
+	if (m <= coverage_start && coverage_end > coverage_start && config.clouds_detail_strength >= 0.0) {
+	    return 0.0;
+	}
+
 	let clouds_detail_strength = smoothstep(1.0, 0.5, m);
 
     if clouds_detail_strength > 0.0 {
 		m -= cloud_map_detail(ps) * clouds_detail_strength * config.clouds_detail_strength;
     }
 
-	m = smoothstep(
-        1.0 - config.clouds_coverage,
-        1.0 - config.clouds_coverage + config.clouds_base_edge_softness,
-        m
-    );
+	//m = smoothstep(
+    //    1.0 - config.clouds_coverage,
+    //    1.0 - config.clouds_coverage + config.clouds_base_edge_softness,
+    //    m
+    //);
+
+	m = smoothstep(coverage_start, coverage_end, m);
+
     m *= common::linearstep0(config.clouds_bottom_softness, normalized_height);
 
     return clamp(m * config.clouds_density * (1.0 + max((ps.x - 7000.0) * 0.005, 0.0)), 0.0, 1.0);
@@ -210,6 +223,10 @@ fn get_ray(ray_origin: vec3f, ray_dir: vec3f, max_dist: f32) -> Ray {
 }
 
 fn raymarch(ray_origin: vec3f, ray_dir: vec3f, max_dist: f32) -> RaymarchResult {
+	if (ray_dir.y <= 0.0) {
+	    return RaymarchResult(max_dist, vec4f(0.0, 0.0, 0.0, 1.0));
+	}
+
     let ray = get_ray(ray_origin, ray_dir, max_dist);
 
     if (ray.start > max_dist) {
@@ -379,7 +396,7 @@ fn render_clouds_worley(coord: vec3f) -> vec4f {
     return vec4f(c);
 }
 
-fn get_clouds_color(frag_coord: vec2f, camera: mat4x4f, ray_dir: vec3f, ray_origin: vec3f) -> vec4f {
+fn get_clouds_color(frag_coord: vec2f, camera: mat4x4f, ray_dir: vec3f, ray_origin: vec3f, sky_color: vec3f) -> vec4f {
     let result = raymarch(ray_origin, ray_dir, MAX_DISTANCE);
     let transmittance = result.color.a;
 
@@ -389,7 +406,7 @@ fn get_clouds_color(frag_coord: vec2f, camera: mat4x4f, ray_dir: vec3f, ray_orig
     let col = vec4f(
         mix(
             result.color.rgb,
-            get_sky_color(ray_dir) * (1.0 - transmittance),
+            sky_color * (1.0 - transmittance),
             fog_factor
         ),
         transmittance
@@ -474,14 +491,21 @@ fn update(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
 
     var frag_coord = vec2f(index.x, config.render_resolution.y - index.y);
 
-    var ray_origin = get_ray_origin(config.time);
-    var ray_dir = get_ray_direction(index);
-    var col = vec4f(0.0, 0.0, 0.0, 1.0);
-    if (config.clouds_enabled == 1u) {
-        col = get_clouds_color(frag_coord, config.inverse_camera_view, ray_dir, ray_origin);
-    }
-    let sky_color = vec4f(get_sky_color(ray_dir), 1.0);
-
-    textureStore(clouds_render_texture, invocation_id.xy, col);
-    textureStore(sky_texture, invocation_id.xy, sky_color);
+    let ray_origin = get_ray_origin(config.time);
+	let ray_dir = get_ray_direction(index);
+	let sky_color = get_sky_color(ray_dir);
+	
+	var col = vec4f(0.0, 0.0, 0.0, 1.0);
+	if (config.clouds_enabled == 1u) {
+	    col = get_clouds_color(
+	        frag_coord,
+	        config.inverse_camera_view,
+	        ray_dir,
+	        ray_origin,
+	        sky_color,
+	    );
+	}
+	
+	textureStore(clouds_render_texture, invocation_id.xy, col);
+	textureStore(sky_texture, invocation_id.xy, vec4f(sky_color, 1.0));
 }
