@@ -1042,8 +1042,8 @@ mod tests {
         assert!(
             app.world()
                 .get::<bevy::core_pipeline::prepass::NormalPrepass>(cam)
-                .is_some(),
-            "NormalPrepass must be kept while OcclusionCulling is enabled"
+                .is_none(),
+            "Occlusion culling should skip the normal prepass when SSAO is off"
         );
     }
 
