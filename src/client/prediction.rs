@@ -77,7 +77,7 @@ pub(crate) fn predict_local_player_transform(
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
-    support_velocities: Query<&LinearVelocity>,
+    support_velocities: Query<&LinearVelocity, Without<LocalPlayer>>,
     move_and_slide: MoveAndSlide,
     time: Res<Time>,
     stats: Res<ReplicationStats>,
