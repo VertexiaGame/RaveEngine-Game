@@ -57,6 +57,39 @@ pub(crate) fn should_snap_to_server(
     (expected - current).length() > effective_threshold
 }
 
+pub(crate) fn apply_local_player_teleport(
+    mut prediction: ResMut<LocalPredictionState>,
+    mut players: Query<
+        (
+            &NetworkTransform,
+            &mut Position,
+            &mut LinearVelocity,
+            &mut Transform,
+            &mut LocalInterpState,
+            &mut crate::common::game::movement::PlayerMovementPlan,
+        ),
+        (With<LocalPlayer>, Without<Replicate>),
+    >,
+) {
+    for (network, mut position, mut velocity, mut transform, mut interp, mut plan) in &mut players {
+        if interp.teleport_epoch == network.teleport_epoch {
+            continue;
+        }
+
+        position.0 = network.translation;
+        velocity.0 = Vec3::ZERO;
+        transform.translation = network.translation;
+        *plan = Default::default();
+        *prediction = LocalPredictionState::default();
+
+        // reset interpolation so the player snaps to the destination
+        interp.prev = *transform;
+        interp.curr = *transform;
+        interp.initialized = true;
+        interp.teleport_epoch = network.teleport_epoch;
+    }
+}
+
 pub(crate) fn predict_local_player_transform(
     mut prediction: ResMut<LocalPredictionState>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -68,11 +101,9 @@ pub(crate) fn predict_local_player_transform(
             &crate::common::net::components::Player,
             &Collider,
             Ref<NetworkTransform>,
-            &mut Position,
+            &Position,
             &Rotation,
-            &mut LinearVelocity,
-            &mut Transform,
-            &mut LocalInterpState,
+            &LinearVelocity,
             &mut crate::common::game::movement::PlayerMovementPlan,
         ),
         (With<LocalPlayer>, Without<Replicate>),
@@ -85,41 +116,14 @@ pub(crate) fn predict_local_player_transform(
 ) {
     use crate::common::game::movement::*;
 
-    let Some((
-        player_entity,
-        player,
-        collider,
-        net_transform,
-        mut position,
-        rotation,
-        mut lin_vel,
-        mut transform,
-        mut interp,
-        mut plan,
-    )) = local_query.iter_mut().next()
+    let Some((player_entity, player, collider, net_transform, position, rotation, lin_vel, mut plan)) =
+        local_query.iter_mut().next()
     else {
         return;
     };
     let Some(camera_settings) = camera_query.iter().next() else {
         return;
     };
-
-    // apply the teleport before predicting movement
-    if interp.teleport_epoch != net_transform.teleport_epoch {
-        let destination = net_transform.translation;
-        position.0 = destination;
-        lin_vel.0 = Vec3::ZERO;
-        transform.translation = destination;
-        *plan = PlayerMovementPlan::default();
-        *prediction = LocalPredictionState::default();
-
-        // snap both samples so the player does not slide
-        interp.prev = *transform;
-        interp.curr = *transform;
-        interp.initialized = true;
-        interp.teleport_epoch = net_transform.teleport_epoch;
-        return;
-    }
 
     let wants_keyboard = if let Ok(ctx) = contexts.ctx_mut() {
         ctx.egui_wants_keyboard_input()

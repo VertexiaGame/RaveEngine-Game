@@ -75,7 +75,7 @@ impl Plugin for ClientPlugin {
             )
             .add_systems(
                 FixedPostUpdate,
-                (predict_local_player_transform, apply_local_player_movement)
+                (apply_local_player_teleport, predict_local_player_transform, apply_local_player_movement)
                     .chain()
                     .in_set(PhysicsSystems::Prepare)
                     .after(avian3d::physics_transform::PhysicsTransformSystems::TransformToPosition)
