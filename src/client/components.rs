@@ -37,4 +37,5 @@ pub(crate) struct LocalInterpState {
     pub(crate) prev: Transform,
     pub(crate) curr: Transform,
     pub(crate) initialized: bool,
+    pub(crate) teleport_epoch: u32, // last teleport applied to the local player
 }

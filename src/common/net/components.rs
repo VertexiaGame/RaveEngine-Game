@@ -47,6 +47,7 @@ pub struct NetworkTransform {
     pub rotation: Quat,
     pub scale: Vec3,
     pub velocity: Vec3,
+    pub teleport_epoch: u32, // changes when the server teleports the player
 }
 
 #[derive(Component, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Reflect)]

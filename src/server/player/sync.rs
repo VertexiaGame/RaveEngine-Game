@@ -78,6 +78,7 @@ mod tests {
                 rotation: Quat::IDENTITY,
                 scale: Vec3::ONE,
                 velocity: Vec3::ZERO,
+                teleport_epoch: 0,
             },
         )).id();
         app.update();

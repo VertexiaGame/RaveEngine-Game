@@ -91,6 +91,7 @@ pub(crate) fn send_player_moves(
             &Position,
             &LinearVelocity,
             &crate::common::game::movement::PlayerMovementPlan,
+            &LocalInterpState,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
@@ -103,7 +104,7 @@ pub(crate) fn send_player_moves(
         )>,
     >,
 ) {
-    let Some((position, lin_vel, plan)) = local_query.iter().next() else {
+    let Some((position, lin_vel, plan, interp)) = local_query.iter().next() else {
         return;
     };
     let Some(camera_settings) = camera_query.iter().next() else {
@@ -120,6 +121,7 @@ pub(crate) fn send_player_moves(
         yaw: camera_settings.yaw,
         in_first_person: camera_settings.current_distance <= 0.6,
         in_shift_lock: camera_settings.shift_lock,
+        teleport_epoch: interp.teleport_epoch, // send the epoch that matches the local position
     };
 
     let now = std::time::Instant::now();

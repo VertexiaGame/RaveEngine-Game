@@ -196,6 +196,7 @@ pub fn handle_auth_results(
                             rotation: Quat::IDENTITY,
                             scale: Vec3::ONE,
                             velocity: Vec3::ZERO,
+                            teleport_epoch: 0,
                         },
                         ControlledBy {
                             owner: client_entity,

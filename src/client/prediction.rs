@@ -68,9 +68,11 @@ pub(crate) fn predict_local_player_transform(
             &crate::common::net::components::Player,
             &Collider,
             Ref<NetworkTransform>,
-            &Position,
+            &mut Position,
             &Rotation,
-            &LinearVelocity,
+            &mut LinearVelocity,
+            &mut Transform,
+            &mut LocalInterpState,
             &mut crate::common::game::movement::PlayerMovementPlan,
         ),
         (With<LocalPlayer>, Without<Replicate>),
@@ -88,9 +90,11 @@ pub(crate) fn predict_local_player_transform(
         player,
         collider,
         net_transform,
-        position,
+        mut position,
         rotation,
-        lin_vel,
+        mut lin_vel,
+        mut transform,
+        mut interp,
         mut plan,
     )) = local_query.iter_mut().next()
     else {
@@ -99,6 +103,23 @@ pub(crate) fn predict_local_player_transform(
     let Some(camera_settings) = camera_query.iter().next() else {
         return;
     };
+
+    // apply the teleport before predicting movement
+    if interp.teleport_epoch != net_transform.teleport_epoch {
+        let destination = net_transform.translation;
+        position.0 = destination;
+        lin_vel.0 = Vec3::ZERO;
+        transform.translation = destination;
+        *plan = PlayerMovementPlan::default();
+        *prediction = LocalPredictionState::default();
+
+        // snap both samples so the player does not slide
+        interp.prev = *transform;
+        interp.curr = *transform;
+        interp.initialized = true;
+        interp.teleport_epoch = net_transform.teleport_epoch;
+        return;
+    }
 
     let wants_keyboard = if let Ok(ctx) = contexts.ctx_mut() {
         ctx.egui_wants_keyboard_input()

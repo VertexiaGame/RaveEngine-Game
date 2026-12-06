@@ -307,9 +307,25 @@ pub(crate) fn try_set_property(
             (|| -> LuaResult<()> {
                 if let LuaValue::UserData(ud) = value {
                     if let Ok(vec) = ud.borrow::<Vector3>() {
-                        if let Some(mut transform) = world.get_mut::<Transform>(this.entity) {
-                            let translation = vec.0 * 0.28;
-                            transform.translation = if translation.is_finite() { translation } else { Vec3::ZERO };
+                        let destination = vec.0 * 0.28;
+                        let destination = if destination.is_finite() {
+                            destination
+                        } else {
+                            Vec3::ZERO
+                        };
+
+                        // server players need a physics and network update
+                        if world
+                            .get::<crate::server::player::ServerMoveState>(this.entity)
+                            .is_some()
+                        {
+                            crate::server::player::movement::teleport_player(
+                                world,
+                                this.entity,
+                                destination,
+                            );
+                        } else if let Some(mut transform) = world.get_mut::<Transform>(this.entity) {
+                            transform.translation = destination;
                         }
                     }
                 }

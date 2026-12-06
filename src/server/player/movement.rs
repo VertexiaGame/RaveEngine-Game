@@ -20,10 +20,49 @@ pub fn gravity_scale_for_avian(player_gravity: f32, world_gravity_mag: f32) -> f
     }
 }
 
+pub(crate) fn teleport_player(world: &mut World, entity: Entity, destination: Vec3) {
+    let mut player = world.entity_mut(entity);
+
+    if let Some(mut transform) = player.get_mut::<Transform>() {
+        transform.translation = destination;
+    }
+    player.insert((Position(destination), LinearVelocity::ZERO)); // move the physics body and clear its velocity
+
+    if let Some(mut plan) = player.get_mut::<PlayerMovementPlan>() {
+        *plan = PlayerMovementPlan::default(); // drop movement queued before the teleport
+    }
+    if let Some(mut network) = player.get_mut::<NetworkTransform>() {
+        network.translation = destination;
+        network.velocity = Vec3::ZERO;
+        network.teleport_epoch = network.teleport_epoch.wrapping_add(1);
+    }
+    if let Some(mut state) = player.get_mut::<ServerMoveState>() {
+        let last = state.last;
+
+        // validate the next move from the new position
+        state.last = Some(ValidatedMove {
+            position: destination,
+            velocity: Vec3::ZERO,
+            grounded: false,
+            yaw: last.map_or(0.0, |movement| movement.yaw),
+            in_first_person: last.is_some_and(|movement| movement.in_first_person),
+            in_shift_lock: last.is_some_and(|movement| movement.in_shift_lock),
+            accepted: true,
+        });
+        state.last_move_at = Some(Instant::now());
+        state.budget = 0.0;
+    }
+}
+
 pub fn handle_player_moves(
     mut receivers: Query<(Entity, &RemoteId, &mut MessageReceiver<PlayerMoveMessage>)>,
     player_map: Res<ClientPlayerMap>,
-    mut players: Query<(&Player, &mut ServerMoveState, &mut PlayerMovementPlan)>,
+    mut players: Query<(
+        &Player,
+        &NetworkTransform,
+        &mut ServerMoveState,
+        &mut PlayerMovementPlan,
+    )>,
 ) {
     let now = Instant::now();
     for (client_entity, remote_id, mut receiver) in receivers.iter_mut() {
@@ -44,9 +83,14 @@ pub fn handle_player_moves(
             continue;
         };
 
-        let Ok((player, mut state, mut plan)) = players.get_mut(player_entity) else {
+        let Ok((player, network, mut state, mut plan)) = players.get_mut(player_entity) else {
             continue;
         };
+
+        // ignore moves sent before the client teleported
+        if message.teleport_epoch != network.teleport_epoch {
+            continue;
+        }
 
         let dt = state
             .last_move_at

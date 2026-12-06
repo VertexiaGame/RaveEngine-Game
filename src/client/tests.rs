@@ -428,6 +428,7 @@ use lightyear::prelude::*;
                 rotation: Quat::IDENTITY,
                 scale: Vec3::ONE,
                 velocity: Vec3::ZERO,
+                teleport_epoch: 0,
             },
             Transform::default(),
             crate::common::game::bricks::components::Brick,

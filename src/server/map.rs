@@ -33,6 +33,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
             rotation: Quat::IDENTITY,
             scale: Vec3::new(25.0, 1.0, 50.0),
             velocity: Vec3::ZERO,
+            teleport_epoch: 0,
         },
         Replicate::default(),
     ));
@@ -62,6 +63,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
             velocity: Vec3::ZERO,
+            teleport_epoch: 0,
         },
         Replicate::default(),
     ));
@@ -145,6 +147,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
                     rotation: image.transform.rotation,
                     scale: image.transform.scale,
                     velocity: Vec3::ZERO,
+                    teleport_epoch: 0,
                 },
                 Replicate::default(),
             ));
@@ -184,6 +187,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
                     rotation: mesh.transform.rotation,
                     scale: mesh.transform.scale,
                     velocity: Vec3::ZERO,
+                    teleport_epoch: 0,
                 },
                 Replicate::default(),
             ));
@@ -256,6 +260,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
                     rotation: sound.transform.rotation,
                     scale: sound.transform.scale,
                     velocity: Vec3::ZERO,
+                    teleport_epoch: 0,
                 },
                 Replicate::default(),
             ));
@@ -305,6 +310,7 @@ pub fn spawn_brick_entity(
                 rotation: brick.transform.rotation,
                 scale: brick.transform.scale,
                 velocity: Vec3::ZERO,
+                teleport_epoch: 0,
             },
             Replicate::default(),
         ))

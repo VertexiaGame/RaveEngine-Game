@@ -13,6 +13,7 @@ pub struct PlayerMoveMessage {
     pub yaw: f32,
     pub in_first_person: bool,
     pub in_shift_lock: bool,
+    pub teleport_epoch: u32, // last teleport applied by the client
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone)]

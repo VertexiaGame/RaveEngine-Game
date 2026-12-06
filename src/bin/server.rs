@@ -29,6 +29,7 @@ fn spawn_bench_players(mut commands: Commands) {
                 rotation: Quat::IDENTITY,
                 scale: Vec3::ONE,
                 velocity: Vec3::ZERO,
+                teleport_epoch: 0,
             },
             RigidBody::Dynamic,
             Collider::capsule(1.0 * 0.28, 3.0 * 0.28),
