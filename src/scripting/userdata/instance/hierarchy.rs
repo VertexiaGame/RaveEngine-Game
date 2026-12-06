@@ -4,6 +4,7 @@ use mlua::prelude::*;
 use crate::common::game::bricks::components::{
     Brick, BrickColor, BrickPhysics, BrickShapeComponent,
 };
+use crate::common::net::components::NetworkTransform;
 use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 use super::core::{Instance, class_name_of, last_boolean_arg, last_string_arg};
 
@@ -317,7 +318,15 @@ pub(crate) fn try_get_hierarchy(
                         };
                         let mut new_entity = world.spawn((transform, name));
                         if is_brick {
-                            new_entity.insert(Brick);
+                            new_entity.insert((
+                                Brick,
+                                NetworkTransform {
+                                    translation: transform.translation,
+                                    rotation: transform.rotation,
+                                    scale: transform.scale,
+                                    velocity: Vec3::ZERO,
+                                },
+                            ));
                         }
                         if let Some(s) = shape {
                             new_entity.insert(s);
