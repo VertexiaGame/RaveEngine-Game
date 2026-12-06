@@ -325,6 +325,7 @@ pub(crate) fn try_get_hierarchy(
                                     rotation: transform.rotation,
                                     scale: transform.scale,
                                     velocity: Vec3::ZERO,
+                                    teleport_epoch: 0,
                                 },
                             ));
                         }
