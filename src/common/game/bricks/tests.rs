@@ -152,17 +152,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
         use crate::common::core::performance::{GraphicsSettings, ViewDistance};
 
         let mut app = App::new();
-        app.init_resource::<Assets<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>()
-            .init_resource::<Assets<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>>()
-            .init_resource::<BrickMaterialCache>()
-            .insert_resource(studs::StudsAssets {
-                stud: default(),
-                stud_ambient: default(),
-                stud_height: default(),
-                inlet_ambient: default(),
-                inlet_height: default(),
-            })
-            .insert_resource(GraphicsSettings::default())
+        app.insert_resource(GraphicsSettings::default())
             .add_systems(Update, optimize_brick_visibility);
         app.world_mut().spawn((Camera3d::default(), Camera::default(), GlobalTransform::IDENTITY));
         app.update();
@@ -190,6 +180,39 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
         *app.world_mut().get_mut::<GlobalTransform>(brick).unwrap() = GlobalTransform::IDENTITY;
         app.update();
         assert!(app.world().get::<NotShadowCaster>(brick).is_none());
+    }
+
+    #[test]
+    fn plain_brick_material_tracks_color_changes_without_a_camera() {
+        type Plain = ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>;
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Plain>>()
+            .init_resource::<Assets<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>()
+            .init_resource::<BrickMaterialCache>()
+            .insert_resource(WorkspaceShowStuds { enabled: false })
+            .insert_resource(studs::StudsAssets {
+                stud: default(),
+                stud_ambient: default(),
+                stud_height: default(),
+                inlet_ambient: default(),
+                inlet_height: default(),
+            })
+            .add_systems(Update, sync_brick_materials);
+        let brick = app.world_mut().spawn((components::Brick, components::BrickColor::default())).id();
+        app.update();
+        let original = app.world().get::<MeshMaterial3d<Plain>>(brick).unwrap().0.id();
+
+        let white = Color::srgb(1.0, 1.0, 1.0);
+        app.world_mut().get_mut::<components::BrickColor>(brick).unwrap().color = white;
+        app.update();
+        let recolored = app.world().get::<MeshMaterial3d<Plain>>(brick).unwrap().0.id();
+        assert_ne!(original, recolored);
+        let material = app.world().resource::<Assets<Plain>>().get(recolored).unwrap();
+        assert_eq!(material.base.base_color, white);
+
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<Plain>>(brick).unwrap().0.id(), recolored);
     }
 
     fn assert_winding_matches_normals(scale: Vec3) {

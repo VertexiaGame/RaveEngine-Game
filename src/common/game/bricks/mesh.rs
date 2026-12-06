@@ -531,13 +531,15 @@ pub fn update_brick_meshes_on_shape_change(
     >,
 ) {
     for (entity, brick_shape_comp, transform, mesh_key) in &bricks {
-        let scale_key = brick_scale_key(transform.scale);
-        if mesh_key
-            .is_some_and(|key| key.shape == brick_shape_comp.shape && key.scale_key == scale_key)
-        {
+        let shape = brick_shape_comp.shape;
+        if mesh_key.is_some_and(|key| {
+            key.shape == shape
+                && (shape != components::BrickShape::Block
+                    || key.scale_key == brick_scale_key(transform.scale))
+        }) {
             continue;
         }
-        let mesh_handle = match brick_shape_comp.shape {
+        let mesh_handle = match shape {
             components::BrickShape::Block => {
                 block_mesh_for_scale(&mut cache, &mut meshes, transform.scale)
             }
@@ -566,10 +568,12 @@ pub fn update_brick_meshes_on_shape_change(
                 cache.corner_wedge_mesh.clone().unwrap()
             }
         };
-        commands.entity(entity).insert(Mesh3d(mesh_handle));
-        commands.entity(entity).insert(components::BrickMeshKey {
-            shape: brick_shape_comp.shape,
-            scale_key,
-        });
+        commands.entity(entity).insert((
+            Mesh3d(mesh_handle),
+            components::BrickMeshKey {
+                shape,
+                scale_key: brick_scale_key(transform.scale),
+            },
+        ));
     }
 }

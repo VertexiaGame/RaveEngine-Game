@@ -1,17 +1,11 @@
 use super::components::*;
 use super::mode::*;
 use super::state::*;
-use crate::common::game::bricks::components::{Brick, BrickShapeComponent, BrickStuds};
-use crate::common::game::bricks::studs;
-use crate::common::game::bricks::studs::{StudsAssets, StudsExtension};
-use crate::common::game::physics::PhysicsSimulationState;
+use crate::common::game::bricks::components::Brick;
 use crate::common::net::components::NetworkTransform;
-use avian3d::prelude::*;
-use bevy::ecs::change_detection::DetectChanges;
 use bevy::ecs::change_detection::Ref;
-use bevy::pbr::ExtendedMaterial;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
-use bevy_egui::EguiContexts;
 use lightyear::prelude::*;
 
 pub(crate) fn sample_interpolated(buffer: &RemoteInterpBuffer, target: f64) -> Option<RemoteSample> {
@@ -45,11 +39,20 @@ pub(crate) fn sample_interpolated(buffer: &RemoteInterpBuffer, target: f64) -> O
 }
 
 pub(crate) fn interpolate_remote_transforms(
-    mut query: Query<
-        (Entity, Ref<NetworkTransform>, &mut Transform),
-        (Without<LocalPlayer>, Without<Replicate>),
+    changed: Query<
+        (Entity, &NetworkTransform),
+        (
+            Without<LocalPlayer>,
+            Without<Replicate>,
+            With<Transform>,
+            Changed<NetworkTransform>,
+        ),
     >,
-    mut buffers: Local<std::collections::HashMap<Entity, RemoteInterpBuffer>>,
+    mut transforms: Query<
+        &mut Transform,
+        (With<NetworkTransform>, Without<LocalPlayer>, Without<Replicate>),
+    >,
+    mut buffers: Local<EntityHashMap<RemoteInterpBuffer>>,
     stats: Res<ReplicationStats>,
     time: Res<Time>,
 ) {
@@ -69,28 +72,22 @@ pub(crate) fn interpolate_remote_transforms(
         !buffer.samples.is_empty() && now - buffer.last_seen < REMOTE_INTERP_MAX_AGE_SECS
     });
 
-    for (entity, net_transform, mut transform) in &mut query {
-        if net_transform.is_changed() {
-            let buffer = buffers.entry(entity).or_default();
-            buffer.last_seen = now;
-            buffer.samples.push_back(RemoteSample {
-                time: now,
-                translation: net_transform.translation,
-                rotation: net_transform.rotation,
-                scale: net_transform.scale,
-            });
-            while let Some(front) = buffer.samples.front() {
-                if front.time < prune_before {
-                    buffer.samples.pop_front();
-                } else {
-                    break;
-                }
-            }
-        }
-        let Some(buffer) = buffers.get(&entity) else {
+    for (entity, net_transform) in &changed {
+        let buffer = buffers.entry(entity).or_default();
+        buffer.last_seen = now;
+        buffer.samples.push_back(RemoteSample {
+            time: now,
+            translation: net_transform.translation,
+            rotation: net_transform.rotation,
+            scale: net_transform.scale,
+        });
+    }
+
+    for (&entity, buffer) in buffers.iter() {
+        let Some(sample) = sample_interpolated(buffer, target_time) else {
             continue;
         };
-        let Some(sample) = sample_interpolated(buffer, target_time) else {
+        let Ok(mut transform) = transforms.get_mut(entity) else {
             continue;
         };
         if transform.translation != sample.translation

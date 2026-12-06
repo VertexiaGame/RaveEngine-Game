@@ -1,10 +1,4 @@
 use crate::common::game::bricks::components::Brick;
-use crate::studio::tools::Selection;
-use crate::studio::ui::CopiedEntityBuffer;
-use crate::studio::ui::HierarchyDraggedEntity;
-use crate::studio::ui::panels::context_menu::draw_entity_context_menu;
-use crate::studio::ui::resources::ActiveScriptEditor;
-use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use std::collections::HashSet;
@@ -37,7 +31,9 @@ pub(crate) struct FlatRow {
 
 pub struct ExplorerRowCache {
     pub(crate) rows: Vec<FlatRow>,
+    pub(crate) players: Vec<Entity>,
     pub(crate) dirty: bool,
+    pub(crate) animating: bool,
     pub(crate) scroll_to: Option<Entity>,
     pub(crate) last_scrolled_to: Option<Entity>,
 }
@@ -46,7 +42,9 @@ impl Default for ExplorerRowCache {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
-            dirty: false,
+            players: Vec::new(),
+            dirty: true,
+            animating: false,
             scroll_to: None,
             last_scrolled_to: None,
         }
@@ -135,7 +133,7 @@ pub(crate) fn build_explorer_rows(
                 true
             };
             if is_root {
-                roots.push((entity, name.as_str().to_string()));
+                roots.push((entity, name.as_str()));
             }
         }
     }
@@ -185,25 +183,14 @@ pub(crate) fn push_node_recursive(
     else {
         return;
     };
-    let mut children: Vec<Entity> = if let Some(children_comp) = children_opt {
-        children_comp
-            .iter()
-            .filter(|&child| is_managed_entity(child, explorer_query))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    children.sort_by(|&a, &b| {
-        let name_a = explorer_query
-            .get(a)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-            .unwrap_or("");
-        let name_b = explorer_query
-            .get(b)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-            .unwrap_or("");
-        name_a.cmp(name_b)
-    });
+    let mut children = children_opt
+        .into_iter()
+        .flat_map(|children| children.iter())
+        .filter_map(|child| {
+            let (_, name, ..) = explorer_query.get(child).ok()?;
+            is_managed_entity(child, explorer_query).then_some((child, name.as_str()))
+        })
+        .peekable();
 
     let icon = if image_opt.is_some() {
         RowIcon::Image
@@ -223,7 +210,7 @@ pub(crate) fn push_node_recursive(
         RowIcon::Brick
     };
 
-    let has_children = !children.is_empty();
+    let has_children = children.peek().is_some();
     let is_expanded = has_children && expanded.contains(&entity);
     let expand_t = if has_children {
         ctx.animate_bool_with_time(
@@ -257,7 +244,9 @@ pub(crate) fn push_node_recursive(
         } else {
             child_parent_alpha
         };
-        for child in children {
+        let mut children: Vec<_> = children.collect();
+        children.sort_by_key(|&(_, name)| name);
+        for (child, _) in children {
             push_node_recursive(
                 child,
                 depth + 1,
@@ -350,7 +339,7 @@ pub(crate) fn get_flat_ordered_entities(
                 true
             };
             if is_root {
-                roots.push((entity, name.as_str().to_string()));
+                roots.push((entity, name.as_str()));
             }
         }
     }

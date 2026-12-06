@@ -511,6 +511,103 @@ pub fn merge_surface_maps(
     }
 }
 
+pub(crate) fn sync_brick_materials(
+    mut commands: Commands,
+    mut cache: ResMut<BrickMaterialCache>,
+    mut studs_materials: ResMut<Assets<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>,
+    mut plain_materials: ResMut<
+        Assets<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>,
+    >,
+    studs_assets: Res<studs::StudsAssets>,
+    library: Option<Res<SurfaceLibrary>>,
+    workspace_studs: Res<WorkspaceShowStuds>,
+    mut last_workspace_studs: Local<Option<bool>>,
+    bricks: Query<
+        (
+            Entity,
+            &components::BrickColor,
+            Option<&components::BrickShapeComponent>,
+            Option<&components::BrickStuds>,
+            Option<&components::BrickMaterial>,
+            Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>,
+            Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>>,
+        ),
+        With<components::Brick>,
+    >,
+    changed: Query<
+        Entity,
+        (
+            With<components::Brick>,
+            With<components::BrickColor>,
+            Or<(
+                Added<components::Brick>,
+                Changed<components::BrickColor>,
+                Changed<components::BrickShapeComponent>,
+                Changed<components::BrickStuds>,
+                Changed<components::BrickMaterial>,
+            )>,
+        ),
+    >,
+) {
+    let workspace_changed = *last_workspace_studs != Some(workspace_studs.enabled);
+    *last_workspace_studs = Some(workspace_studs.enabled);
+    let show_studs = workspace_studs.enabled && !studs_shader_disabled_by_env();
+    let library = library.as_deref();
+    let mut update_material = |(entity, color, shape, studs, surface, current_studs, current_plain): (
+        Entity,
+        &components::BrickColor,
+        Option<&components::BrickShapeComponent>,
+        Option<&components::BrickStuds>,
+        Option<&components::BrickMaterial>,
+        Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>,
+        Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>>,
+    )| {
+        let surface = surface.copied().unwrap_or_default();
+        if show_studs && studs.is_none_or(|studs| studs.enabled) {
+            let shape = shape.map(|shape| shape.shape).unwrap_or_default();
+            let handle = studs_material_for_color(
+                &mut cache,
+                &mut studs_materials,
+                &studs_assets,
+                library,
+                surface,
+                color.color,
+                studs_style_for_shape(shape),
+            );
+            if current_studs.is_none_or(|material| material.0.id() != handle.id()) {
+                commands.entity(entity).try_insert(MeshMaterial3d(handle));
+            }
+            if current_plain.is_some() {
+                commands.entity(entity).try_remove::<MeshMaterial3d<
+                    ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>,
+                >>();
+            }
+        } else {
+            let handle = plain_material_for_color(
+                &mut cache,
+                &mut plain_materials,
+                library,
+                surface,
+                color.color,
+            );
+            if current_plain.is_none_or(|material| material.0.id() != handle.id()) {
+                commands.entity(entity).try_insert(MeshMaterial3d(handle));
+            }
+            if current_studs.is_some() {
+                commands.entity(entity).try_remove::<MeshMaterial3d<
+                    ExtendedMaterial<StandardMaterial, studs::StudsExtension>,
+                >>();
+            }
+        }
+    };
+
+    if workspace_changed {
+        bricks.iter().for_each(&mut update_material);
+    } else {
+        bricks.iter_many(changed.iter()).for_each(&mut update_material);
+    }
+}
+
 pub fn sync_transparent_brick_shadow_receive(
     mut commands: Commands,
     query: Query<

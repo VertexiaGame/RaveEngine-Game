@@ -127,26 +127,37 @@ pub fn trigger_run_service_events(world: &mut World) {
     }
 }
 
-pub(crate) fn cache_service_entities(mut cache: ResMut<ServiceEntities>, query: Query<(Entity, &Name)>) {
+pub(crate) fn cache_service_entities(
+    mut cache: ResMut<ServiceEntities>,
+    names: Query<(Entity, &Name)>,
+    changed_names: Query<(Entity, &Name), Changed<Name>>,
+    mut initialized: Local<bool>,
+) {
+    let mut rescan = !*initialized;
+    *initialized = true;
     if cache.workspace.is_some_and(
-        |entity| !matches!(query.get(entity), Ok((_, name)) if name.as_str() == "Workspace"),
+        |entity| !matches!(names.get(entity), Ok((_, name)) if name.as_str() == "Workspace"),
     ) {
         cache.workspace = None;
+        rescan = true;
     }
     if cache.players.is_some_and(
-        |entity| !matches!(query.get(entity), Ok((_, name)) if name.as_str() == "Players"),
+        |entity| !matches!(names.get(entity), Ok((_, name)) if name.as_str() == "Players"),
     ) {
         cache.players = None;
+        rescan = true;
     }
     if cache.lighting.is_some_and(
-        |entity| !matches!(query.get(entity), Ok((_, name)) if name.as_str() == "Lighting"),
+        |entity| !matches!(names.get(entity), Ok((_, name)) if name.as_str() == "Lighting"),
     ) {
         cache.lighting = None;
+        rescan = true;
     }
     if cache.asset_service.is_some_and(
-        |entity| !matches!(query.get(entity), Ok((_, name)) if name.as_str() == "AssetService"),
+        |entity| !matches!(names.get(entity), Ok((_, name)) if name.as_str() == "AssetService"),
     ) {
         cache.asset_service = None;
+        rescan = true;
     }
 
     if cache.workspace.is_some()
@@ -157,7 +168,7 @@ pub(crate) fn cache_service_entities(mut cache: ResMut<ServiceEntities>, query: 
         return;
     }
 
-    for (entity, name) in &query {
+    let mut remember_service = |(entity, name): (Entity, &Name)| {
         match name.as_str() {
             "Workspace" if cache.workspace.is_none() => cache.workspace = Some(entity),
             "Players" if cache.players.is_none() => cache.players = Some(entity),
@@ -165,6 +176,11 @@ pub(crate) fn cache_service_entities(mut cache: ResMut<ServiceEntities>, query: 
             "AssetService" if cache.asset_service.is_none() => cache.asset_service = Some(entity),
             _ => {}
         }
+    };
+    if rescan {
+        names.iter().for_each(&mut remember_service);
+    } else {
+        changed_names.iter().for_each(&mut remember_service);
     }
 }
 

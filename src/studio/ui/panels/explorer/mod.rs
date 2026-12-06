@@ -94,22 +94,32 @@ pub fn draw_explorer(
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
     explorer_cache: &mut ExplorerRowCache,
     expanded: &mut HashSet<Entity>,
-    explorer_changed: bool,
 ) {
-    let still_animating = explorer_cache
-        .rows
-        .iter()
-        .any(|r| (r.expand_t > 0.02 && r.expand_t < 0.98) || (r.alpha > 0.02 && r.alpha < 0.98));
-    if explorer_changed || explorer_cache.dirty || still_animating {
+    if explorer_cache.dirty {
+        let mut players: Vec<_> = explorer_query
+            .iter()
+            .filter_map(|(entity, name, ..)| {
+                let name = name.as_str();
+                (name == "Player" || name.starts_with("Player_")).then_some((entity, name))
+            })
+            .collect();
+        players.sort_by_key(|&(_, name)| name);
+        explorer_cache.players.clear();
+        explorer_cache.players.extend(players.into_iter().map(|(entity, _)| entity));
+    }
+
+    let update_rows = |explorer_cache: &mut ExplorerRowCache, expanded: &HashSet<Entity>| {
         build_explorer_rows(&mut explorer_cache.rows, expanded, explorer_query, ui.ctx());
         explorer_cache.dirty = false;
-        let still_animating_after = explorer_cache.rows.iter().any(|r| {
+        explorer_cache.animating = explorer_cache.rows.iter().any(|r| {
             (r.expand_t > 0.02 && r.expand_t < 0.98) || (r.alpha > 0.02 && r.alpha < 0.98)
         });
-        if still_animating_after {
+        if explorer_cache.animating {
             ui.ctx().request_repaint();
-            explorer_cache.dirty = true;
         }
+    };
+    if explorer_cache.dirty || explorer_cache.animating {
+        update_rows(explorer_cache, expanded);
     }
 
     let workspace_id = ui.make_persistent_id("workspace_collapsing_header");
@@ -141,25 +151,6 @@ pub fn draw_explorer(
         players_state.set_open(!open);
         players_state.store(ui.ctx());
     }
-
-    let mut sorted_players = Vec::new();
-    for (entity, name, _, _, _, _, _, _, _, _, _, _) in explorer_query {
-        let name_str = name.as_str();
-        if name_str == "Player" || name_str.starts_with("Player_") {
-            sorted_players.push(entity);
-        }
-    }
-    sorted_players.sort_by(|&a, &b| {
-        let name_a = explorer_query
-            .get(a)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-            .unwrap_or("");
-        let name_b = explorer_query
-            .get(b)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-            .unwrap_or("");
-        name_a.cmp(name_b)
-    });
 
     let lighting_id = ui.make_persistent_id("lighting_collapsing_header");
     let mut lighting_state = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -205,11 +196,7 @@ pub fn draw_explorer(
             current = parent;
         }
         if expanded_any {
-            explorer_cache.dirty = true;
-        }
-        if explorer_cache.dirty {
-            build_explorer_rows(&mut explorer_cache.rows, expanded, explorer_query, ui.ctx());
-            explorer_cache.dirty = false;
+            update_rows(explorer_cache, expanded);
         }
         if let Some(index) = explorer_cache
             .rows
@@ -243,7 +230,7 @@ pub fn draw_explorer(
         }
     });
 
-    let players_section_height = 28.0 + sorted_players.len() as f32 * EXPLORER_ROW_HEIGHT;
+    let players_section_height = 28.0 + explorer_cache.players.len() as f32 * EXPLORER_ROW_HEIGHT;
 
     let mut row_hovered = false;
     let body_res = workspace_res.body(|ui| {
@@ -312,6 +299,13 @@ pub fn draw_explorer(
                     );
             } else {
                 for i in 0..explorer_cache.rows.len() {
+                    if ui.next_widget_position().y >= ui.clip_rect().bottom() {
+                        let spacing = ui.spacing().item_spacing.y;
+                        let rows = (explorer_cache.rows.len() - i) as f32;
+                        let height = rows * EXPLORER_ROW_HEIGHT + (rows - 1.0) * spacing;
+                        ui.allocate_space(egui::vec2(ui.available_width(), height));
+                        break;
+                    }
                     let row = explorer_cache.rows[i];
                     row_hovered |= render_flat_row(
                         ui,
@@ -373,7 +367,7 @@ pub fn draw_explorer(
     });
 
     players_res.body(|ui| {
-        for &child in &sorted_players {
+        for &child in &explorer_cache.players {
             draw_player_node(ui, child, selection, explorer_query, players_tex);
         }
     });

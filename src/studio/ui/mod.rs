@@ -210,11 +210,8 @@ pub struct UiQueries<'w, 's> {
         's,
         (),
         Or<(
-            Added<Name>,
             Changed<Name>,
-            Added<ChildOf>,
             Changed<ChildOf>,
-            Added<Children>,
             Changed<Children>,
             Added<Brick>,
             Added<crate::scripting::ecs::ServerScript>,
@@ -226,6 +223,7 @@ pub struct UiQueries<'w, 's> {
             Added<crate::common::game::assets::components::Sound>,
         )>,
     >,
+    pub removed_names: RemovedComponents<'w, 's, Name>,
     pub removed_children: RemovedComponents<'w, 's, Children>,
     pub removed_child_of: RemovedComponents<'w, 's, ChildOf>,
     pub removed_brick: RemovedComponents<'w, 's, Brick>,
@@ -682,6 +680,16 @@ pub fn studio_ui(
     });
     let workspace_rect = ctx.available_rect();
 
+    ui_res.explorer_cache.dirty |= !queries.explorer_changes.is_empty()
+        || !queries.removed_names.is_empty()
+        || !queries.removed_children.is_empty()
+        || !queries.removed_child_of.is_empty()
+        || !queries.removed_brick.is_empty()
+        || !queries.removed_images.is_empty()
+        || !queries.removed_textures.is_empty()
+        || !queries.removed_meshes.is_empty()
+        || !queries.removed_sounds.is_empty();
+
     let panel_layout = layout.show(
         ctx,
         workspace_rect,
@@ -689,14 +697,6 @@ pub fn studio_ui(
         |kind, ui| match kind {
             layout::PanelKind::Explorer => {
                 ui.add_enabled_ui(!onboarding_active, |ui| {
-                    let explorer_changed = !queries.explorer_changes.is_empty()
-                        || !queries.removed_children.is_empty()
-                        || !queries.removed_child_of.is_empty()
-                        || !queries.removed_brick.is_empty()
-                        || !queries.removed_images.is_empty()
-                        || !queries.removed_textures.is_empty()
-                        || !queries.removed_meshes.is_empty()
-                        || !queries.removed_sounds.is_empty();
                     panels::draw_explorer(
                         ui,
                         &mut ui_res.commands,
@@ -726,7 +726,6 @@ pub fn studio_ui(
                         &queries.sound_asset_query,
                         &mut ui_res.explorer_cache,
                         &mut ui_res.explorer_expanded,
-                        explorer_changed,
                     );
                 });
             }
