@@ -12,11 +12,7 @@ pub(crate) fn sanitize_brick_transform(transform: &Transform) -> Transform {
     if !out.translation.is_finite() {
         out.translation = Vec3::ZERO;
     }
-    if !out.scale.is_finite() {
-        out.scale = Vec3::ONE;
-    } else {
-        out.scale = out.scale.max(Vec3::splat(0.01));
-    }
+    out.scale = sanitize_brick_scale(out.scale);
     if !out.rotation.is_finite()
         || out.rotation.length_squared() < 1e-6
         || !out.rotation.length_squared().is_finite()
@@ -26,6 +22,14 @@ pub(crate) fn sanitize_brick_transform(transform: &Transform) -> Transform {
         out.rotation = out.rotation.normalize();
     }
     out
+}
+
+fn sanitize_brick_scale(scale: Vec3) -> Vec3 {
+    if scale.is_finite() {
+        scale.max(Vec3::splat(0.01))
+    } else {
+        Vec3::ONE
+    }
 }
 
 pub(crate) fn physics_components_ready(
@@ -452,16 +456,16 @@ pub(crate) fn sync_brick_physics_after_changes(
             .as_ref()
             .map(|r| r.is_changed())
             .unwrap_or(false);
-        let sanitized = sanitize_brick_transform(transform);
-        let scale_mismatch =
-            (collider.scale() - sanitized.scale).length_squared() > 1e-6;
-        if !shape_changed && !phys_changed && !scale_mismatch {
+        let needs_update = shape_changed
+            || phys_changed
+            || (collider.scale() - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;
+        if !needs_update {
             continue;
         }
         if attach_brick_physics(
             &mut commands,
             entity,
-            &sanitized,
+            transform,
             client_mode,
             brick_opt.is_some(),
             shape_opt,

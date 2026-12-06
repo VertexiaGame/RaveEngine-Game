@@ -88,7 +88,6 @@ impl Plugin for ClientPlugin {
                     update_replication_stats,
                     sync_predicted_interpolated_transforms,
                     interpolate_remote_transforms.after(sync_predicted_interpolated_transforms),
-                    sync_brick_color_to_material,
                     send_player_moves,
                     sync_local_player,
                     sync_local_player_properties.after(sync_local_player),
@@ -121,7 +120,6 @@ impl Plugin for ClientPlugin {
                 )
                     .run_if(is_playtesting),
             )
-            .add_systems(Update, sync_brick_studs_to_material)
             .add_systems(Update, cleanup_orphaned_visuals)
             .add_systems(Update, (reset_playtest_transient_state, crate::client::avatar::reset_on_exit))
             .add_systems(Update, crate::client::ui::toggle_main_menu.run_if(is_playtesting))

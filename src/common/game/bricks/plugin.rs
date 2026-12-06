@@ -2,16 +2,15 @@ use super::components;
 use super::data;
 use super::material::{
     BrickMaterialCache, WorkspaceShowStuds, configure_surface_samplers, merge_surface_maps,
-    prepare_albedo_maps, setup_surfaces, sync_transparent_brick_shadow_receive,
+    prepare_albedo_maps, setup_surfaces, sync_brick_materials, sync_transparent_brick_shadow_receive,
 };
 use super::mesh::update_brick_meshes_on_shape_change;
 use super::studs;
 use super::visibility::optimize_brick_visibility;
-use bevy::asset::RenderAssetUsages;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::transform::TransformSystems;
 
 pub struct BricksPlugin;
 
@@ -43,9 +42,15 @@ impl Plugin for BricksPlugin {
                         configure_surface_samplers,
                         merge_surface_maps,
                         update_brick_meshes_on_shape_change,
-                        optimize_brick_visibility,
+                        sync_brick_materials,
                         sync_transparent_brick_shadow_receive,
                     ),
+                )
+                .add_systems(
+                    PostUpdate,
+                    optimize_brick_visibility
+                        .after(TransformSystems::Propagate)
+                        .before(VisibilitySystems::VisibilityPropagate),
                 );
         }
     }

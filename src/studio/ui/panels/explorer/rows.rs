@@ -94,7 +94,7 @@ pub(crate) fn render_flat_row(
     else {
         return false;
     };
-    let name_str = name.as_str().to_string();
+    let name_str = name.as_str();
 
     let is_selected = selection.entities.contains(&row.entity);
 
@@ -252,7 +252,7 @@ pub(crate) fn render_flat_row(
                         }
                         ui.add(img);
                         ui.add_space(4.0);
-                        let mut text_element = egui::RichText::new(&name_str)
+                        let mut text_element = egui::RichText::new(name_str)
                             .color(row_text_color)
                             .size(13.5);
                         if is_script_disabled {

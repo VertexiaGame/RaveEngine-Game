@@ -77,15 +77,13 @@ fn stud_plane_uv(
     return StudPlaneSample(current_uv, current_height);
 }
 
-@fragment
-fn fragment(
+fn apply_stud_detail(
     in: VertexOutput,
-    @builtin(front_facing) is_front: bool,
-) -> FragmentOutput {
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
-
+    input: pbr_types::PbrInput,
+    dist: f32,
+    fade: f32,
+) -> pbr_types::PbrInput {
+    var pbr_input = input;
     let model = mesh_functions::get_world_from_local(in.instance_index);
 
     let scale = vec3<f32>(
@@ -99,6 +97,11 @@ fn fragment(
     let r2 = model[2].xyz / scale.z;
 
     let rot_t = transpose(mat3x3<f32>(r0, r1, r2));
+    let local_normal = rot_t * in.world_normal;
+    let triplanar = stud_style.x > 0.5;
+    if (!(triplanar || local_normal.y > 0.85 || local_normal.y < -0.85)) {
+        return pbr_input;
+    }
 
     let translation = model[3].xyz;
 
@@ -107,10 +110,6 @@ fn fragment(
     let stud_count = scale.xz * vec2<f32>(4.0, 2.0);
     let uv = world_size_coord.xz / 0.28 + stud_count * 0.5;
 
-    let local_normal = rot_t * in.world_normal;
-
-    let dist = distance(in.world_position.xyz, view.world_position);
-    let fade = clamp((16.0 - dist) / 12.0, 0.0, 1.0);
     let detail = fade * fade;
 
     let height_lod = log2(max((dist / 0.28) * 0.05, 0.00001));
@@ -121,7 +120,7 @@ fn fragment(
     let num_layers = max(2u, u32(6.0 * detail + 0.5));
     let layer_height = 1.0 / f32(num_layers);
 
-    if (stud_style.x > 0.5 && fade > 0.0005) {
+    if (triplanar) {
         var plane_weights = abs(local_normal);
         plane_weights = plane_weights * plane_weights;
         plane_weights = plane_weights * plane_weights;
@@ -214,7 +213,7 @@ fn fragment(
             blended_rgb,
             pbr_input.material.base_color.a
         );
-    } else if (local_normal.y > 0.85 && fade > 0.0005) {
+    } else if (local_normal.y > 0.85) {
         let parallax_dir = local_view.xz / max(local_view.y, 0.1);
         let parallax_vec = normalize(parallax_dir) * min(length(parallax_dir) * 0.12, 0.12) * detail;
 
@@ -253,7 +252,7 @@ fn fragment(
             blended_rgb,
             pbr_input.material.base_color.a
         );
-    } else if (local_normal.y < -0.85 && fade > 0.0005) {
+    } else if (local_normal.y < -0.85) {
         let inlet_dir = local_view.xz / max(abs(local_view.y), 0.1);
         let inlet_vec = normalize(inlet_dir) * min(length(inlet_dir) * 0.12, 0.12) * detail;
 
@@ -283,6 +282,24 @@ fn fragment(
             blended_rgb,
             pbr_input.material.base_color.a
         );
+    }
+
+    return pbr_input;
+}
+
+@fragment
+fn fragment(
+    in: VertexOutput,
+    @builtin(front_facing) is_front: bool,
+) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+
+    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+
+    let dist = distance(in.world_position.xyz, view.world_position);
+    let fade = clamp((16.0 - dist) / 12.0, 0.0, 1.0);
+    if (fade > 0.0005) {
+        pbr_input = apply_stud_detail(in, pbr_input, dist, fade);
     }
 
     #ifdef PREPASS_PIPELINE

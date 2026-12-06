@@ -25,6 +25,7 @@ pub fn correct_child_transforms(
         (
             Without<ChildOf>,
             With<crate::common::game::bricks::components::Brick>,
+            With<Children>,
         ),
     >,
     child_query: Query<
@@ -92,7 +93,7 @@ pub(crate) fn propagate_unscaled(
                 };
 
                 if let Ok(mut global_transform) = global_transform_query.get_mut(child) {
-                    *global_transform = GlobalTransform::from(child_global_transform);
+                    global_transform.set_if_neq(GlobalTransform::from(child_global_transform));
                 }
 
                 let child_unscaled = Transform {

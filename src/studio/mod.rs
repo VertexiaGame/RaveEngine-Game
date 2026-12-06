@@ -173,7 +173,8 @@ impl Plugin for StudioPlugin {
                 PostUpdate,
                 tools::correct_child_transforms
                     .run_if(tools::any_brick_transform_changed)
-                    .after(bevy::transform::TransformSystems::Propagate),
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .before(crate::common::game::bricks::optimize_brick_visibility),
             )
             .add_systems(EguiPrimaryContextPass, ui::studio_ui);
     }

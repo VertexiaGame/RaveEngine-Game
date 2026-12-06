@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 
 #[cfg(feature = "bench")]
-fn spawn_client_benchmark(mut commands: Commands) {
+pub(crate) fn spawn_client_benchmark(mut commands: Commands) {
     use avian3d::prelude::*;
 
     commands.spawn((
