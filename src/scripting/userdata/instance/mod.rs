@@ -584,6 +584,7 @@ mod tests {
             local p = Instance.new("Part")
             p.Name = "Src"
             p.Position = Vector3.new(10, 20, 30)
+            p.Size = Vector3.new(8, 3, 5)
             p.Color = Color3.fromRGB(255, 0, 0)
             p.Parent = folder
             _G.p = p
@@ -618,6 +619,13 @@ mod tests {
         let cloned_entity = cloned_entity.borrow::<Instance>().unwrap().entity;
         assert_ne!(cloned_entity, original);
         assert!(world.get::<Brick>(cloned_entity).is_some());
+        let original_transform = world.get::<Transform>(original).unwrap();
+        let clone_transform = world.get::<Transform>(cloned_entity).unwrap();
+        let network_transform = world
+            .get::<crate::common::net::components::NetworkTransform>(cloned_entity)
+            .unwrap();
+        assert_eq!(clone_transform.scale, original_transform.scale);
+        assert_eq!(network_transform.scale, original_transform.scale);
         assert_eq!(
             world.get::<ChildOf>(cloned_entity).unwrap().parent(),
             world.get::<ChildOf>(original).unwrap().parent()
