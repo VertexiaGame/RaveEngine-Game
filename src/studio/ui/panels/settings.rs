@@ -390,12 +390,7 @@ fn draw_account_tab(
         if ui.button("Logout").clicked() {
             crate::studio::auth::clear_studio_credentials();
             auth_store.credentials = None;
-            auth_flow.state = None;
-            auth_flow.redirect_uri = None;
-            auth_flow.receiver = None;
-            auth_flow.error = None;
-            auth_flow.waiting_since = None;
-            auth_flow.is_polling = false;
+            *auth_flow = Default::default();
         }
     } else if auth_flow.state.is_some() {
         ui.horizontal(|ui| {
@@ -405,12 +400,7 @@ fn draw_account_tab(
         ui.label(muted("Complete login in your browser, then return here."));
         ui.add_space(4.0);
         if ui.button("Cancel").clicked() {
-            auth_flow.state = None;
-            auth_flow.redirect_uri = None;
-            auth_flow.receiver = None;
-            auth_flow.error = None;
-            auth_flow.waiting_since = None;
-            auth_flow.is_polling = false;
+            *auth_flow = Default::default();
         }
     } else {
         ui.label(egui::RichText::new("VERTEXIA Account").strong().size(13.0));

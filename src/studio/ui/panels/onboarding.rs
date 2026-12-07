@@ -391,33 +391,18 @@ pub fn draw_onboarding(
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new("Waiting for browser authentication...").size(13.0).strong());
                             ui.label(egui::RichText::new("Complete login in your browser, then return here.").size(11.0).color(egui::Color32::from_rgb(100,100,100)));
-                            if let Some(uri) = auth_flow.redirect_uri.clone() {
-                                ui.add_space(6.0);
-                                ui.label(egui::RichText::new(format!("Redirect: {}", uri)).size(9.0).color(egui::Color32::from_rgb(140,140,140)));
-                            }
                             if let Some(err) = auth_flow.error.clone() {
                                 ui.add_space(8.0);
                                 ui.label(egui::RichText::new(err).size(11.0).color(egui::Color32::from_rgb(200,40,40)));
                             }
                             ui.add_space(12.0);
                             if ui.add(egui::Button::new("Cancel")).clicked() {
-                                auth_flow.state = None;
-                                auth_flow.redirect_uri = None;
-                                auth_flow.receiver = None;
-                                auth_flow.error = None;
-                                auth_flow.waiting_since = None;
-                                auth_flow.is_polling = false;
+                                *auth_flow = Default::default();
                             }
                             ui.add_space(8.0);
                             if ui.add(egui::Button::new(egui::RichText::new("Open browser again").size(11.0))).clicked() {
-                                if let (Some(state), Some(uri)) = (auth_flow.state.clone(), auth_flow.redirect_uri.clone()) {
-                                    let website = crate::studio::auth::website_base();
-                                    let url = format!(
-                                        "{website}/studio/auth?state={}&redirect_uri={}",
-                                        crate::studio::auth::urlencoding(&state),
-                                        crate::studio::auth::urlencoding(&uri)
-                                    );
-                                    crate::studio::auth::open_browser(&url);
+                                if let Some(url) = &auth_flow.auth_url {
+                                    crate::studio::auth::open_browser(url);
                                 }
                             }
                         });
