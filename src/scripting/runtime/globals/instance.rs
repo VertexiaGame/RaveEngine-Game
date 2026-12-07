@@ -28,6 +28,9 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             "Folder" => {
                 world.spawn((Name::new(class_name),)).id()
             }
+            "ForceField" => world
+                .spawn((Name::new(class_name), crate::scripting::plugin::player_life::ForceField))
+                .id(),
             "Image" => {
                 world
                     .spawn((
@@ -70,7 +73,7 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             }
             _ => {
                 return Err(mlua::Error::RuntimeError(format!(
-                    "Instance.new: unsupported class '{}' (supported: Part, Folder, Image, Mesh, Texture, Sound)",
+                    "Instance.new: unsupported class '{}' (supported: Part, Folder, ForceField, Image, Mesh, Texture, Sound)",
                     class_name
                 )))
             }

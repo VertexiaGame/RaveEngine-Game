@@ -1,5 +1,6 @@
 pub mod collisions;
 pub mod lifecycle;
+pub(crate) mod player_life;
 pub mod players;
 pub mod plugin;
 pub mod services;

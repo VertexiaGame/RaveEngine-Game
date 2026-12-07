@@ -268,18 +268,18 @@ pub(crate) fn sync_local_player_properties(
 
 pub(crate) fn update_local_player_transparency(
     camera_query: Query<&crate::client::player::CameraSettings, With<crate::client::player::PlayerCamera>>,
-    local_player_query: Query<(&Transform, &Children), With<LocalPlayer>>,
+    local_player_query: Query<(&Children, Option<&crate::common::net::player_life::PlayerLife>), With<LocalPlayer>>,
     child_query: Query<Entity, With<UniqueLocalMaterial>>,
     mut visibility_query: Query<&mut Visibility>,
 ) {
     let Some(camera_settings) = camera_query.iter().next() else {
         return;
     };
-    let Some((_player_transform, children)) = local_player_query.iter().next() else {
+    let Some((children, life)) = local_player_query.iter().next() else {
         return;
     };
 
-    let show = camera_settings.distance > 0.6;
+    let show = camera_settings.distance > 0.6 || life.is_some_and(|life| !life.is_alive());
 
     for child in children.iter() {
         if let Ok(child_entity) = child_query.get(child) {

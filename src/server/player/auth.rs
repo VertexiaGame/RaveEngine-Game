@@ -5,6 +5,7 @@ use crate::common::game::movement::{
 };
 use crate::common::net::components::{NetworkTransform, Player};
 use crate::common::net::messages::PlayerMoveMessage;
+use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -190,9 +191,9 @@ pub fn handle_auth_results(
                             username,
                         },
                         avatar,
-                        Transform::from_xyz(0.0, 5.0, 0.0),
+                        Transform::from_translation(PLAYER_SPAWN_POSITION),
                         NetworkTransform {
-                            translation: Vec3::new(0.0, 5.0, 0.0),
+                            translation: PLAYER_SPAWN_POSITION,
                             rotation: Quat::IDENTITY,
                             scale: Vec3::ONE,
                             velocity: Vec3::ZERO,
@@ -218,6 +219,9 @@ pub fn handle_auth_results(
                         CollidingEntities::default(),
                         SleepingDisabled,
                         ServerMoveState::default(),
+                        PlayerLife::default(),
+                        super::life::PlayerLifeClock::default(),
+                        super::life::HealthChanges::default(),
                         crate::common::game::movement::PlayerMovementPlan::default(),
                         Replicate::default(),
                     ))

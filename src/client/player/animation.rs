@@ -173,20 +173,24 @@ fn locomotion_for(grounded: bool, velocity_studs: Vec3) -> AvatarLocomotion {
 }
 
 pub fn update_avatar_anim_state(
-    mut roots: Query<(&crate::client::PlayerVisualChild, &mut AvatarAnimState)>,
+    mut roots: Query<(&crate::client::PlayerVisualChild, &mut AvatarAnimState), Without<super::ragdoll::AvatarRagdoll>>,
     players: Query<(
         &crate::common::net::components::Player,
         &GlobalTransform,
         Option<&crate::client::LocalPlayer>,
         Option<&crate::common::game::movement::PlayerMovementPlan>,
+        Option<&crate::common::net::player_life::PlayerLife>,
     )>,
     time: Res<Time>,
 ) {
     let delta_secs = time.delta_secs();
     for (visual_child, mut anim) in &mut roots {
-        let Ok((_, transform, local_opt, plan_opt)) = players.get(visual_child.parent) else {
+        let Ok((_, transform, local_opt, plan_opt, life)) = players.get(visual_child.parent) else {
             continue;
         };
+        if life.is_some_and(|life| !life.is_alive()) {
+            continue;
+        }
         let position = transform.translation();
         if !anim.initialized {
             anim.last_position = position;
@@ -224,14 +228,18 @@ pub fn pose_avatar_limbs(
         &mut AvatarAnimState,
         &mut Transform,
         &crate::client::PlayerVisualChild,
-    )>,
+    ), Without<super::ragdoll::AvatarRagdoll>>,
     people: Query<&crate::common::net::avatar::AvatarAppearance>,
+    lives: Query<&crate::common::net::player_life::PlayerLife>,
     mut limbs: Query<(&mut AvatarLimb, &mut Transform), Without<AvatarRig>>,
     time: Res<Time>,
 ) {
     let delta_secs = time.delta_secs();
     let now = time.elapsed_secs();
     for (rig, anim, mut root_transform, visual_child) in &mut roots {
+        if lives.get(visual_child.parent).is_ok_and(|life| !life.is_alive()) {
+            continue;
+        }
         let tool_equipped = people
             .get(visual_child.parent)
             .is_ok_and(|person| person.tool > 0);

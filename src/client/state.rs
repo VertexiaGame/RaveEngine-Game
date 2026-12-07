@@ -55,6 +55,7 @@ pub(crate) struct RemoteSample {
 pub(crate) struct RemoteInterpBuffer {
     pub(crate) samples: std::collections::VecDeque<RemoteSample>,
     pub(crate) last_seen: f64,
+    pub(crate) generation: Option<u32>,
 }
 
 pub(crate) const LOCAL_SERVER_SAMPLE_MAX_AGE: f64 = 1.0;

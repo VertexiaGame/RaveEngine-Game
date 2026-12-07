@@ -7,6 +7,9 @@ use std::time::Duration;
 use crate::common::net::api::api_base;
 use crate::common::net::avatar::AvatarAppearance;
 use crate::common::net::components::Player;
+use crate::common::net::messages::{GameChannel, ResetCharacterRequest};
+use crate::common::net::player_life::PlayerLife;
+use lightyear::prelude::MessageSender;
 
 const ICON_PATHS: [(&str, &str); 7] = [
     ("players", "content/game/ui/stuff/players.png"),
@@ -314,7 +317,7 @@ fn draw_pill(
     icon: egui::TextureId,
     icon_size: (f32, f32),
     selected: bool,
-) {
+) -> bool {
     let response = ui.allocate_rect(rect, egui::Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -339,6 +342,7 @@ fn draw_pill(
         m.tab_font.clone(),
         if selected { TEXT_DARK } else { TEXT_LIGHT },
     );
+    response.clicked()
 }
 
 fn draw_tab_row(
@@ -462,7 +466,7 @@ fn draw_action_row(
     painter: &egui::Painter,
     m: &MenuMetrics,
     icons: &MenuIcons,
-) {
+) -> bool {
     let (row, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), m.row_height),
         egui::Sense::hover(),
@@ -492,7 +496,7 @@ fn draw_action_row(
             BUTTON_ICON,
             true,
         );
-        draw_pill(
+        let reset_requested = draw_pill(
             ui,
             painter,
             reset,
@@ -513,7 +517,8 @@ fn draw_action_row(
             false,
         );
         ui.advance_cursor_after_rect(row);
-    });
+        reset_requested
+    }).inner
 }
 
 pub fn draw_main_menu(
@@ -524,7 +529,9 @@ pub fn draw_main_menu(
     players: Query<(Ref<Player>, &AvatarAppearance)>,
     mut roster: Local<MenuRoster>,
     headshots: Res<MenuHeadshots>,
-    state: Res<MainMenuState>,
+    mut state: ResMut<MainMenuState>,
+    local_life: Query<&PlayerLife, With<crate::client::LocalPlayer>>,
+    mut reset_sender: Query<&mut MessageSender<ResetCharacterRequest>>,
 ) {
     for (key, path) in ICON_PATHS {
         let handle = if let Some(handle) = textures.handles.get(key) {
@@ -580,10 +587,17 @@ pub fn draw_main_menu(
     let headshot_ids = &textures.headshots;
     let players = &roster.players;
 
-    egui::Area::new(egui::Id::new("client_main_menu_area"))
+    let reset_requested = egui::Area::new(egui::Id::new("client_main_menu_area"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, slide))
         .fade_in(false)
-        .show(ctx, |ui| show_menu(ui, &m, &icons, players, headshot_ids, anim));
+        .show(ctx, |ui| show_menu(ui, &m, &icons, players, headshot_ids, anim)).inner;
+    if state.visible && reset_requested
+        && let Some(life) = local_life.iter().next().filter(|life| life.is_alive())
+        && let Some(mut sender) = reset_sender.iter_mut().next()
+    {
+        let _ = sender.send::<GameChannel>(ResetCharacterRequest { generation: life.generation() });
+        state.visible = false;
+    }
 }
 
 fn show_menu(
@@ -593,7 +607,7 @@ fn show_menu(
     players: &[MenuPlayer],
     headshots: &HashMap<i32, egui::TextureId>,
     anim: f32,
-) {
+) -> bool {
     let (menu_rect, _) = ui.allocate_exact_size(m.menu_size, egui::Sense::hover());
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(anim);
@@ -626,8 +640,8 @@ fn show_menu(
             );
         }
         ui.add_space(filler);
-        draw_action_row(ui, &painter, m, icons);
-    });
+        draw_action_row(ui, &painter, m, icons)
+    }).inner
 }
 
 #[cfg(test)]
@@ -803,6 +817,47 @@ mod tests {
             .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
             .count();
         assert_eq!(text_count, 7);
+    }
+
+    #[test]
+    fn player_life_menu_reset_responds_to_the_reset_button() {
+        let metrics = MenuMetrics::new(1.0);
+        let icons = test_icons();
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..default()
+        };
+        let requested = std::cell::Cell::new(false);
+        let draw = |ctx: &egui::Context| {
+            let result = egui::Area::new(egui::Id::new("reset_menu_test"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .fade_in(false)
+                .show(ctx, |ui| show_menu(ui, &metrics, &icons, &[], &HashMap::new(), 1.0));
+            requested.set(result.inner);
+        };
+        let _ = ctx.run(input.clone(), draw);
+        let output = ctx.run(input.clone(), draw);
+        let buttons = rects_by_color(&output, PILL_IDLE, metrics.pill_height);
+        assert_eq!(buttons.len(), 3);
+        for (button, expected) in [(buttons[2], false), (buttons[1], true)] {
+            let pos = button.center();
+            let mut action_input = input.clone();
+            action_input.events.push(egui::Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                action_input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(action_input, draw);
+            assert_eq!(requested.get(), expected);
+        }
     }
 
     #[test]

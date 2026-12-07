@@ -6,6 +6,7 @@ use crate::common::game::bricks::studs;
 use crate::common::game::bricks::studs::{StudsAssets, StudsExtension};
 use crate::common::game::physics::PhysicsSimulationState;
 use crate::common::net::components::NetworkTransform;
+use crate::common::net::player_life::PlayerLife;
 use avian3d::prelude::*;
 use bevy::ecs::change_detection::DetectChanges;
 use bevy::ecs::change_detection::Ref;
@@ -92,6 +93,7 @@ pub(crate) fn send_player_moves(
             &LinearVelocity,
             &crate::common::game::movement::PlayerMovementPlan,
             &LocalInterpState,
+            Option<&PlayerLife>,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
@@ -104,9 +106,12 @@ pub(crate) fn send_player_moves(
         )>,
     >,
 ) {
-    let Some((position, lin_vel, plan, interp)) = local_query.iter().next() else {
+    let Some((position, lin_vel, plan, interp, life)) = local_query.iter().next() else {
         return;
     };
+    if life.is_some_and(|life| !life.is_alive()) {
+        return;
+    }
     let Some(camera_settings) = camera_query.iter().next() else {
         return;
     };
@@ -115,6 +120,7 @@ pub(crate) fn send_player_moves(
     };
 
     let message = crate::common::net::messages::PlayerMoveMessage {
+        generation: life.map_or(0, PlayerLife::generation),
         position: position.0,
         velocity: lin_vel.0,
         grounded: plan.grounded,

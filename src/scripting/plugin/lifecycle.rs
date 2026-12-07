@@ -13,7 +13,7 @@ pub(crate) fn spawn_and_run_callback(
     lua: &Lua,
     scheduler: &Arc<Mutex<LuaScheduler>>,
     func: LuaFunction,
-    arg: LuaValue,
+    arg: impl mlua::IntoLuaMulti,
     callback_key: &Arc<mlua::RegistryKey>,
     source: String,
 ) {

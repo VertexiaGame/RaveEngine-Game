@@ -1,6 +1,7 @@
 pub mod core;
 pub mod events;
 pub mod hierarchy;
+pub(crate) mod player_life;
 pub mod properties;
 pub mod signals;
 pub use core::{Instance, class_name_of, find_service_entity};
@@ -47,6 +48,9 @@ impl LuaUserData for Instance {
 
             let key_str = key.to_str()?;
             let key_ref: &str = key_str.as_ref();
+            if let Some(res) = player_life::get(lua, world, this.entity, key_ref) {
+                return res;
+            }
             if let Some(res) = properties::try_get_property(lua, this, world, key_ref) {
                 return res;
             }
@@ -72,6 +76,9 @@ impl LuaUserData for Instance {
 
             let key_str = key.to_str()?;
             let key_ref: &str = key_str.as_ref();
+            if let Some(res) = player_life::set(lua, world, this.entity, key_ref, &value) {
+                return res;
+            }
             if let Some(res) = hierarchy::try_set_hierarchy(lua, this, world, key_ref, value.clone()) {
                 return res;
             }

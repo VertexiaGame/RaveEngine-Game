@@ -1,4 +1,8 @@
-use RaveEngineLib::common::net::messages::{GameChannel, HelloMessage};
+use RaveEngineLib::common::net::components::{NetworkTransform, Player};
+use RaveEngineLib::common::net::messages::{
+    GameChannel, HelloMessage, InputChannel, PlayerMoveMessage, ResetCharacterRequest,
+};
+use RaveEngineLib::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
@@ -151,6 +155,114 @@ fn build_client_app(port: u16, client_id: u64) -> App {
     app.add_systems(Update, (trigger_connect, send_hello));
     app.finish();
     app
+}
+
+fn wait_for_life_update(
+    server: &mut App,
+    clients: &mut [App],
+    mut ready: impl FnMut(&mut App, &mut [App]) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        server.update();
+        for client in clients.iter_mut() {
+            client.update();
+        }
+        if ready(server, clients) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for a player life or movement update");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn replicated_life(app: &mut App, id: u64) -> Option<(PlayerLife, Vec3)> {
+    let world = app.world_mut();
+    let mut query = world.query::<(&Player, &PlayerLife, &NetworkTransform)>();
+    query.iter(world).find(|(player, _, _)| player.client_id == id)
+        .map(|(_, life, transform)| (*life, transform.translation))
+}
+
+fn send_position(client: &mut App, generation: u32, teleport_epoch: u32, position: Vec3) {
+    let world = client.world_mut();
+    let mut query = world.query::<&mut MessageSender<PlayerMoveMessage>>();
+    query.single_mut(world).unwrap().send::<InputChannel>(PlayerMoveMessage {
+        generation,
+        position,
+        velocity: Vec3::ZERO,
+        grounded: false,
+        yaw: 0.0,
+        in_first_person: false,
+        in_shift_lock: false,
+        teleport_epoch,
+    });
+}
+
+#[test]
+fn player_life_replicates_death_and_respawn_to_owner_and_observer() {
+    use bevy::time::TimeUpdateStrategy;
+    const OWNER: u64 = 8001;
+    let port = free_port();
+    let mut server = build_server_app(port);
+    let mut clients = [build_client_app(port, OWNER), build_client_app(port, OWNER + 1)];
+    wait_for_life_update(&mut server, &mut clients, |_, clients| {
+        clients.iter_mut().all(|client| {
+            replicated_life(client, OWNER).is_some_and(|(life, _)| life.is_alive())
+                && replicated_life(client, OWNER + 1).is_some_and(|(life, _)| life.is_alive())
+        })
+    });
+    let death_position = PLAYER_SPAWN_POSITION + Vec3::X;
+    send_position(&mut clients[0], 0, 0, death_position);
+    wait_for_life_update(&mut server, &mut clients, |_, clients| {
+        clients.iter_mut().all(|client| {
+            replicated_life(client, OWNER).is_some_and(|(_, pos)| pos == death_position)
+        })
+    });
+    let send_reset = |client: &mut App, generation| {
+        let world = client.world_mut();
+        let mut query = world.query::<&mut MessageSender<ResetCharacterRequest>>();
+        query.single_mut(world).unwrap().send::<GameChannel>(ResetCharacterRequest { generation });
+    };
+    send_reset(&mut clients[0], 0);
+    wait_for_life_update(&mut server, &mut clients, |_, clients| {
+        clients.iter_mut().all(|client| {
+            replicated_life(client, OWNER).is_some_and(|(life, pos)| life.health() == 0.0 && pos == death_position)
+                && replicated_life(client, OWNER + 1).is_some_and(|(life, _)| life.is_alive())
+        })
+    });
+    send_position(&mut clients[0], 0, 0, death_position + Vec3::X);
+    let mut frames = 0;
+    wait_for_life_update(&mut server, &mut clients, |server, _| {
+        frames += 1;
+        assert_eq!(replicated_life(server, OWNER).unwrap().1, death_position);
+        frames == 20
+    });
+
+    server.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)));
+    wait_for_life_update(&mut server, &mut clients, |_, clients| {
+        clients.iter_mut().all(|client| {
+            replicated_life(client, OWNER).is_some_and(|(life, pos)| {
+                life.generation() == 1 && life.health() == 100.0 && pos == PLAYER_SPAWN_POSITION
+            })
+        })
+    });
+    send_reset(&mut clients[0], 0);
+    send_position(&mut clients[0], 0, 0, PLAYER_SPAWN_POSITION + Vec3::X);
+    let mut frames = 0;
+    wait_for_life_update(&mut server, &mut clients, |server, _| {
+        frames += 1;
+        let (life, position) = replicated_life(server, OWNER).unwrap();
+        assert!(life.accepts_input(1));
+        assert_eq!(position, PLAYER_SPAWN_POSITION);
+        frames == 20
+    });
+    let new_position = PLAYER_SPAWN_POSITION + Vec3::X * 0.05;
+    send_position(&mut clients[0], 1, 1, new_position);
+    wait_for_life_update(&mut server, &mut clients, |_, clients| {
+        clients.iter_mut().all(|client| {
+            replicated_life(client, OWNER).is_some_and(|(life, pos)| life.accepts_input(1) && pos == new_position)
+        })
+    });
 }
 
 #[test]

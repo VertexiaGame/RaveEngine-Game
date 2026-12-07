@@ -7,6 +7,7 @@ use crate::client::avatar::{AvatarVisualState, ClientAvatarStore};
 use crate::client::components::LocalPlayer;
 use crate::client::player::animation::AVATAR_STUD_SCALE;
 use crate::common::net::avatar::{AvatarAppearance, mesh_key, texture_key};
+use crate::common::net::player_life::PlayerLife;
 
 #[derive(Component)]
 pub struct DroppedHat {
@@ -97,6 +98,7 @@ pub(crate) fn drop_hats_on_equal(
             &Transform,
             &mut AvatarAppearance,
             Option<&mut AvatarVisualState>,
+            Option<&PlayerLife>,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
@@ -116,11 +118,14 @@ pub(crate) fn drop_hats_on_equal(
     if wants_keyboard {
         return;
     }
-    let Ok((player_entity, player_transform, mut appearance, visual_state_opt)) =
+    let Ok((player_entity, player_transform, mut appearance, visual_state_opt, life)) =
         players.single_mut()
     else {
         return;
     };
+    if life.is_some_and(|life| !life.is_alive()) {
+        return;
+    }
     let _ = player_entity;
     let mut drop_id: Option<i32> = None;
     let mut drop_translation: Option<Vec3> = None;

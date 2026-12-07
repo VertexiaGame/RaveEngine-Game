@@ -1,6 +1,8 @@
 pub mod animation;
+pub(crate) mod life;
 pub mod loader;
 pub mod play_camera;
+mod ragdoll;
 pub mod sounds;
 
 use bevy::prelude::*;
@@ -28,6 +30,7 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(sounds::PlayerSoundsPlugin);
         app.add_plugins(crate::common::game::assets::sounds::SoundInstancesPlugin);
+        app.add_systems(PostUpdate, ragdoll::cleanup_orphaned_ragdolls);
         app.add_systems(
             Update,
             (
@@ -41,6 +44,9 @@ impl Plugin for PlayerPlugin {
             (
                 crate::client::interpolate_local_player_transform
                     .before(crate::client::player::play_camera::update_camera),
+                ragdoll::sync_avatar_ragdolls
+                    .after(crate::client::interpolate_local_player_transform)
+                    .before(bevy::transform::TransformSystems::Propagate),
                 crate::client::player::play_camera::update_camera
                     .before(bevy::transform::TransformSystems::Propagate),
             )

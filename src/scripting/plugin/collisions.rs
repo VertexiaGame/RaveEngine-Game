@@ -10,6 +10,12 @@ use bevy::prelude::*;
 use mlua::prelude::*;
 use std::sync::{Arc, Mutex};
 
+fn touched_instance(world: &World, entity: Entity) -> crate::scripting::userdata::instance::Instance {
+    let entity = world.get::<super::player_life::CharacterLink>(entity)
+        .map_or(entity, |link| link.root_part);
+    crate::scripting::userdata::instance::Instance { entity }
+}
+
 pub(crate) fn collect_signal_callbacks(
     lua: &Lua,
     registry: &crate::scripting::vm::scheduler::ScriptRegistry,
@@ -88,9 +94,7 @@ pub fn detect_touched_collisions(
                     &registry,
                     (a, "Touched"),
                     |lua| {
-                        lua.create_userdata(crate::scripting::userdata::instance::Instance {
-                            entity: b,
-                        })
+                        lua.create_userdata(touched_instance(world, b))
                         .map(LuaValue::UserData)
                     },
                     &mut callbacks,
@@ -100,9 +104,7 @@ pub fn detect_touched_collisions(
                     &registry,
                     (b, "Touched"),
                     |lua| {
-                        lua.create_userdata(crate::scripting::userdata::instance::Instance {
-                            entity: a,
-                        })
+                        lua.create_userdata(touched_instance(world, a))
                         .map(LuaValue::UserData)
                     },
                     &mut callbacks,
@@ -136,9 +138,7 @@ pub fn detect_touched_collisions(
                     &registry,
                     (a, "Touched"),
                     |lua| {
-                        lua.create_userdata(crate::scripting::userdata::instance::Instance {
-                            entity: b,
-                        })
+                        lua.create_userdata(touched_instance(world, b))
                         .map(LuaValue::UserData)
                     },
                     &mut callbacks,
@@ -148,9 +148,7 @@ pub fn detect_touched_collisions(
                     &registry,
                     (b, "Touched"),
                     |lua| {
-                        lua.create_userdata(crate::scripting::userdata::instance::Instance {
-                            entity: a,
-                        })
+                        lua.create_userdata(touched_instance(world, a))
                         .map(LuaValue::UserData)
                     },
                     &mut callbacks,

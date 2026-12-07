@@ -4,6 +4,7 @@ pub mod avatar;
 pub mod components;
 pub mod messages;
 pub mod netcode;
+pub mod player_life;
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
@@ -40,6 +41,7 @@ pub fn register_protocol(app: &mut App) {
     .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
 
     app.component::<components::Player>().replicate();
+    app.component::<player_life::PlayerLife>().replicate();
     app.component::<avatar::AvatarAppearance>().replicate();
     app.component::<components::NetworkTransform>().replicate();
     app.component::<components::PlayersServiceContainer>()
@@ -75,6 +77,9 @@ pub fn register_protocol(app: &mut App) {
         .replicate();
 
     app.register_message::<messages::PlayerMoveMessage>()
+        .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
+
+    app.register_message::<messages::ResetCharacterRequest>()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
 
     app.register_message::<messages::HelloMessage>()

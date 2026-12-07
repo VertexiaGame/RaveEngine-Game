@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod chat;
 pub mod components;
+pub(crate) mod life;
 pub mod movement;
 pub mod service;
 pub mod sound;

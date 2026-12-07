@@ -7,6 +7,7 @@ pub struct InputChannel;
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PlayerMoveMessage {
+    pub generation: u32,
     pub position: Vec3,
     pub velocity: Vec3,
     pub grounded: bool,
@@ -14,6 +15,11 @@ pub struct PlayerMoveMessage {
     pub in_first_person: bool,
     pub in_shift_lock: bool,
     pub teleport_epoch: u32, // last teleport applied by the client
+}
+
+#[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct ResetCharacterRequest {
+    pub generation: u32,
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone)]
@@ -52,11 +58,13 @@ pub enum PlayerSoundKind {
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
 pub struct PlayerSoundRequest {
+    pub generation: u32,
     pub kind: PlayerSoundKind,
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
 pub struct PlayerSoundBroadcast {
+    pub generation: u32,
     pub kind: PlayerSoundKind,
     pub position: Vec3,
     pub source_client_id: u64,

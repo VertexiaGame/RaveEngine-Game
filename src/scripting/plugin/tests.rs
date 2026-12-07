@@ -83,6 +83,124 @@ fn client_global<T: FromLua>(app: &App, name: &str) -> T {
 }
 
 #[test]
+fn player_life_luau_damage_and_respawn_follow_humanoid_lifecycle() {
+    use crate::common::net::player_life::PlayerLife;
+    use crate::server::player::life::HealthChanges;
+
+    let mut app = script_app();
+    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer));
+    app.world_mut().spawn(ServerScript {
+        code: r#"
+            local players = game:GetService("Players")
+            _G.order = ""
+            _G.health_events = {}
+            _G.deaths = 0
+            players.PlayerAdded:Connect(function(player)
+                _G.order ..= "P"
+                assert(player.Character:IsA("Model"))
+                player.CharacterRemoving:Connect(function(character)
+                    _G.order ..= "R"
+                    assert(character == _G.original and character.Humanoid.Health == 0)
+                end)
+                player.CharacterAdded:Connect(function(character)
+                    _G.order ..= "C"
+                    assert(character == player.Character and players:GetPlayerFromCharacter(character) == player)
+                    local humanoid = character:WaitForChild("Humanoid")
+                    assert(humanoid == character:FindFirstChildOfClass("Humanoid"))
+                    assert(humanoid.Health == 100 and humanoid.MaxHealth == 100)
+                    if _G.original then
+                        assert(_G.original ~= character)
+                        assert(not pcall(function() return _G.old_humanoid.Health end))
+                        return
+                    end
+                    _G.original, _G.old_humanoid = character, humanoid
+                    humanoid.HealthChanged:Connect(function(health)
+                        table.insert(_G.health_events, health)
+                    end)
+                    humanoid.StateChanged:Connect(function(old, new)
+                        assert(old == Enum.HumanoidStateType.Running and new == Enum.HumanoidStateType.Dead)
+                        assert(humanoid:GetState() == new)
+                        _G.order ..= "S"
+                    end)
+                    humanoid.Died:Connect(function(...)
+                        assert(select('#', ...) == 0 and humanoid.Health == 0)
+                        _G.order ..= "D"
+                        _G.deaths += 1
+                    end)
+                end)
+            end)
+        "#.into(),
+        ..default()
+    });
+    let hazard = app.world_mut().spawn((Name::new("Hazard"), CollidingEntities::default())).id();
+    app.world_mut().spawn((
+        ChildOf(hazard),
+        ServerScript {
+            code: r#"
+                script.Parent.Touched:Connect(function(hit)
+                    assert(hit:IsA("BasePart"))
+                    local humanoid = hit.Parent:FindFirstChildOfClass("Humanoid")
+                    local protection = Instance.new("ForceField")
+                    protection.Parent = hit.Parent
+                    humanoid:TakeDamage(1000)
+                    assert(humanoid.Health == 100)
+                    humanoid.Health = 80
+                    protection:Destroy()
+                    humanoid.MaxHealth = 50
+                    humanoid:TakeDamage(20)
+                    humanoid:TakeDamage(-5)
+                    humanoid:TakeDamage(35)
+                    humanoid:TakeDamage(35)
+                    humanoid.Health = 50
+                    assert(humanoid.Health == 0)
+                end)
+            "#.into(),
+            ..default()
+        },
+    ));
+    app.update();
+    let player = app.world_mut().spawn((Player::default(), PlayerLife::default(), HealthChanges::default())).id();
+    app.update();
+    assert_eq!(server_global::<String>(&app, "order"), "PC");
+    app.world_mut().get_mut::<CollidingEntities>(hazard).unwrap().0.insert(player);
+    app.update();
+    assert_eq!(server_global::<Vec<f32>>(&app, "health_events"), vec![80.0, 50.0, 30.0, 35.0, 0.0]);
+    assert_eq!(server_global::<String>(&app, "order"), "PCSD");
+    assert_eq!(server_global::<i32>(&app, "deaths"), 1);
+    app.world_mut().get_mut::<PlayerLife>(player).unwrap().respawn();
+    app.update();
+    assert_eq!(server_global::<String>(&app, "order"), "PCSDRC");
+}
+
+#[test]
+fn player_life_local_scripts_observe_replicated_death_and_cannot_change_health() {
+    use crate::common::net::player_life::PlayerLife;
+
+    let mut app = script_app();
+    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer));
+    let player = app.world_mut().spawn((Player::default(), PlayerLife::default(), crate::client::LocalPlayer)).id();
+    app.world_mut().spawn(LocalScript {
+        code: r#"
+            local h = game:GetService("Players").LocalPlayer.Character.Humanoid
+            h.Health = 0
+            h:TakeDamage(100)
+            assert(h.Health == 100)
+            h.HealthChanged:Connect(function(health) _G.observed_health = health end)
+            h.Died:Connect(function() _G.died = h:GetState() == Enum.HumanoidStateType.Dead end)
+        "#.into(),
+        ..default()
+    });
+    app.update();
+    assert_eq!(app.world().get::<PlayerLife>(player).unwrap().health(), 100.0);
+    app.world_mut().get_mut::<PlayerLife>(player).unwrap().set_health(0.0);
+    app.update();
+    assert_eq!(client_global::<f32>(&app, "observed_health"), 0.0);
+    assert!(client_global::<bool>(&app, "died"));
+}
+
+#[test]
 fn server_scripts_discover_run_and_restart_on_edit() {
     let mut app = script_app();
     let entity = app

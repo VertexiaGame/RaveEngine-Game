@@ -71,7 +71,13 @@ impl Plugin for ClientPlugin {
             .add_systems(Startup, (setup_physics_initializer, setup_player_assets))
             .add_systems(
                 PreUpdate,
-                (initialize_client_physics, sync_studio_playtest_physics),
+                (
+                    initialize_client_physics,
+                    sync_studio_playtest_physics,
+                    crate::client::player::life::apply_player_life
+                        .after(ReplicationSystems::Receive)
+                        .run_if(is_playtesting),
+                ),
             )
             .add_systems(
                 FixedPostUpdate,

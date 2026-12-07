@@ -95,6 +95,7 @@ pub fn draw_nametags(
             Option<&crate::client::components::LocalPlayer>,
             Option<&Predicted>,
             Option<&Interpolated>,
+            Option<&crate::common::net::player_life::PlayerLife>,
         ),
         Without<Replicate>,
     >,
@@ -126,7 +127,7 @@ pub fn draw_nametags(
         return;
     };
     let mut tracked = std::collections::HashSet::new();
-    for (_, player, _, _, predicted, interpolated) in &players {
+    for (_, player, _, _, predicted, interpolated, _) in &players {
         if predicted.is_some() || interpolated.is_some() {
             tracked.insert(player.client_id);
         }
@@ -153,7 +154,10 @@ pub fn draw_nametags(
     diag.occluded = 0;
     diag.offscreen = 0;
     diag.sample.clear();
-    for (_, player, player_global, local_opt, predicted, interpolated) in &players {
+    for (_, player, player_global, local_opt, predicted, interpolated, life) in &players {
+        if life.is_some_and(|life| !life.is_alive()) {
+            continue;
+        }
         diag.players += 1;
         if local_opt.is_some() {
             continue;

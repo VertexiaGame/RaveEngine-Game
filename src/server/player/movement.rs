@@ -5,6 +5,7 @@ use crate::common::game::movement::{
 };
 use crate::common::net::components::{NetworkTransform, Player};
 use crate::common::net::messages::PlayerMoveMessage;
+use crate::common::net::player_life::PlayerLife;
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -59,6 +60,7 @@ pub fn handle_player_moves(
     player_map: Res<ClientPlayerMap>,
     mut players: Query<(
         &Player,
+        &PlayerLife,
         &NetworkTransform,
         &mut ServerMoveState,
         &mut PlayerMovementPlan,
@@ -83,9 +85,12 @@ pub fn handle_player_moves(
             continue;
         };
 
-        let Ok((player, network, mut state, mut plan)) = players.get_mut(player_entity) else {
+        let Ok((player, life, network, mut state, mut plan)) = players.get_mut(player_entity) else {
             continue;
         };
+        if !life.accepts_input(message.generation) {
+            continue;
+        }
 
         // ignore moves sent before the client teleported
         if message.teleport_epoch != network.teleport_epoch {
@@ -171,6 +176,7 @@ pub fn apply_player_movement(
         &mut Transform,
         &crate::common::game::movement::PlayerMovementPlan,
         &CollidingEntities,
+        &PlayerLife,
     )>,
     mut dynamic_bodies: Query<
         (
@@ -186,7 +192,10 @@ pub fn apply_player_movement(
     >,
     time: Res<Time<Physics>>,
 ) {
-    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding) in &mut players {
+    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding, life) in &mut players {
+        if !life.is_alive() {
+            continue;
+        }
         lin_vel.0 = plan.velocity;
         if let Some(xz) = plan.position_xz {
             position.0.x = xz.x;

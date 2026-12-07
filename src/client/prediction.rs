@@ -6,6 +6,7 @@ use crate::common::game::bricks::studs;
 use crate::common::game::bricks::studs::{StudsAssets, StudsExtension};
 use crate::common::game::physics::PhysicsSimulationState;
 use crate::common::net::components::NetworkTransform;
+use crate::common::net::player_life::PlayerLife;
 use avian3d::prelude::*;
 use bevy::ecs::change_detection::DetectChanges;
 use bevy::ecs::change_detection::Ref;
@@ -105,6 +106,7 @@ pub(crate) fn predict_local_player_transform(
             &Rotation,
             &LinearVelocity,
             &mut crate::common::game::movement::PlayerMovementPlan,
+            Option<&PlayerLife>,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
@@ -116,11 +118,23 @@ pub(crate) fn predict_local_player_transform(
 ) {
     use crate::common::game::movement::*;
 
-    let Some((player_entity, player, collider, net_transform, position, rotation, lin_vel, mut plan)) =
-        local_query.iter_mut().next()
+    let Some((
+        player_entity,
+        player,
+        collider,
+        net_transform,
+        position,
+        rotation,
+        lin_vel,
+        mut plan,
+        life,
+    )) = local_query.iter_mut().next()
     else {
         return;
     };
+    if life.is_some_and(|life| !life.is_alive()) {
+        return;
+    }
     let Some(camera_settings) = camera_query.iter().next() else {
         return;
     };
@@ -275,6 +289,7 @@ pub(crate) fn apply_local_player_movement(
             &crate::common::game::movement::PlayerMovementPlan,
             &CollidingEntities,
             &mut LocalInterpState,
+            Option<&PlayerLife>,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
@@ -292,9 +307,12 @@ pub(crate) fn apply_local_player_movement(
     >,
     time: Res<Time<Physics>>,
 ) {
-    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding, mut interp) in
+    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding, mut interp, life) in
         &mut local_query
     {
+        if life.is_some_and(|life| !life.is_alive()) {
+            continue;
+        }
         lin_vel.0 = plan.velocity;
         if let Some(xz) = plan.position_xz {
             position.0.x = xz.x;

@@ -3,6 +3,7 @@ use super::mode::*;
 use super::state::*;
 use crate::common::game::bricks::components::Brick;
 use crate::common::net::components::NetworkTransform;
+use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
 use bevy::ecs::change_detection::Ref;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
@@ -40,12 +41,12 @@ pub(crate) fn sample_interpolated(buffer: &RemoteInterpBuffer, target: f64) -> O
 
 pub(crate) fn interpolate_remote_transforms(
     changed: Query<
-        (Entity, &NetworkTransform),
+        (Entity, Ref<NetworkTransform>, Option<&PlayerLife>),
         (
             Without<LocalPlayer>,
             Without<Replicate>,
             With<Transform>,
-            Changed<NetworkTransform>,
+            Or<(Changed<NetworkTransform>, Changed<PlayerLife>)>,
         ),
     >,
     mut transforms: Query<
@@ -72,13 +73,22 @@ pub(crate) fn interpolate_remote_transforms(
         !buffer.samples.is_empty() && now - buffer.last_seen < REMOTE_INTERP_MAX_AGE_SECS
     });
 
-    for (entity, net_transform) in &changed {
+    for (entity, net_transform, life) in &changed {
         let buffer = buffers.entry(entity).or_default();
+        let generation = life.map(PlayerLife::generation);
+        let respawned = buffer.generation.is_some() && buffer.generation != generation;
+        buffer.generation = generation;
+        if !respawned && !net_transform.is_changed() {
+            continue;
+        }
+        if respawned {
+            buffer.samples.clear();
+        }
         buffer.last_seen = now;
         buffer.samples.push_back(RemoteSample {
             time: now,
-            translation: net_transform.translation,
-            rotation: net_transform.rotation,
+            translation: if respawned { PLAYER_SPAWN_POSITION } else { net_transform.translation },
+            rotation: if respawned { Quat::IDENTITY } else { net_transform.rotation },
             scale: net_transform.scale,
         });
     }

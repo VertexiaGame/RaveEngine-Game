@@ -93,6 +93,7 @@ pub(crate) fn setup_physics_initializer(
     egui_global_settings.auto_create_primary_context = false;
 
     commands.spawn(ClientPhysicsInitializer);
+    commands.spawn(Name::new("Workspace"));
     commands.insert_resource(crate::scripting::vm::client_vm::ClientScriptVM::new());
 
     let (startup_msaa, startup_filter) = graphics_settings

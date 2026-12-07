@@ -25,10 +25,13 @@ impl Plugin for ScriptingPlugin {
             .add_systems(
                 Update,
                 (
+                    super::player_life::prepare_characters,
                     discover_and_run_server_scripts,
                     discover_and_run_local_scripts,
-                    detect_touched_collisions,
                     detect_player_added_events,
+                    super::player_life::dispatch_character_added,
+                    detect_touched_collisions,
+                    super::player_life::dispatch_health_signals,
                     trigger_run_service_events,
                 )
                     .chain(),

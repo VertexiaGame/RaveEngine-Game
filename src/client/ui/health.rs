@@ -1,4 +1,7 @@
 use bevy_egui::{EguiContexts, egui};
+use bevy::prelude::*;
+use crate::client::LocalPlayer;
+use crate::common::net::player_life::PlayerLife;
 
 
 fn rounded_vertical_gradient(
@@ -67,7 +70,11 @@ fn rounded_vertical_gradient(
     egui::Shape::from(mesh)
 }
 
-pub fn draw_health_bar(mut contexts: EguiContexts) {
+pub fn draw_health_bar(mut contexts: EguiContexts, players: Query<&PlayerLife, With<LocalPlayer>>) {
+    let Some(life) = players.iter().next() else {
+        return;
+    };
+    let fraction = if life.is_alive() { life.health() / life.max_health() } else { 0.0 };
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -93,9 +100,14 @@ pub fn draw_health_bar(mut contexts: EguiContexts) {
             let stroke_width = 2.0 * scale_factor;
             let inner_rect = rect.shrink(stroke_width);
             let inner_radius = (outer_radius - stroke_width).max(0.0);
+            painter.rect_filled(inner_rect, inner_radius, egui::Color32::from_rgb(39, 43, 42));
+            let fill = egui::Rect::from_min_size(
+                inner_rect.min,
+                egui::vec2(inner_rect.width() * fraction, inner_rect.height()),
+            );
             let gradient = rounded_vertical_gradient(
-                inner_rect,
-                inner_radius,
+                fill,
+                inner_radius.min(fill.width() / 2.0),
                 egui::Color32::from_rgb(74, 184, 80),
                 egui::Color32::from_rgb(48, 120, 52),
             );
@@ -122,7 +134,7 @@ pub fn draw_health_bar(mut contexts: EguiContexts) {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Health",
+                if life.is_alive() { "Health" } else { "Respawning…" },
                 font,
                 egui::Color32::WHITE,
             );

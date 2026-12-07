@@ -63,14 +63,20 @@ impl Plugin for ServerPlugin {
         .add_systems(
             Update,
             (
-                player::handle_player_moves,
+                player::life::handle_reset_character
+                    .before(crate::scripting::plugin::player_life::dispatch_health_signals),
+                player::handle_player_moves
+                    .after(player::life::handle_reset_character)
+                    .after(crate::scripting::plugin::trigger_run_service_events),
                 player::handle_hello_messages,
                 player::handle_auth_results.after(player::handle_hello_messages),
                 gameserver::tick_gameserver_heartbeat,
                 gameserver::apply_gameserver_capacity,
                 player::sync_players_service_properties,
                 player::handle_chat_messages,
-                player::handle_sound_requests,
+                player::handle_sound_requests
+                    .after(player::life::handle_reset_character)
+                    .after(crate::scripting::plugin::trigger_run_service_events),
                 avatar::handle_requests,
                 crate::common::game::assets::sounds::advance_sound_positions,
                 crate::common::game::assets::sounds::reset_sound_positions_on_change,
@@ -84,7 +90,9 @@ impl Plugin for ServerPlugin {
         )
         .add_systems(
             PostUpdate,
-            player::sync_transforms_to_network.before(ReplicationSystems::Send),
+            (player::life::tick_player_life, player::sync_transforms_to_network)
+                .chain()
+                .before(ReplicationSystems::Send),
         )
         .add_observer(player::handle_new_client)
         .add_observer(player::handle_client_disconnect);

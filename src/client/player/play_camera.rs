@@ -1,5 +1,6 @@
 use super::{CameraSettings, PlayerCamera};
 use crate::client::LocalPlayer;
+use crate::common::net::player_life::PlayerLife;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::prelude::*;
@@ -107,7 +108,10 @@ pub fn update_camera(
     mut mouse_wheel: MessageReader<MouseWheel>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut player_query: Query<(Entity, &mut Transform, Option<&Children>), With<LocalPlayer>>,
+    mut player_query: Query<
+        (Entity, &mut Transform, Option<&Children>, Option<&PlayerLife>),
+        With<LocalPlayer>,
+    >,
     mut camera_query: Query<
         (&mut Transform, &mut CameraSettings),
         (With<PlayerCamera>, Without<LocalPlayer>),
@@ -121,7 +125,7 @@ pub fn update_camera(
     mut contexts: bevy_egui::EguiContexts,
     menu: Option<Res<crate::client::ui::MainMenuState>>,
 ) {
-    let Some((player_entity, mut player_transform, _children_opt)) = player_query.iter_mut().next()
+    let Some((player_entity, mut player_transform, children, life)) = player_query.iter_mut().next()
     else {
         return;
     };
@@ -130,6 +134,7 @@ pub fn update_camera(
     };
 
     let dt = time.delta_secs().clamp(0.0, MAX_DT);
+    let alive = life.is_none_or(PlayerLife::is_alive);
 
     let mut rotation_move = Vec2::ZERO;
     for event in mouse_motion.read() {
@@ -149,12 +154,12 @@ pub fn update_camera(
 
     settings.current_distance = damp_value(
         settings.current_distance,
-        settings.distance,
+        if alive { settings.distance } else { settings.distance.max(3.0) },
         ZOOM_SMOOTH_RATE,
         dt,
     );
 
-    let in_first_person = settings.current_distance <= 0.6;
+    let in_first_person = alive && settings.current_distance <= 0.6;
 
     let egui_typing = contexts
         .ctx_mut()
@@ -197,9 +202,7 @@ pub fn update_camera(
         settings.focus = raw_target;
         settings.focus_initialized = true;
         settings.occluded_distance = settings.current_distance;
-    } else if in_first_person {
-        settings.focus = raw_target;
-    } else if !grounded {
+    } else if in_first_person || !grounded {
         settings.focus = raw_target;
     } else {
         settings.focus = smooth_focus(settings.focus, raw_target, dt, grounded, velocity_y);
@@ -228,7 +231,7 @@ pub fn update_camera(
         if let Ok(dir3) = Dir3::new(back_dir) {
             excluded.clear();
             excluded.push(player_entity);
-            if let Some(children) = _children_opt {
+            if let Some(children) = children {
                 excluded.extend(children.iter());
             }
             let filter = SpatialQueryFilter::default()

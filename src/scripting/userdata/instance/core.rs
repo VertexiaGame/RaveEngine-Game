@@ -14,6 +14,19 @@ pub(crate) fn to_studs(meters: f32) -> f32 {
 }
 
 pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
+    use crate::scripting::plugin::player_life::{CharacterModel, CharacterRootPart, ForceField, Humanoid};
+    if world.get::<Humanoid>(entity).is_some() {
+        return "Humanoid";
+    }
+    if world.get::<CharacterModel>(entity).is_some() {
+        return "Model";
+    }
+    if world.get::<ForceField>(entity).is_some() {
+        return "ForceField";
+    }
+    if world.get::<CharacterRootPart>(entity).is_some() {
+        return "Part";
+    }
     let name = world.get::<Name>(entity).map(|n| n.as_str()).unwrap_or("");
     if name == "Workspace" {
         return "Workspace";

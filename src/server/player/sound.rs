@@ -3,7 +3,7 @@ use crate::common::game::movement::{
     ClientMoveClaim, MoveValidationConfig, PlayerMovementPlan, VALIDATION_VIOLATION_LOG_THRESHOLD,
     ValidatedMove, validate_client_move,
 };
-use crate::common::net::components::{NetworkTransform, Player};
+use crate::common::net::player_life::PlayerLife;
 use crate::common::net::messages::PlayerMoveMessage;
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
@@ -19,7 +19,7 @@ pub fn handle_sound_requests(
         &mut MessageReceiver<crate::common::net::messages::PlayerSoundRequest>,
     )>,
     player_map: Res<ClientPlayerMap>,
-    players: Query<&Transform>,
+    players: Query<(&Transform, &PlayerLife)>,
     mut broadcasters: Query<(
         Entity,
         &mut MessageSender<crate::common::net::messages::PlayerSoundBroadcast>,
@@ -39,7 +39,7 @@ pub fn handle_sound_requests(
             for _ in receiver.receive() {}
             continue;
         };
-        let Ok(transform) = players.get(player_entity) else {
+        let Ok((transform, life)) = players.get(player_entity) else {
             for _ in receiver.receive() {}
             continue;
         };
@@ -49,6 +49,9 @@ pub fn handle_sound_requests(
             continue;
         }
         for request in receiver.receive() {
+            if !life.accepts_input(request.generation) {
+                continue;
+            }
             let (last_step, last_jump) = cooldowns
                 .0
                 .get(&client_id)
@@ -71,6 +74,7 @@ pub fn handle_sound_requests(
                 crate::common::net::messages::PlayerSoundKind::Jump => entry.1 = Some(now),
             }
             let broadcast = crate::common::net::messages::PlayerSoundBroadcast {
+                generation: request.generation,
                 kind: request.kind,
                 position,
                 source_client_id: client_id,

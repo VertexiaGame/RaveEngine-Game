@@ -13,6 +13,7 @@ pub struct ClientScriptVM {
 impl ClientScriptVM {
     pub fn new() -> Self {
         let vm = crate::scripting::vm::create_vm();
+        vm.lua.set_app_data(crate::scripting::userdata::instance::player_life::ClientHealthView);
         Self {
             lua: vm.lua,
             scheduler: vm.scheduler,
