@@ -20,6 +20,9 @@ pub struct TransformBackup(pub Transform);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct PhysicsAttached;
 
+#[derive(Component)]
+pub(crate) struct SurfaceVelocity(pub Vec3);
+
 pub(crate) const BRICK_LINEAR_DAMPING: f32 = 0.04;
 pub(crate) const BRICK_ANGULAR_DAMPING: f32 = 0.05;
 

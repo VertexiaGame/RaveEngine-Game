@@ -165,6 +165,7 @@ pub(crate) fn attach_brick_physics(
                 angular: 0.35,
             },
             layers,
+            ActiveCollisionHooks::MODIFY_CONTACTS,
             PhysicsAttached,
         ));
     } else {
@@ -175,6 +176,7 @@ pub(crate) fn attach_brick_physics(
             Friction::new(friction),
             Restitution::new(0.0),
             layers,
+            ActiveCollisionHooks::MODIFY_CONTACTS,
             PhysicsAttached,
         ));
     }
@@ -196,6 +198,7 @@ pub(crate) fn detach_brick_physics(commands: &mut Commands, entity: Entity) {
         AngularDamping,
         SleepingDisabled,
         SleepThreshold,
+        ActiveCollisionHooks,
         PhysicsAttached,
     )>();
 }

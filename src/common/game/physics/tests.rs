@@ -21,6 +21,60 @@ fn physics_schedule_initializes_without_ambiguity_errors() {
     app.world_mut().run_schedule(PhysicsSchedule);
 }
 
+#[test]
+fn anchored_part_velocity_moves_a_sleeping_part_on_top() {
+    use crate::scripting::testing::{entity_of, eval, run_script, test_vm};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, PhysicsSimulationPlugin))
+        .insert_resource(server_settings())
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<MeshAssetCache>()
+        .add_message::<AssetEvent<Mesh>>()
+        .init_resource::<avian3d::collider_tree::ColliderTreeDiagnostics>()
+        .init_resource::<avian3d::collision::CollisionDiagnostics>()
+        .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
+        .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>();
+    app.finish();
+    app.cleanup();
+
+    let vm = test_vm(app.world_mut());
+    run_script(
+        &vm,
+        r#"
+        _G.belt = Instance.new("Part")
+        _G.belt.Size = Vector3.new(20, 1, 20)
+        _G.rider = Instance.new("Part")
+        _G.rider.Size = Vector3.new(1, 1, 1)
+        _G.rider.Position = Vector3.new(0, 2, 0)
+        _G.rider.Anchored = false
+        "#,
+    );
+    let belt = entity_of(&vm, "belt");
+    let rider = entity_of(&vm, "rider");
+
+    for _ in 0..90 {
+        app.update();
+    }
+    assert!(app.world().get::<Sleeping>(rider).is_some());
+
+    run_script(&vm, "_G.belt.Velocity = Vector3.new(10, 0, 0)");
+    assert_eq!(eval::<f32>(&vm, "return _G.belt.Velocity.X"), 10.0);
+    for _ in 0..20 {
+        app.update();
+    }
+    assert!(app.world().get::<LinearVelocity>(rider).unwrap().0.x > 0.1);
+    assert_eq!(
+        app.world().get::<Transform>(belt).unwrap().translation,
+        Vec3::ZERO
+    );
+}
+
 fn server_settings() -> crate::server::ServerSettings {
     crate::server::ServerSettings {
         map_path: String::new(),

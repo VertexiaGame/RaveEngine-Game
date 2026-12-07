@@ -5,6 +5,7 @@ use crate::scripting::userdata::cframe::CFrame;
 use crate::scripting::userdata::color3::Color3;
 use crate::scripting::userdata::vector3::Vector3;
 use crate::common::game::bricks::components::{BrickShapeComponent, BrickColor, BrickMaterial, BrickPhysics};
+use crate::common::game::physics::state::SurfaceVelocity;
 use super::core::{Instance, class_name_of, to_studs};
 
 pub(crate) fn try_get_property(
@@ -223,9 +224,11 @@ pub(crate) fn try_get_property(
         "Velocity" => Some(
             (|| -> LuaResult<LuaValue> {
                 let vel = world
-                    .get::<LinearVelocity>(this.entity)
-                    .map(|v| Vec3::new(to_studs(v.0.x), to_studs(v.0.y), to_studs(v.0.z)))
+                    .get::<SurfaceVelocity>(this.entity)
+                    .map(|v| v.0)
+                    .or_else(|| world.get::<LinearVelocity>(this.entity).map(|v| v.0))
                     .unwrap_or(Vec3::ZERO);
+                let vel = Vec3::new(to_studs(vel.x), to_studs(vel.y), to_studs(vel.z));
                 lua.create_userdata(Vector3(vel)).map(LuaValue::UserData)
             })(),
         ),
@@ -433,7 +436,11 @@ pub(crate) fn try_set_property(
                     }
                     let is_enabled = world.get::<BrickPhysics>(this.entity).map_or(true, |p| p.enabled);
                     if is_enabled {
-                        world.entity_mut(this.entity).insert(RigidBody::Dynamic);
+                        let mut entity = world.entity_mut(this.entity);
+                        entity.insert(RigidBody::Dynamic);
+                        if let Some(velocity) = entity.take::<SurfaceVelocity>() {
+                            entity.insert(LinearVelocity(velocity.0));
+                        }
                     } else {
                         world.entity_mut(this.entity).insert(RigidBody::Static);
                     }
@@ -501,7 +508,9 @@ pub(crate) fn try_set_property(
                     if let Ok(vec) = ud.borrow::<Vector3>() {
                         let velocity = vec.0 * 0.28;
                         let velocity = if velocity.is_finite() { velocity } else { Vec3::ZERO };
-                        if let Some(mut vel) = world.get_mut::<LinearVelocity>(this.entity) {
+                        if world.get::<BrickPhysics>(this.entity).is_some_and(|p| !p.enabled) {
+                            world.entity_mut(this.entity).insert(SurfaceVelocity(velocity));
+                        } else if let Some(mut vel) = world.get_mut::<LinearVelocity>(this.entity) {
                             vel.0 = velocity;
                         } else {
                             world.entity_mut(this.entity).insert(LinearVelocity(velocity));
