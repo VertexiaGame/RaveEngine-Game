@@ -446,7 +446,7 @@ mod tests {
         app.world_mut()
             .get_mut::<PlayerLife>(player)
             .unwrap()
-            .respawn();
+            .respawn(crate::common::net::player_life::PLAYER_SPAWN_POSITION);
         app.update();
         assert!(app.world().get::<AvatarRagdoll>(root).is_none());
         assert_eq!(focus(&app), moved_focus);

@@ -168,7 +168,7 @@ fn player_life_luau_damage_and_respawn_follow_humanoid_lifecycle() {
     assert_eq!(server_global::<Vec<f32>>(&app, "health_events"), vec![80.0, 50.0, 30.0, 35.0, 0.0]);
     assert_eq!(server_global::<String>(&app, "order"), "PCSD");
     assert_eq!(server_global::<i32>(&app, "deaths"), 1);
-    app.world_mut().get_mut::<PlayerLife>(player).unwrap().respawn();
+    app.world_mut().get_mut::<PlayerLife>(player).unwrap().respawn(crate::common::net::player_life::PLAYER_SPAWN_POSITION);
     app.update();
     assert_eq!(server_global::<String>(&app, "order"), "PCSDRC");
 }

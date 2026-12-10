@@ -132,6 +132,8 @@ pub(crate) fn duplicate_selection(
     brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
+    texture_assets: &Query<&crate::common::game::assets::components::Texture>,
+    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
 ) {
     let to_duplicate: Vec<Entity> = selection.entities.clone();
     if to_duplicate.is_empty() {
@@ -148,6 +150,8 @@ pub(crate) fn duplicate_selection(
             brick_materials,
             mesh_assets,
             sound_assets,
+            texture_assets,
+            spawn_locations,
         ) {
             let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &data);
             undo_commands.push(UndoCommand::Spawn {
@@ -248,6 +252,8 @@ pub fn handle_delete_keys(
     brick_materials: Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: Query<&crate::common::game::assets::components::Mesh>,
     sound_assets: Query<&crate::common::game::assets::components::Sound>,
+    texture_assets: Query<&crate::common::game::assets::components::Texture>,
+    spawn_locations: Query<&crate::common::game::bricks::components::SpawnLocation>,
 ) {
     if !keys.just_pressed(KeyCode::Delete) && !keys.just_pressed(KeyCode::Backspace) {
         return;
@@ -267,9 +273,10 @@ pub fn handle_delete_keys(
         return;
     }
 
-    let mut undo_commands = Vec::new();
-    for entity in selection.entities.drain(..) {
-        if let Some(data) = crate::common::game::bricks::data::capture_brick_data(
+    let undo = crate::studio::tools::delete_with_texture_children(
+        &mut commands,
+        selection.entities.drain(..),
+        |entity| crate::common::game::bricks::data::capture_brick_data(
             entity,
             &entities_query,
             &studs_query,
@@ -277,12 +284,11 @@ pub fn handle_delete_keys(
             &brick_materials,
             &mesh_assets,
             &sound_assets,
-        ) {
-            undo_commands.push(UndoCommand::Delete { entity, data });
-        }
-        commands.entity(entity).try_despawn();
-    }
-    history.push_commands(undo_commands);
+            &texture_assets,
+            &spawn_locations,
+        ),
+    );
+    history.push_commands(undo);
     selection.entity = None;
     selection.workspace_selected = false;
     selection.players_selected = false;

@@ -4,6 +4,7 @@ pub mod hierarchy;
 pub(crate) mod player_life;
 pub mod properties;
 pub mod signals;
+mod spawn_location;
 pub use core::{Instance, class_name_of, find_service_entity};
 pub use signals::RBXScriptSignal;
 use avian3d::prelude::*;
@@ -51,6 +52,9 @@ impl LuaUserData for Instance {
             if let Some(res) = player_life::get(lua, world, this.entity, key_ref) {
                 return res;
             }
+            if let Some(res) = spawn_location::get(lua, world, this.entity, key_ref) {
+                return res;
+            }
             if let Some(res) = properties::try_get_property(lua, this, world, key_ref) {
                 return res;
             }
@@ -79,6 +83,9 @@ impl LuaUserData for Instance {
             if let Some(res) = player_life::set(lua, world, this.entity, key_ref, &value) {
                 return res;
             }
+            if let Some(res) = spawn_location::set(lua, world, this.entity, key_ref, &value) {
+                return res;
+            }
             if let Some(res) = hierarchy::try_set_hierarchy(lua, this, world, key_ref, value.clone()) {
                 return res;
             }
@@ -99,6 +106,34 @@ mod tests {
     use crate::scripting::testing::{
         advance, entity_of, eval, global, run_script, spawn_brick, test_vm, test_world,
     };
+
+    #[test]
+    fn spawn_location_luau_inherits_part_and_exposes_settings_and_respawn_override() {
+        let mut world = test_world();
+        world.spawn(Name::new("Workspace"));
+        let player = world.spawn(Player::default()).id();
+        let vm = test_vm(&mut world);
+        expose(&vm, "player", player);
+        run_script(&vm, r#"
+            local spawn = Instance.new("SpawnLocation")
+            assert(spawn:IsA("SpawnLocation") and spawn:IsA("Part") and spawn:IsA("BasePart"))
+            assert(spawn.Parent == nil and spawn.Enabled)
+            assert(workspace:FindFirstChild("SpawnLocation") == nil)
+            spawn.Parent = workspace
+            assert(spawn.Parent == workspace)
+            spawn.Enabled = false
+            assert(workspace:FindFirstChild("SpawnLocation") == spawn and not spawn.Enabled)
+            assert(spawn.TeamColor == nil and spawn.Duration == nil)
+            player.RespawnLocation = spawn
+            assert(player.RespawnLocation == spawn)
+            local clone = spawn:Clone()
+            assert(clone.Parent == nil and not clone.Enabled)
+            player.RespawnLocation = nil
+            assert(player.RespawnLocation == nil)
+            _G.done = true
+        "#);
+        assert!(global::<bool>(&vm, "done"));
+    }
 
     fn expose(vm: &crate::scripting::vm::server_vm::ServerScriptVM, name: &str, entity: Entity) {
         vm.lua
@@ -923,6 +958,32 @@ mod tests {
     }
 
     #[test]
+    fn clone_copies_mesh_network_transform() {
+        use crate::common::game::assets::components::Mesh;
+        use crate::common::net::components::NetworkTransform;
+
+        let mut world = test_world();
+        let vm = test_vm(&mut world);
+        run_script(&vm, r#"_G.mesh = Instance.new("Mesh"); _G.mesh.ID = "mesh/100""#);
+        let original = entity_of(&vm, "mesh");
+        let transform = Transform {
+            translation: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::from_rotation_y(0.5),
+            scale: Vec3::new(2.0, 3.0, 4.0),
+        };
+        world.entity_mut(original).insert(transform);
+
+        run_script(&vm, "_G.copy = _G.mesh:Clone()");
+        let copy = entity_of(&vm, "copy");
+        let network_transform = world.get::<NetworkTransform>(copy).unwrap();
+        assert_eq!(network_transform.translation, transform.translation);
+        assert_eq!(network_transform.rotation, transform.rotation);
+        assert_eq!(network_transform.scale, transform.scale);
+        assert_eq!(world.get::<Mesh>(copy), world.get::<Mesh>(original));
+        assert!(world.get::<Brick>(copy).is_none());
+    }
+
+    #[test]
     fn setting_mesh_id_creates_default_texture_child() {
         let mut world = test_world();
         let vm = test_vm(&mut world);
@@ -1028,6 +1089,36 @@ mod tests {
 
         let ok: bool = eval(&vm, r#"return pcall(function() _G.tex.ID = "bogus" end)"#);
         assert!(!ok, "invalid content ids must be rejected");
+    }
+
+    #[test]
+    fn scripted_pixels_clone_and_clear_with_the_texture_id() {
+        use crate::common::game::assets::components::{Texture, TexturePixels};
+        let mut world = test_world();
+        let vm = test_vm(&mut world);
+        run_script(&vm, r#"
+            _G.part = Instance.new("Part")
+            _G.tex = Instance.new("Texture")
+            _G.tex.Parent = _G.part
+            local pixels = buffer.fromstring(string.char(255, 0, 0, 128))
+            _G.tex:SetPixels(1, 1, pixels)
+            _G.copy = _G.part:Clone()
+            _G.accepted = pcall(function() _G.tex:SetPixels(2, 1, pixels) end)
+        "#);
+        let texture = entity_of(&vm, "tex");
+        let copy = entity_of(&vm, "copy");
+        let cloned_texture = world.get::<Children>(copy).unwrap()[0];
+        assert!(!global::<bool>(&vm, "accepted"));
+        assert!(world.get::<Texture>(cloned_texture).is_some());
+        assert_eq!(
+            world.get::<TexturePixels>(cloned_texture),
+            world.get::<TexturePixels>(texture)
+        );
+        assert_eq!(world.get::<TexturePixels>(texture).unwrap().rgba, [255, 0, 0, 128]);
+        run_script(&vm, "_G.tex.ID = 'image/123'");
+        assert!(world.get::<TexturePixels>(texture).is_none());
+        run_script(&vm, "_G.tex:Destroy()");
+        assert!(world.get_entity(texture).is_err());
     }
 
     #[test]

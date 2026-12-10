@@ -143,6 +143,27 @@ impl UndoRedoHistory {
     }
 }
 
+pub(crate) fn delete_with_texture_children(
+    commands: &mut Commands,
+    entities: impl IntoIterator<Item = Entity>,
+    mut capture: impl FnMut(Entity) -> Option<BrickData>,
+) -> Vec<UndoCommand> {
+    let mut undo = Vec::new();
+    let mut targets: std::collections::VecDeque<_> = entities.into_iter().collect();
+    let mut deleted = bevy::ecs::entity::EntityHashSet::default();
+    while let Some(entity) = targets.pop_front() {
+        if !deleted.insert(entity) {
+            continue;
+        }
+        if let Some(mut data) = capture(entity) {
+            targets.extend(data.texture_children.drain(..).map(|child| child.entity));
+            undo.push(UndoCommand::Delete { entity, data });
+        }
+        commands.entity(entity).try_despawn();
+    }
+    undo
+}
+
 #[derive(Message, Clone, Copy, Debug)]
 pub enum UndoRedoAction {
     Undo,
@@ -322,6 +343,10 @@ mod group_tests {
 
     fn data(name: &str, parent: Option<Entity>) -> BrickData {
         BrickData {
+            global_transform: None,
+            spawn_location: None,
+            texture: None,
+            texture_children: Vec::new(),
             transform: Transform::default(),
             name: name.to_string(),
             is_brick: true,

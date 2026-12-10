@@ -1,21 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use super::components::ImageFace;
-use super::meshdata::{
-    LoadedMeshAsset, LoadedMeshData, build_bevy_mesh, mesh_bounds, normalize_mesh_data,
-};
-use crate::common::game::bricks::components::{Brick, BrickShape, BrickShapeComponent};
-use avian3d::prelude::{Collider, TrimeshFlags};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{
-    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
-    ImageSamplerDescriptor, ImageType,
-};
-use bevy::log::{info, warn};
-use bevy::pbr::StandardMaterial;
+use avian3d::prelude::Collider;
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_resource::TextureFormat;
 
 pub(crate) const FACE_INSET: f32 = 0.04 * 0.28;
 
@@ -41,6 +27,7 @@ pub struct MeshAssetCache {
     pub materials: HashMap<(u32, bool), Handle<StandardMaterial>>,
     pub meta: HashMap<u32, MeshAssetMeta>,
     pub colliders: HashMap<(u32, bool), Collider>,
+    pub dynamic_colliders: HashMap<(u32, bool), Collider>,
 }
 
 #[derive(Clone, Debug)]
@@ -53,17 +40,16 @@ pub struct MeshAssetMeta {
 #[derive(Resource, Default)]
 pub struct PendingMeshFetches(pub HashSet<u32>);
 
+#[derive(Resource)]
+pub(crate) struct RenderMeshAssets;
+
 #[derive(Resource, Default)]
 pub struct PendingMeshTextureFetches(pub HashSet<u32>);
 
 #[derive(Resource, Default)]
 pub struct MeshTextureCache {
     pub sidecars: HashMap<u32, Option<Handle<Image>>>,
-    pub materials: HashMap<(u32, bool, bool, u32), Handle<StandardMaterial>>,
 }
-
-#[derive(Resource, Default)]
-pub struct AppliedTextureOverrides(pub HashMap<Entity, Handle<StandardMaterial>>);
 
 pub(crate) fn current_user_ukey(
     auth_store: Option<Res<crate::studio::auth::StudioAuthStore>>,

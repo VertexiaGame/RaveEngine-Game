@@ -11,7 +11,9 @@ use avian3d::dynamics::solver::schedule::SubstepCount;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use crate::common::game::assets::MeshAssetCache;
-use crate::common::game::assets::components::Mesh as MeshComponent;
+use crate::common::game::{
+    assets::components::Mesh as MeshComponent, bricks::components::BrickPhysics,
+};
 
 #[test]
 fn physics_schedule_initializes_without_ambiguity_errors() {
@@ -24,25 +26,8 @@ fn physics_schedule_initializes_without_ambiguity_errors() {
 #[test]
 fn anchored_part_velocity_moves_a_sleeping_part_on_top() {
     use crate::scripting::testing::{entity_of, eval, run_script, test_vm};
-    use bevy::time::TimeUpdateStrategy;
-    use std::time::Duration;
 
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, PhysicsSimulationPlugin))
-        .insert_resource(server_settings())
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / 60.0,
-        )))
-        .init_resource::<Assets<Mesh>>()
-        .init_resource::<MeshAssetCache>()
-        .add_message::<AssetEvent<Mesh>>()
-        .init_resource::<avian3d::collider_tree::ColliderTreeDiagnostics>()
-        .init_resource::<avian3d::collision::CollisionDiagnostics>()
-        .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
-        .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>();
-    app.finish();
-    app.cleanup();
-
+    let mut app = server_physics_test_app();
     let vm = test_vm(app.world_mut());
     run_script(
         &vm,
@@ -213,6 +198,7 @@ fn mesh_collider_comes_from_cached_model_geometry() {
     );
     cache.colliders.insert((7, false), collider);
 
+    let physics = crate::common::game::bricks::components::BrickPhysics::default();
     let mut commands = app.world_mut().commands();
     let attached = attach_brick_physics(
         &mut commands,
@@ -221,7 +207,7 @@ fn mesh_collider_comes_from_cached_model_geometry() {
         false,
         false,
         None,
-        None,
+        Some(&physics),
         None,
         None,
         Some(&mesh_comp),
@@ -276,6 +262,191 @@ fn mesh_collider_waits_for_loaded_model() {
             .get(app.world(), entity)
             .is_err()
     );
+}
+
+#[test]
+fn mesh_collider_is_replaced_after_new_geometry_loads() {
+    let mut app = server_physics_test_app();
+    let first = MeshComponent {
+        asset_id: 7,
+        normalize: false,
+    };
+    let entity = app
+        .world_mut()
+        .spawn((Transform::default(), first, BrickPhysics::default()))
+        .id();
+    app.world_mut()
+        .resource_mut::<MeshAssetCache>()
+        .colliders
+        .insert((7, false), Collider::cuboid(1.0, 1.0, 1.0));
+    app.update();
+    assert!(app.world().get::<Collider>(entity).is_some());
+
+    app.world_mut().get_mut::<MeshComponent>(entity).unwrap().asset_id = 8;
+    app.update();
+    assert!(app.world().get::<Collider>(entity).is_none());
+
+    app.world_mut()
+        .resource_mut::<MeshAssetCache>()
+        .colliders
+        .insert((8, false), Collider::cuboid(2.0, 2.0, 2.0));
+    app.update();
+    let bounds = app.world().get::<Collider>(entity).unwrap()
+        .aabb(Vec3::ZERO, Quat::IDENTITY);
+    assert_eq!(bounds.max, Vec3::ONE);
+}
+
+#[test]
+fn cloned_mesh_collides_when_its_geometry_loads() {
+    use crate::scripting::testing::{entity_of, run_script, test_vm};
+
+    let mut app = server_physics_test_app();
+    let vm = test_vm(app.world_mut());
+    run_script(
+        &vm,
+        r#"
+        local template = Instance.new("Mesh")
+        template.ID = "mesh/7"
+        _G.floor = template:Clone()
+        _G.floor.Position = Vector3.new(10, 0, 0)
+        _G.rider = Instance.new("Part")
+        _G.rider.Position = Vector3.new(10, 3, 0)
+        _G.rider.Anchored = false
+        "#,
+    );
+    let floor = entity_of(&vm, "floor");
+    let rider = entity_of(&vm, "rider");
+
+    app.update();
+    assert!(app.world().get::<Collider>(floor).is_none());
+    app.world_mut().resource_mut::<MeshAssetCache>().colliders.insert(
+        (7, false),
+        Collider::trimesh(
+            vec![
+                Vec3::new(-1.0, 0.0, -1.0),
+                Vec3::new(-1.0, 0.0, 1.0),
+                Vec3::new(1.0, 0.0, 1.0),
+                Vec3::new(1.0, 0.0, -1.0),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        ),
+    );
+    for _ in 0..60 {
+        app.update();
+    }
+
+    assert_eq!(app.world().get::<RigidBody>(floor), Some(&RigidBody::Static));
+    assert!(app.world().get::<Collider>(floor).is_some());
+    let height = app.world().get::<Transform>(rider).unwrap().translation.y;
+    assert!((height - 0.14).abs() < 0.05, "rider height was {height}");
+}
+
+#[test]
+fn launched_mesh_clone_collides_with_a_brick_floor() {
+    use crate::common::game::assets::{meshdata::LoadedMeshData, meshes::build_mesh_colliders};
+    use crate::scripting::testing::{entity_of, run_script, test_vm};
+
+    let mut app = server_physics_test_app();
+    let vm = test_vm(app.world_mut());
+    run_script(
+        &vm,
+        r#"
+        local floor = Instance.new("Part")
+        floor.Size = Vector3.new(1000, 1, 100)
+        local tea = Instance.new("Mesh")
+        tea.ID = "mesh/38"
+        tea.Position = Vector3.new(0, 100, 0)
+        _G.pot = tea:Clone()
+        _G.pot.Anchored = false
+        _G.pot.Position = Vector3.new(-18, 20, 6)
+        _G.pot.Velocity = Vector3.new(80, -10, 0)
+        "#,
+    );
+    let pot = entity_of(&vm, "pot");
+
+    app.update();
+    assert!(app.world().get::<RigidBody>(pot).is_none());
+    assert_eq!(
+        app.world().get::<LinearVelocity>(pot).unwrap().0,
+        Vec3::new(80.0, -10.0, 0.0) * 0.28
+    );
+    let (anchored_collider, dynamic_collider) = build_mesh_colliders(&LoadedMeshData {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.5],
+            [0.5, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+        ],
+        indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        ..default()
+    })
+    .unwrap();
+    {
+        let mut cache = app.world_mut().resource_mut::<MeshAssetCache>();
+        cache.colliders.insert((38, false), anchored_collider);
+        cache.dynamic_colliders.insert((38, false), dynamic_collider);
+    }
+    for _ in 0..100 {
+        app.update();
+    }
+
+    assert_eq!(app.world().get::<RigidBody>(pot), Some(&RigidBody::Dynamic));
+    assert!(matches!(
+        app.world().get::<Collider>(pot).unwrap().shape().as_typed_shape(),
+        avian3d::parry::shape::TypedShape::ConvexPolyhedron(_)
+    ));
+    let position = app.world().get::<Transform>(pot).unwrap().translation;
+    assert!(position.x > 0.0, "teapot position was {position}");
+    assert!((-0.1..1.0).contains(&position.y), "teapot position was {position}");
+
+    run_script(&vm, "_G.pot.Anchored = true");
+    app.update();
+    assert_eq!(app.world().get::<RigidBody>(pot), Some(&RigidBody::Static));
+    assert!(
+        app.world()
+            .get::<Collider>(pot)
+            .unwrap()
+            .shape()
+            .as_trimesh()
+            .is_some()
+    );
+}
+
+#[test]
+fn planar_mesh_dynamic_collider_keeps_its_local_offset() {
+    use crate::common::game::assets::{meshdata::LoadedMeshData, meshes::build_mesh_colliders};
+
+    let (_, dynamic_collider) = build_mesh_colliders(&LoadedMeshData {
+        positions: vec![[2.0, 3.0, 4.0], [4.0, 3.0, 4.0], [2.0, 3.0, 6.0]],
+        indices: vec![0, 1, 2],
+        ..default()
+    })
+    .unwrap();
+    let bounds = dynamic_collider.aabb(Vec3::ZERO, Quat::IDENTITY);
+    assert!(bounds.min.abs_diff_eq(Vec3::new(2.0, 2.995, 4.0), 1e-4));
+    assert!(bounds.max.abs_diff_eq(Vec3::new(4.0, 3.005, 6.0), 1e-4));
+}
+
+fn server_physics_test_app() -> App {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, PhysicsSimulationPlugin))
+        .insert_resource(server_settings())
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<MeshAssetCache>()
+        .add_message::<AssetEvent<Mesh>>()
+        .init_resource::<avian3d::collider_tree::ColliderTreeDiagnostics>()
+        .init_resource::<avian3d::collision::CollisionDiagnostics>()
+        .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
+        .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>();
+    app.finish();
+    app.cleanup();
+    app
 }
 
 #[test]

@@ -1,9 +1,11 @@
 use bevy::prelude::*;
 
-pub const FORMAT_VERSION: u32 = 16;
+pub const FORMAT_VERSION: u32 = 18;
+pub const EXPLICIT_TEXTURES_VERSION: u32 = 18;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VrtxBrick {
+    pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
     pub name: String,
     pub transform: Transform,
     pub shape: crate::common::game::bricks::components::BrickShape,

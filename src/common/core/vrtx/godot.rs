@@ -651,6 +651,7 @@ pub(crate) fn collect_bricks_recursive(
 
             if is_standard_brick {
                 bricks.push(VrtxBrick {
+                    spawn_location: None,
                     name,
                     transform: global_transform,
                     shape,

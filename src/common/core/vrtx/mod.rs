@@ -6,7 +6,7 @@ pub mod types;
 pub mod writer;
 
 pub use types::{
-    FORMAT_VERSION, VrtxBrick, VrtxFileState, VrtxImage, VrtxLighting, VrtxMesh, VrtxPlayers,
+    EXPLICIT_TEXTURES_VERSION, FORMAT_VERSION, VrtxBrick, VrtxFileState, VrtxImage, VrtxLighting, VrtxMesh, VrtxPlayers,
     VrtxScript, VrtxSettings, VrtxSound, VrtxTexture,
 };
 

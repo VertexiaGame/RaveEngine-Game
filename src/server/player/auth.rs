@@ -5,7 +5,7 @@ use crate::common::game::movement::{
 };
 use crate::common::net::components::{NetworkTransform, Player};
 use crate::common::net::messages::PlayerMoveMessage;
-use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
+use crate::common::net::player_life::PlayerLife;
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -91,6 +91,7 @@ pub fn handle_auth_results(
     identity: Res<crate::server::gameserver::ServerIdentity>,
     reporter: Res<crate::server::gameserver::GameserverReporter>,
     world_gravity: Res<Gravity>,
+    spawn_locations: super::spawn::SpawnLocations,
     mut sender_query: Query<&mut MessageSender<crate::common::net::messages::KickMessage>>,
     mut success_sender_query: Query<
         &mut MessageSender<crate::common::net::messages::AuthSuccessMessage>,
@@ -177,6 +178,7 @@ pub fn handle_auth_results(
                 let username = response.username;
                 let mut avatar = avatar;
                 avatar.uid = response.uid;
+                let spawn_position = spawn_locations.select(None);
                 let player_entity = commands
                     .spawn((
                         Name::new(username.clone()),
@@ -191,9 +193,9 @@ pub fn handle_auth_results(
                             username,
                         },
                         avatar,
-                        Transform::from_translation(PLAYER_SPAWN_POSITION),
+                        Transform::from_translation(spawn_position),
                         NetworkTransform {
-                            translation: PLAYER_SPAWN_POSITION,
+                            translation: spawn_position,
                             rotation: Quat::IDENTITY,
                             scale: Vec3::ONE,
                             velocity: Vec3::ZERO,
@@ -219,7 +221,7 @@ pub fn handle_auth_results(
                         CollidingEntities::default(),
                         SleepingDisabled,
                         ServerMoveState::default(),
-                        PlayerLife::default(),
+                        PlayerLife::at_spawn(spawn_position),
                         super::life::PlayerLifeClock::default(),
                         super::life::HealthChanges::default(),
                         crate::common::game::movement::PlayerMovementPlan::default(),

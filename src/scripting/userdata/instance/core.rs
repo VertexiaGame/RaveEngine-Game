@@ -79,6 +79,9 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     {
         return "Player";
     }
+    if world.get::<crate::common::game::bricks::components::SpawnLocation>(entity).is_some() {
+        return "SpawnLocation";
+    }
     if world.get::<Brick>(entity).is_some() {
         return "Part";
     }

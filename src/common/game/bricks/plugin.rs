@@ -42,7 +42,8 @@ impl Plugin for BricksPlugin {
                         configure_surface_samplers,
                         merge_surface_maps,
                         update_brick_meshes_on_shape_change,
-                        sync_brick_materials,
+                        sync_brick_materials
+                            .after(crate::common::game::assets::resolve_surface_textures),
                         sync_transparent_brick_shadow_receive,
                     ),
                 )

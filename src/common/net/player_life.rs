@@ -15,6 +15,7 @@ pub struct PlayerLife {
     health: f32,
     max_health: f32,
     generation: u32,
+    spawn_position: Vec3,
 }
 
 impl Default for PlayerLife {
@@ -23,6 +24,7 @@ impl Default for PlayerLife {
             health: MAX_PLAYER_HEALTH,
             max_health: MAX_PLAYER_HEALTH,
             generation: 0,
+            spawn_position: PLAYER_SPAWN_POSITION,
         }
     }
 }
@@ -69,10 +71,18 @@ impl PlayerLife {
         }
     }
 
-    pub(crate) fn respawn(&mut self) {
+    pub fn spawn_position(&self) -> Vec3 {
+        self.spawn_position
+    }
+
+    pub(crate) fn at_spawn(spawn_position: Vec3) -> Self {
+        Self { spawn_position, ..Self::default() }
+    }
+
+    pub(crate) fn respawn(&mut self, spawn_position: Vec3) {
         *self = Self {
             generation: self.generation.wrapping_add(1),
-            ..Self::default()
+            ..Self::at_spawn(spawn_position)
         };
     }
 }
@@ -103,7 +113,7 @@ mod tests {
         life.set_health(50.0);
         assert_eq!(life.state(), PlayerHealthState::Dead);
         assert!(!life.accepts_input(0));
-        life.respawn();
+        life.respawn(crate::common::net::player_life::PLAYER_SPAWN_POSITION);
         assert_eq!(life.health(), 100.0);
         assert_eq!(life.max_health(), 100.0);
         assert!(!life.accepts_input(0));

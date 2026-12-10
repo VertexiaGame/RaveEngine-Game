@@ -81,6 +81,7 @@ pub(crate) fn render_flat_row(
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
+    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
     brick_tex: egui::TextureId,
     script_tex: egui::TextureId,
     localscript_tex: egui::TextureId,
@@ -334,6 +335,7 @@ pub(crate) fn render_flat_row(
             mesh_assets,
             texture_assets,
             sound_assets,
+            spawn_locations,
         );
     });
 

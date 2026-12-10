@@ -1,23 +1,16 @@
 use super::caches::*;
-use super::meshes::{apply_mesh_natural_transform, build_mesh_collider, build_mesh_material};
-use std::collections::{HashMap, HashSet};
-
+use super::components::ImageFace;
+use super::fetch::FetchedAsset;
+use super::meshes::{PreparedMesh, build_mesh_material};
 use crate::common::game::bricks::components::{Brick, BrickShape, BrickShapeComponent};
-use avian3d::prelude::{Collider, TrimeshFlags};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{
     CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
     ImageSamplerDescriptor, ImageType,
 };
-use bevy::log::{info, warn};
-use bevy::pbr::StandardMaterial;
 use bevy::prelude::*;
+use std::collections::HashSet;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_resource::TextureFormat;
-use super::components::ImageFace;
-use super::meshdata::{
-    LoadedMeshAsset, LoadedMeshData, build_bevy_mesh, mesh_bounds, normalize_mesh_data,
-};
 
 pub(crate) fn plane_mesh() -> Mesh {
     let mut mesh = Mesh::new(
@@ -107,8 +100,8 @@ pub(crate) fn apply_fetched_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     images: Query<(Entity, &super::components::Image)>,
-    mesh_entities: Query<(Entity, &super::components::Mesh)>,
-    mut transforms: Query<&mut Transform>,
+    mesh_entities: Query<&super::components::Mesh>,
+    render_meshes: Option<Res<RenderMeshAssets>>,
     mut sound_params: super::sounds::SoundApplyParams,
 ) {
     for (asset_id, kind, result) in pool.drain_results() {
@@ -116,10 +109,11 @@ pub(crate) fn apply_fetched_assets(
             super::fetch::AssetKind::Image => {
                 pending_images.0.remove(&asset_id);
                 match result {
-                    Ok(bytes) => {
+                    Ok(FetchedAsset::Bytes(bytes)) => {
                         let Some(image_handle) = decode_image_asset(&bytes, &mut image_assets)
                         else {
                             warn!("Asset {asset_id}: failed to decode image bytes");
+                            pool.record_failure(asset_id, kind);
                             continue;
                         };
                         let material = materials.add(StandardMaterial {
@@ -130,6 +124,7 @@ pub(crate) fn apply_fetched_assets(
                             alpha_mode: AlphaMode::Blend,
                             ..default()
                         });
+                        pool.clear_failure(asset_id, kind);
                         info!("Asset {asset_id}: loaded image");
                         image_cache.images.insert(asset_id, image_handle);
                         image_cache.materials.insert(asset_id, material.clone());
@@ -141,114 +136,61 @@ pub(crate) fn apply_fetched_assets(
                             }
                         }
                     }
+                    Ok(FetchedAsset::Mesh(_)) => unreachable!(),
                     Err(e) => warn!("Asset {asset_id}: image fetch failed: {e}"),
                 }
             }
             super::fetch::AssetKind::Mesh => {
                 pending_meshes.0.remove(&asset_id);
-                let loaded: Option<LoadedMeshAsset> = match result {
-                    Ok(bytes) => {
-                        let is_glb = bytes.len() >= 4 && bytes[0..4] == *b"glTF";
-                        if is_glb {
-                            match super::meshdata::load_glb(&bytes) {
-                                Ok(loaded) => Some(loaded),
-                                Err(e) => {
-                                    warn!("Asset {asset_id}: glb load failed: {e}");
-                                    None
-                                }
-                            }
-                        } else {
-                            match super::meshdata::load_obj(&bytes) {
-                                Ok(mesh) => Some(LoadedMeshAsset {
-                                    size: mesh_bounds(&mesh),
-                                    rotation: Quat::IDENTITY,
-                                    mesh,
-                                    base_color: [0.8, 0.8, 0.8, 1.0],
-                                    texture_bytes: None,
-                                    double_sided: true,
-                                    alpha_mode: 0,
-                                }),
-                                Err(e) => {
-                                    warn!("Asset {asset_id}: obj load failed: {e}");
-                                    None
-                                }
-                            }
-                        }
-                    }
+                if !mesh_entities.iter().any(|mesh| mesh.asset_id == asset_id) {
+                    pool.clear_failure(asset_id, kind);
+                    continue;
+                }
+                let prepared = match result {
+                    Ok(FetchedAsset::Mesh(prepared)) => *prepared,
+                    Ok(FetchedAsset::Bytes(_)) => unreachable!(),
                     Err(e) => {
-                        warn!("Asset {asset_id}: mesh fetch failed: {e}");
+                        warn!("Asset {asset_id}: mesh load failed: {e}");
                         continue;
                     }
                 };
-                let Some(loaded) = loaded else {
-                    pool.record_failure(asset_id, kind);
-                    continue;
-                };
-                pool.clear_failure(asset_id, kind);
-                let mut normalized = loaded.mesh.clone();
-                normalize_mesh_data(&mut normalized);
-                let normalized_bounds = mesh_bounds(&normalized);
-                let mesh_handle = meshes.add(build_bevy_mesh(&loaded.mesh));
-                let normalized_handle = meshes.add(build_bevy_mesh(&normalized));
-                let material = build_mesh_material(&loaded, &mut image_assets, &mut materials);
-                info!("Asset {asset_id}: loaded mesh");
-                mesh_cache
-                    .meshes
-                    .insert((asset_id, false), mesh_handle.clone());
-                mesh_cache
-                    .meshes
-                    .insert((asset_id, true), normalized_handle.clone());
-                mesh_cache
-                    .materials
-                    .insert((asset_id, false), material.clone());
-                mesh_cache
-                    .materials
-                    .insert((asset_id, true), material.clone());
-                if let Some(collider) = build_mesh_collider(&loaded.mesh) {
-                    mesh_cache.colliders.insert((asset_id, false), collider);
-                } else {
-                    warn!("Asset {asset_id}: no usable collision geometry in raw model");
-                }
-                if let Some(collider) = build_mesh_collider(&normalized) {
-                    mesh_cache.colliders.insert((asset_id, true), collider);
-                } else {
-                    warn!("Asset {asset_id}: no usable collision geometry in normalized model");
-                }
-                mesh_cache.meta.insert(
-                    asset_id,
-                    MeshAssetMeta {
-                        size_studs: (loaded.size / 0.28).max(Vec3::splat(0.001)),
-                        normalized_size_studs: (normalized_bounds / 0.28).max(Vec3::splat(0.001)),
-                        rotation: loaded.rotation,
-                    },
-                );
-                let meta = mesh_cache.meta.get(&asset_id).cloned();
-                for (entity, mesh_comp) in &mesh_entities {
-                    if mesh_comp.asset_id == asset_id {
-                        let handle = if mesh_comp.normalize {
-                            normalized_handle.clone()
-                        } else {
-                            mesh_handle.clone()
-                        };
-                        commands
-                            .entity(entity)
-                            .insert((Mesh3d(handle), MeshMaterial3d(material.clone())));
-                        if let Some(meta) = &meta {
-                            apply_mesh_natural_transform(
-                                &mut commands,
-                                entity,
-                                mesh_comp.normalize,
-                                meta,
-                                &mut transforms,
-                            );
-                        }
+                let PreparedMesh {
+                    loaded,
+                    normalized,
+                    meta,
+                    colliders,
+                } = prepared;
+                for (normalize, colliders) in [false, true].into_iter().zip(colliders) {
+                    if let Some((collider, dynamic_collider)) = colliders {
+                        mesh_cache.colliders.insert((asset_id, normalize), collider);
+                        mesh_cache
+                            .dynamic_colliders
+                            .insert((asset_id, normalize), dynamic_collider);
+                    } else {
+                        warn!(
+                            "Asset {asset_id}: no usable collision geometry (normalize={normalize})"
+                        );
                     }
                 }
+                if render_meshes.is_some() {
+                    let material = build_mesh_material(&loaded, &mut image_assets, &mut materials);
+                    for (normalize, data) in [(false, loaded.mesh), (true, normalized)] {
+                        mesh_cache
+                            .meshes
+                            .insert((asset_id, normalize), meshes.add(data.into_bevy_mesh()));
+                        mesh_cache
+                            .materials
+                            .insert((asset_id, normalize), material.clone());
+                    }
+                }
+                mesh_cache.meta.insert(asset_id, meta);
+                pool.clear_failure(asset_id, kind);
+                info!("Asset {asset_id}: loaded mesh");
             }
             super::fetch::AssetKind::MeshTexture => {
                 pending_mesh_textures.0.remove(&asset_id);
                 let decoded = match result {
-                    Ok(bytes) => {
+                    Ok(FetchedAsset::Bytes(bytes)) => {
                         if bytes.is_empty() {
                             info!("Asset {asset_id}: no uploaded texture");
                             None
@@ -263,6 +205,7 @@ pub(crate) fn apply_fetched_assets(
                             }
                         }
                     }
+                    Ok(FetchedAsset::Mesh(_)) => unreachable!(),
                     Err(e) => {
                         warn!("Asset {asset_id}: texture fetch failed: {e}");
                         continue;
@@ -274,7 +217,7 @@ pub(crate) fn apply_fetched_assets(
             super::fetch::AssetKind::Sound => {
                 sound_params.pending.0.remove(&asset_id);
                 match result {
-                    Ok(bytes) => {
+                    Ok(FetchedAsset::Bytes(bytes)) => {
                         if let Some(ref mut audio) = sound_params.audio {
                             if !super::sounds::cache_sound_bytes(
                                 &mut sound_params.cache,
@@ -286,11 +229,28 @@ pub(crate) fn apply_fetched_assets(
                             }
                         }
                     }
+                    Ok(FetchedAsset::Mesh(_)) => unreachable!(),
                     Err(e) => warn!("Asset {asset_id}: sound fetch failed: {e}"),
                 }
             }
         }
     }
+}
+
+pub(crate) fn unload_unused_images(
+    images: Query<&super::components::Image>,
+    textures: Query<(&super::components::Texture, &ChildOf), Without<super::components::TexturePixels>>,
+    surfaces: Query<(), Or<(With<Brick>, With<super::components::Mesh>)>>,
+    mut cache: ResMut<ImageAssetCache>,
+    mut active: Local<HashSet<u32>>,
+) {
+    active.clear();
+    active.extend(images.iter().map(|image| image.asset_id));
+    active.extend(textures.iter().filter_map(|(texture, parent)| {
+        (texture.is_decal && surfaces.contains(parent.parent())).then_some(texture.asset_id)
+    }));
+    cache.images.retain(|id, _| active.contains(id));
+    cache.materials.retain(|id, _| *id == 0 || active.contains(id));
 }
 
 pub(crate) fn apply_cached_image_materials(
@@ -310,7 +270,10 @@ pub(crate) fn apply_cached_image_materials(
     }
 }
 
-pub(crate) fn decode_image_asset(bytes: &[u8], images: &mut Assets<Image>) -> Option<Handle<Image>> {
+pub(crate) fn decode_image_asset(
+    bytes: &[u8],
+    images: &mut Assets<Image>,
+) -> Option<Handle<Image>> {
     let mut image = Image::from_buffer(
         bytes,
         ImageType::Extension("png"),
@@ -355,18 +318,6 @@ pub(crate) fn decode_image_asset(bytes: &[u8], images: &mut Assets<Image>) -> Op
     }
     let mut final_image = image?;
 
-    let format = final_image.texture_descriptor.format;
-    if (format == TextureFormat::Rgba8UnormSrgb || format == TextureFormat::Rgba8Unorm)
-        && let Some(ref mut data) = final_image.data
-    {
-        for chunk in data.chunks_exact_mut(4) {
-            let a = chunk[3] as f32 / 255.0;
-            chunk[0] = (chunk[0] as f32 * a) as u8;
-            chunk[1] = (chunk[1] as f32 * a) as u8;
-            chunk[2] = (chunk[2] as f32 * a) as u8;
-        }
-    }
-
     final_image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
@@ -400,13 +351,12 @@ pub(crate) fn update_image_visuals(
 ) {
     for (image, child_of, mut transform, mut visibility) in &mut images {
         let parent_shape = child_of.and_then(|child_of| parents.get(child_of.parent()).ok());
-        let want_visibility = if parent_shape
-            .is_some_and(|parent_shape| parent_shape.shape != BrickShape::Block)
-        {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        };
+        let want_visibility =
+            if parent_shape.is_some_and(|parent_shape| parent_shape.shape != BrickShape::Block) {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            };
         if let Some(visibility) = visibility.as_deref_mut()
             && *visibility != want_visibility
         {

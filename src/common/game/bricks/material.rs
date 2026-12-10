@@ -1,3 +1,4 @@
+use crate::common::game::assets::SurfaceTexture;
 use super::components;
 use super::studs;
 use bevy::asset::RenderAssetUsages;
@@ -511,6 +512,20 @@ pub fn merge_surface_maps(
     }
 }
 
+fn with_surface_texture<E: bevy::pbr::MaterialExtension>(
+    materials: &mut Assets<ExtendedMaterial<StandardMaterial, E>>,
+    base: Handle<ExtendedMaterial<StandardMaterial, E>>,
+    texture: Option<&SurfaceTexture>,
+) -> Handle<ExtendedMaterial<StandardMaterial, E>> {
+    if let Some(texture) = texture
+        && let Some(mut material) = materials.get(&base).cloned()
+    {
+        texture.apply(&mut material.base);
+        return materials.add(material);
+    }
+    base
+}
+
 pub(crate) fn sync_brick_materials(
     mut commands: Commands,
     mut cache: ResMut<BrickMaterialCache>,
@@ -522,6 +537,7 @@ pub(crate) fn sync_brick_materials(
     library: Option<Res<SurfaceLibrary>>,
     workspace_studs: Res<WorkspaceShowStuds>,
     mut last_workspace_studs: Local<Option<bool>>,
+    mut removed_textures: RemovedComponents<SurfaceTexture>,
     bricks: Query<
         (
             Entity,
@@ -529,6 +545,7 @@ pub(crate) fn sync_brick_materials(
             Option<&components::BrickShapeComponent>,
             Option<&components::BrickStuds>,
             Option<&components::BrickMaterial>,
+            Option<&SurfaceTexture>,
             Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>,
             Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>>,
         ),
@@ -545,6 +562,7 @@ pub(crate) fn sync_brick_materials(
                 Changed<components::BrickShapeComponent>,
                 Changed<components::BrickStuds>,
                 Changed<components::BrickMaterial>,
+                Changed<SurfaceTexture>,
             )>,
         ),
     >,
@@ -553,12 +571,13 @@ pub(crate) fn sync_brick_materials(
     *last_workspace_studs = Some(workspace_studs.enabled);
     let show_studs = workspace_studs.enabled && !studs_shader_disabled_by_env();
     let library = library.as_deref();
-    let mut update_material = |(entity, color, shape, studs, surface, current_studs, current_plain): (
+    let mut update_material = |(entity, color, shape, studs, surface, texture, current_studs, current_plain): (
         Entity,
         &components::BrickColor,
         Option<&components::BrickShapeComponent>,
         Option<&components::BrickStuds>,
         Option<&components::BrickMaterial>,
+        Option<&SurfaceTexture>,
         Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::StudsExtension>>>,
         Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>>,
     )| {
@@ -574,6 +593,7 @@ pub(crate) fn sync_brick_materials(
                 color.color,
                 studs_style_for_shape(shape),
             );
+            let handle = with_surface_texture(&mut studs_materials, handle, texture);
             if current_studs.is_none_or(|material| material.0.id() != handle.id()) {
                 commands.entity(entity).try_insert(MeshMaterial3d(handle));
             }
@@ -590,6 +610,7 @@ pub(crate) fn sync_brick_materials(
                 surface,
                 color.color,
             );
+            let handle = with_surface_texture(&mut plain_materials, handle, texture);
             if current_plain.is_none_or(|material| material.0.id() != handle.id()) {
                 commands.entity(entity).try_insert(MeshMaterial3d(handle));
             }
@@ -602,9 +623,12 @@ pub(crate) fn sync_brick_materials(
     };
 
     if workspace_changed {
+        removed_textures.clear();
         bricks.iter().for_each(&mut update_material);
     } else {
-        bricks.iter_many(changed.iter()).for_each(&mut update_material);
+        let dirty: bevy::ecs::entity::EntityHashSet =
+            changed.iter().chain(removed_textures.read()).collect();
+        bricks.iter_many(dirty).for_each(&mut update_material);
     }
 }
 

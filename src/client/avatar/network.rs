@@ -1,79 +1,69 @@
-use super::image::{decode_image, image_alpha_mode, load_hat};
-use super::store::{ClientAvatarStore, drop_stalled};
-use bevy::prelude::*;
-use lightyear::prelude::*;
-use std::collections::HashSet;
 use std::io::Read;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::common::net::avatar::{AVATAR_MAX_ASSET_BYTES, AvatarAppearance, asset_url, parse_key};
+use bevy::prelude::*;
+use crossbeam_channel::{Receiver, Sender, bounded};
+use lightyear::prelude::*;
+
+use super::image::{decode_image, image_alpha_mode, load_accessory_mesh};
+use super::store::{AvatarTexture, ClientAvatarStore, TransferStage};
+use crate::common::net::avatar::{
+    AVATAR_MAX_ASSET_BYTES, AssetKey, AssetKind, AvatarAppearance, parse_key,
+};
+use crate::common::net::messages::{AvatarAssetRequest, AvatarAssetUrl, GameChannel};
 
 const DOWNLOAD_WORKERS: usize = 4;
-const DOWNLOAD_QUEUE_CAP: usize = 64;
-const DOWNLOAD_SECS: u64 = 15;
+const MAX_ACTIVE_TRANSFERS: usize = 16;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn request_missing(
     people: Query<&AvatarAppearance>,
     mut store: ResMut<ClientAvatarStore>,
-    mut senders: Query<&mut MessageSender<crate::common::net::messages::AvatarAssetRequest>>,
+    mut senders: Query<&mut MessageSender<AvatarAssetRequest>, With<Connected>>,
 ) {
+    store.set_needed(
+        people
+            .iter()
+            .flat_map(AvatarAppearance::needed_assets)
+            .collect(),
+    );
+    let now = Instant::now();
+    store.expire_requests(now);
     let Some(mut sender) = senders.iter_mut().next() else {
         return;
     };
-    let mut needed: HashSet<String> = HashSet::new();
-    for person in &people {
-        for key in person.needed_keys() {
-            if store.textures.contains_key(&key) || store.meshes.contains_key(&key) {
-                continue;
-            }
-            if !store.can_request(&key, Instant::now()) {
-                continue;
-            }
-            needed.insert(key);
-        }
-    }
-    for key in needed {
-        let _ = sender.send::<crate::common::net::messages::GameChannel>(
-            crate::common::net::messages::AvatarAssetRequest { key: key.clone() },
-        );
-        store.requested.insert(key.clone());
-        store.progress_at.insert(key, Instant::now());
+    for key in store.pending_requests(now, MAX_ACTIVE_TRANSFERS) {
+        sender.send::<GameChannel>(AvatarAssetRequest {
+            key: key.to_string(),
+        });
+        store.set_stage(key, TransferStage::AwaitingUrl(now));
     }
 }
 
 pub fn handle_urls(
-    mut inboxes: Query<&mut MessageReceiver<crate::common::net::messages::AvatarAssetUrl>>,
+    mut inboxes: Query<&mut MessageReceiver<AvatarAssetUrl>, With<Connected>>,
     mut store: ResMut<ClientAvatarStore>,
     mut pool: ResMut<AvatarDownloadPool>,
 ) {
-    pool.ensure_started();
     for mut inbox in &mut inboxes {
         for msg in inbox.receive() {
-            let key = msg.key.trim();
-            if !store.requested.contains(key) {
-                continue;
-            }
-            let Some(resolved) = asset_url(key) else {
+            let Some(key) = parse_key(&msg.key) else {
                 continue;
             };
-            if resolved.key != key || resolved.url != msg.url {
-                warn!(
-                    "Avatar asset {key}: unexpected url {}, re-requesting",
-                    msg.url
-                );
-                store.requested.remove(key);
-                store.progress_at.remove(key);
-                store.retry_later(key);
+            if !matches!(
+                store.transfer_stage(key),
+                Some(TransferStage::AwaitingUrl(_))
+            ) {
                 continue;
             }
-            store.requested.remove(key);
-            store.progress_at.remove(key);
-            if pool.submit(resolved.key, resolved.url) {
-                store.downloading.insert(key.to_string());
-            } else {
-                store.retry_later(key);
+            let url = key.url();
+            if key.to_string() != msg.key || url != msg.url {
+                warn!("Avatar asset {key}: server returned an unexpected key or URL");
+            } else if pool.submit(key, url) {
+                store.set_stage(key, TransferStage::Downloading);
+                continue;
             }
+            store.retry_later(key, Instant::now());
         }
     }
 }
@@ -84,34 +74,76 @@ pub fn poll_downloads(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    for (key, result) in pool.drain_results() {
-        store.downloading.remove(&key);
-        let loaded = match result {
-            Ok(bytes) if !bytes.is_empty() && bytes.len() <= AVATAR_MAX_ASSET_BYTES => {
-                store.textures.contains_key(&key)
-                    || store.meshes.contains_key(&key)
-                    || ingest_bytes(&mut store, &mut images, &mut meshes, &key, &bytes)
+    let Some(pool) = &pool.0 else {
+        return;
+    };
+    for (key, result) in pool.results.try_iter().take(DOWNLOAD_WORKERS) {
+        if !store.needs(key) {
+            store.finish(key);
+            continue;
+        }
+        match result {
+            Ok(Some(asset)) => {
+                asset.insert(&mut store, &mut images, &mut meshes, key);
+                store.finish(key);
             }
-            Ok(bytes) => {
-                warn!("Avatar asset {key}: rejected {} bytes", bytes.len());
-                false
+            Ok(None) => store.set_stage(key, TransferStage::Missing),
+            Err(error) => {
+                warn!("Avatar asset {key}: {error}");
+                store.retry_later(key, Instant::now());
             }
-            Err(e) => {
-                warn!("Avatar asset {key}: download failed: {e}");
-                false
-            }
-        };
-        if loaded {
-            store.retries.remove(&key);
-            store.requested.remove(&key);
-            store.progress_at.remove(&key);
-        } else {
-            store.retry_later(&key);
         }
     }
-    drop_stalled(&mut store);
 }
 
+enum DecodedAvatarAsset {
+    Texture(Box<Image>, AlphaMode),
+    Mesh(Box<Mesh>),
+}
+
+impl DecodedAvatarAsset {
+    fn load(key: AssetKey, bytes: &[u8]) -> Result<Self, String> {
+        if bytes.is_empty() || bytes.len() > AVATAR_MAX_ASSET_BYTES {
+            return Err(format!("invalid asset size ({} bytes)", bytes.len()));
+        }
+        match key.kind() {
+            AssetKind::Texture => {
+                let image = decode_image(bytes).ok_or("texture decode failed")?;
+                let alpha_mode = image_alpha_mode(&image);
+                Ok(Self::Texture(Box::new(image), alpha_mode))
+            }
+            AssetKind::Mesh => load_accessory_mesh(bytes)
+                .map(|mesh| Self::Mesh(Box::new(mesh)))
+                .ok_or_else(|| "mesh decode failed".into()),
+        }
+    }
+
+    fn insert(
+        self,
+        store: &mut ClientAvatarStore,
+        images: &mut Assets<Image>,
+        meshes: &mut Assets<Mesh>,
+        key: AssetKey,
+    ) {
+        match self {
+            Self::Texture(image, alpha_mode) => {
+                store.textures.insert(
+                    key,
+                    AvatarTexture {
+                        image: images.add(*image),
+                        alpha_mode,
+                    },
+                );
+            }
+            Self::Mesh(mesh) => {
+                store.meshes.insert(key, meshes.add(*mesh));
+            }
+        }
+        store.version += 1;
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn ingest_bytes(
     store: &mut ClientAvatarStore,
     images: &mut Assets<Image>,
@@ -119,91 +151,74 @@ pub(crate) fn ingest_bytes(
     key: &str,
     bytes: &[u8],
 ) -> bool {
-    match parse_key(key) {
-        Some(p) if p.kind == "texture" => match decode_image(bytes) {
-            Some(img) => {
-                let alpha_mode = image_alpha_mode(&img);
-                let handle = images.add(img);
-                store.textures.insert(key.to_string(), handle);
-                store.alpha_modes.insert(key.to_string(), alpha_mode);
-                store.raw_png.insert(key.to_string(), bytes.to_vec());
-                store.version += 1;
-                true
-            }
-            None => {
-                warn!("Avatar asset {key}: texture decode failed");
-                false
-            }
-        },
-        Some(p) if p.kind == "mesh" => match load_hat(bytes) {
-            Some(mesh) => {
-                let handle = meshes.add(mesh);
-                store.meshes.insert(key.to_string(), handle);
-                store.version += 1;
-                true
-            }
-            None => {
-                warn!("Avatar asset {key}: mesh decode failed");
-                false
-            }
-        },
-        _ => {
-            warn!("Avatar asset {key}: unknown asset kind");
-            false
-        }
-    }
+    let Some(key) = parse_key(key) else {
+        return false;
+    };
+    let Ok(asset) = DecodedAvatarAsset::load(key, bytes) else {
+        return false;
+    };
+    asset.insert(store, images, meshes, key);
+    true
 }
 
+type DownloadResult = (AssetKey, Result<Option<DecodedAvatarAsset>, String>);
+
 struct AvatarDownloadWorkers {
-    jobs: crossbeam_channel::Sender<(String, String)>,
-    results: Mutex<crossbeam_channel::Receiver<(String, Result<Vec<u8>, String>)>>,
+    jobs: Sender<(AssetKey, String)>,
+    results: Receiver<DownloadResult>,
 }
 
 impl AvatarDownloadWorkers {
     fn start() -> Self {
-        let (job_tx, job_rx) = crossbeam_channel::bounded::<(String, String)>(DOWNLOAD_QUEUE_CAP);
-        let (res_tx, res_rx) =
-            crossbeam_channel::bounded::<(String, Result<Vec<u8>, String>)>(DOWNLOAD_QUEUE_CAP);
+        let (job_tx, job_rx) = bounded::<(AssetKey, String)>(MAX_ACTIVE_TRANSFERS);
+        let (result_tx, result_rx) = bounded(MAX_ACTIVE_TRANSFERS);
         for _ in 0..DOWNLOAD_WORKERS {
             let jobs = job_rx.clone();
-            let results = res_tx.clone();
+            let results = result_tx.clone();
             std::thread::spawn(move || {
-                let client =
-                    crate::common::net::api::blocking_client(Duration::from_secs(DOWNLOAD_SECS));
+                let client = crate::common::net::api::blocking_client(DOWNLOAD_TIMEOUT);
                 while let Ok((key, url)) = jobs.recv() {
                     let result = match &client {
-                        Ok(client) => fetch_download(client, &url),
+                        Ok(client) => fetch_download(client, key, &url),
                         Err(error) => Err(error.clone()),
                     };
-                    let _ = results.send((key, result));
+                    if results.send((key, result)).is_err() {
+                        break;
+                    }
                 }
             });
         }
         Self {
             jobs: job_tx,
-            results: Mutex::new(res_rx),
+            results: result_rx,
         }
     }
 }
 
-fn fetch_download(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>, String> {
+fn fetch_download(
+    client: &reqwest::blocking::Client,
+    key: AssetKey,
+    url: &str,
+) -> Result<Option<DecodedAvatarAsset>, String> {
     let resp = client
         .get(url)
         .send()
-        .map_err(|e| format!("avatar asset download failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!(
-            "avatar asset download returned error: {}",
-            resp.status()
-        ));
+        .map_err(|e| format!("download failed: {e}"))?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND && key.is_optional_texture() {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!("download returned {status}"));
     }
     if resp
         .content_length()
         .is_some_and(|len| len > AVATAR_MAX_ASSET_BYTES as u64)
     {
-        return Err("avatar asset too large".to_string());
+        return Err("asset too large".to_string());
     }
-    read_limited(resp)
+    let bytes = read_limited(resp)?;
+    DecodedAvatarAsset::load(key, &bytes).map(Some)
 }
 
 fn read_limited(reader: impl Read) -> Result<Vec<u8>, String> {
@@ -211,44 +226,64 @@ fn read_limited(reader: impl Read) -> Result<Vec<u8>, String> {
     reader
         .take(AVATAR_MAX_ASSET_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("failed to read avatar asset download: {e}"))?;
+        .map_err(|e| format!("failed to read download: {e}"))?;
     if bytes.len() > AVATAR_MAX_ASSET_BYTES {
-        return Err("avatar asset too large".to_string());
+        return Err("asset too large".to_string());
     }
     Ok(bytes)
 }
 
 #[derive(Resource, Default)]
-pub struct AvatarDownloadPool(Option<Arc<AvatarDownloadWorkers>>);
+pub struct AvatarDownloadPool(Option<AvatarDownloadWorkers>);
 
 impl AvatarDownloadPool {
-    fn ensure_started(&mut self) {
-        if self.0.is_none() {
-            self.0 = Some(Arc::new(AvatarDownloadWorkers::start()));
-        }
-    }
-
-    fn submit(&self, key: String, url: String) -> bool {
-        match &self.0 {
-            Some(workers) => workers.jobs.try_send((key, url)).is_ok(),
-            None => false,
-        }
-    }
-
-    fn drain_results(&self) -> Vec<(String, Result<Vec<u8>, String>)> {
-        match &self.0 {
-            Some(workers) => match workers.results.lock() {
-                Ok(rx) => rx.try_iter().collect(),
-                Err(_) => Vec::new(),
-            },
-            None => Vec::new(),
-        }
+    fn submit(&mut self, key: AssetKey, url: String) -> bool {
+        self.0
+            .get_or_insert_with(AvatarDownloadWorkers::start)
+            .jobs
+            .try_send((key, url))
+            .is_ok()
     }
 }
 
 #[cfg(test)]
-mod download_tests {
+mod tests {
     use super::*;
+    use crate::common::net::avatar::ShopItem;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn download_allows_a_missing_hat_texture_and_retries_a_missing_mesh() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let server =
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().take(2).map(Result::unwrap) {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    for line in BufReader::new(&stream).lines() {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
+                    stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ).unwrap();
+                }
+            });
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let texture = ShopItem::Hat.texture(1).unwrap();
+        let mesh = ShopItem::Hat.mesh(1).unwrap();
+        assert!(matches!(fetch_download(&client, texture, &url), Ok(None)));
+        assert!(matches!(fetch_download(&client, mesh, &url), Err(error) if error.contains("404")));
+        server.join().unwrap();
+    }
 
     #[test]
     fn response_size_is_limited_during_read() {
@@ -270,7 +305,7 @@ mod download_tests {
             "texture:hat:1",
             b"invalid"
         ));
-        assert!(!store.textures.contains_key("texture:hat:1"));
+        assert!(store.textures.is_empty());
         assert_eq!(store.version, 0);
     }
 }

@@ -69,7 +69,11 @@ impl Plugin for ServerPlugin {
                     .after(player::life::handle_reset_character)
                     .after(crate::scripting::plugin::trigger_run_service_events),
                 player::handle_hello_messages,
-                player::handle_auth_results.after(player::handle_hello_messages),
+                player::spawn::sync_workspace_spawn_locations
+                    .after(crate::scripting::plugin::trigger_run_service_events),
+                player::handle_auth_results
+                    .after(player::handle_hello_messages)
+                    .after(crate::scripting::plugin::trigger_run_service_events),
                 gameserver::tick_gameserver_heartbeat,
                 gameserver::apply_gameserver_capacity,
                 player::sync_players_service_properties,

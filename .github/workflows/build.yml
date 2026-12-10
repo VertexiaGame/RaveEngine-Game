@@ -12,6 +12,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: ${{ matrix.os_name }} (${{ matrix.profile }})
@@ -26,6 +29,7 @@ jobs:
             cargo_flag: ""
             target_dir: debug
             artifact_ext: ""
+            archive_ext: tar.gz
 
           - os: ubuntu-latest
             os_name: Linux
@@ -33,6 +37,7 @@ jobs:
             cargo_flag: "--release"
             target_dir: release
             artifact_ext: ""
+            archive_ext: tar.gz
 
           - os: windows-latest
             os_name: Windows
@@ -40,6 +45,7 @@ jobs:
             cargo_flag: ""
             target_dir: debug
             artifact_ext: ".exe"
+            archive_ext: zip
 
           - os: windows-latest
             os_name: Windows
@@ -47,6 +53,10 @@ jobs:
             cargo_flag: "--release"
             target_dir: release
             artifact_ext: ".exe"
+            archive_ext: zip
+
+    env:
+      BUILD_ARCHIVE: RaveEngine-Game-${{ matrix.os_name }}-${{ matrix.profile }}.${{ matrix.archive_ext }}
             
     steps:
       - name: Checkout repository
@@ -100,9 +110,66 @@ jobs:
             cp -r assets pkg/assets
           fi
 
-      - name: Upload everything
+      - name: Archive Linux build
+        if: runner.os == 'Linux'
+        run: tar -czf "$BUILD_ARCHIVE" -C pkg .
+
+      - name: Archive Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: tar.exe -a -cf $env:BUILD_ARCHIVE -C pkg .
+
+      - name: Upload build archive
         uses: actions/upload-artifact@v7
         with:
-          name: RaveEngine-Game-${{ matrix.os_name }}-${{ matrix.profile }}
-          path: pkg/**
-          if-no-files-found: warn
+          path: ${{ env.BUILD_ARCHIVE }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  prerelease:
+    name: Publish unstable build
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: unstable-release-${{ github.sha }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Download build archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: RaveEngine-Game-*
+          path: release-assets
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish GitHub prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="unstable-$GITHUB_SHA"
+          assets=(release-assets/RaveEngine-Game-Linux-{debug,release}.tar.gz
+                  release-assets/RaveEngine-Game-Windows-{debug,release}.zip)
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "Missing release asset: $asset" >&2
+              exit 1
+            fi
+          done
+
+          if is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$is_draft" == true ]]; then
+              gh release upload "$tag" "${assets[@]}" --clobber
+              gh release edit "$tag" --draft=false --prerelease --latest=false
+            fi
+          else
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
+              --title "$GITHUB_SHA" --notes "Unstable build of $GITHUB_SHA." \
+              --prerelease --latest=false
+          fi

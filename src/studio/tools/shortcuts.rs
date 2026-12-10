@@ -60,6 +60,8 @@ pub fn handle_keyboard_shortcuts(
         Query<&crate::common::game::bricks::components::BrickMaterial>,
         Query<&crate::common::game::assets::components::Mesh>,
         Query<&crate::common::game::assets::components::Sound>,
+        Query<&crate::common::game::assets::components::Texture>,
+        Query<&crate::common::game::bricks::components::SpawnLocation>,
     ),
     mut camera_query: Query<
         (
@@ -70,7 +72,7 @@ pub fn handle_keyboard_shortcuts(
     >,
     bricks_global: Query<&GlobalTransform, With<Brick>>,
 ) {
-    let (studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) = data_queries;
+    let (studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) = data_queries;
     let Ok(ctx) = contexts.ctx_mut() else { return };
     if ctx.egui_wants_keyboard_input() {
         return;
@@ -99,6 +101,8 @@ pub fn handle_keyboard_shortcuts(
                 &brick_materials,
                 &mesh_assets,
                 &sound_assets,
+                &texture_assets,
+                &spawn_locations,
             );
         }
         return;

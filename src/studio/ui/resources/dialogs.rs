@@ -130,6 +130,7 @@ pub fn handle_file_dialog_results(
             >,
             Option<&crate::common::game::bricks::components::BrickPhysics>,
             Option<&crate::common::game::bricks::components::BrickMaterial>,
+            Option<&crate::common::game::bricks::components::SpawnLocation>,
         ),
         Without<Camera3d>,
     >,
@@ -266,43 +267,10 @@ pub fn handle_file_dialog_results(
                                 Name::new(brick.name.clone()),
                             ))
                             .id();
+                        if let Some(spawn_location) = brick.spawn_location {
+                            commands.entity(new_id).insert(spawn_location);
+                        }
                         named_entities.insert(brick.name, new_id);
-                    }
-                    for script in state.scripts {
-                        let mut cmd = commands.spawn(Name::new(script.name));
-                        match script.script_type {
-                            0 => {
-                                cmd.insert(crate::scripting::ecs::ServerScript {
-                                    code: script.code,
-                                    enabled: script.enabled,
-                                    started: false,
-                                    running_code: String::new(),
-                                });
-                            }
-                            1 => {
-                                cmd.insert((
-                                    crate::scripting::ecs::LocalScript {
-                                        code: script.code,
-                                        enabled: script.enabled,
-                                        started: false,
-                                        running_code: String::new(),
-                                    },
-                                    lightyear::prelude::Replicate::default(),
-                                ));
-                            }
-                            _ => {
-                                cmd.insert((
-                                    crate::scripting::ecs::ModuleScript { code: script.code },
-                                    lightyear::prelude::Replicate::default(),
-                                ));
-                            }
-                        }
-                        let new_script_entity = cmd.id();
-                        if let Some(ref p_name) = script.parent_name {
-                            if let Some(&parent_entity) = named_entities.get(p_name) {
-                                commands.entity(parent_entity).add_child(new_script_entity);
-                            }
-                        }
                     }
                     for image in state.images {
                         if !is_logged_in {
@@ -361,6 +329,42 @@ pub fn handle_file_dialog_results(
                             }
                         }
                     }
+                    for script in state.scripts {
+                        let mut cmd = commands.spawn(Name::new(script.name));
+                        match script.script_type {
+                            0 => {
+                                cmd.insert(crate::scripting::ecs::ServerScript {
+                                    code: script.code,
+                                    enabled: script.enabled,
+                                    started: false,
+                                    running_code: String::new(),
+                                });
+                            }
+                            1 => {
+                                cmd.insert((
+                                    crate::scripting::ecs::LocalScript {
+                                        code: script.code,
+                                        enabled: script.enabled,
+                                        started: false,
+                                        running_code: String::new(),
+                                    },
+                                    lightyear::prelude::Replicate::default(),
+                                ));
+                            }
+                            _ => {
+                                cmd.insert((
+                                    crate::scripting::ecs::ModuleScript { code: script.code },
+                                    lightyear::prelude::Replicate::default(),
+                                ));
+                            }
+                        }
+                        let new_script_entity = cmd.id();
+                        if let Some(ref p_name) = script.parent_name {
+                            if let Some(&parent_entity) = named_entities.get(p_name) {
+                                commands.entity(parent_entity).add_child(new_script_entity);
+                            }
+                        }
+                    }
                     let mut textured_meshes = std::collections::HashSet::new();
                     for texture in state.textures {
                         if !is_logged_in {
@@ -390,7 +394,9 @@ pub fn handle_file_dialog_results(
                         }
                     }
                     for (mesh_entity, mesh_asset_id) in mesh_entities {
-                        if !textured_meshes.contains(&mesh_entity) {
+                        if state.version < crate::common::core::vrtx::EXPLICIT_TEXTURES_VERSION
+                            && !textured_meshes.contains(&mesh_entity)
+                        {
                             let texture_entity = commands
                                 .spawn((
                                     Name::new("Texture"),
@@ -448,16 +454,17 @@ pub fn handle_file_dialog_results(
                     entity,
                     transform,
                     name,
-                    _,
+                    parent,
                     _,
                     brick_opt,
                     shape_opt,
-                    _,
+                    global,
                     _,
                     mat_opt,
                     studs_mat_opt,
                     phys_opt,
                     material_opt,
+                    spawn_location,
                 ) in &save_query
                 {
                     if brick_opt.is_some() {
@@ -495,8 +502,13 @@ pub fn handle_file_dialog_results(
                             (true, 0.3, true, 0.3, 1.0, 1.0)
                         };
                         bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                            spawn_location: spawn_location.copied(),
                             name: name.to_string(),
-                            transform: *transform,
+                            transform: if spawn_location.is_some() && parent.is_some() {
+                                global.compute_transform()
+                            } else {
+                                *transform
+                            },
                             shape,
                             color: current_color,
                             physics_enabled,
@@ -562,7 +574,7 @@ pub fn handle_file_dialog_results(
                         }
                         let transform = save_query
                             .get(_entity)
-                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _)| *t)
+                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _, _)| *t)
                             .unwrap_or_default();
                         images_data.push(crate::common::core::vrtx::VrtxImage {
                             name: name.to_string(),
@@ -588,7 +600,7 @@ pub fn handle_file_dialog_results(
                         }
                         let transform = save_query
                             .get(_entity)
-                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _)| *t)
+                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _, _)| *t)
                             .unwrap_or_default();
                         let (
                             physics_enabled,
@@ -599,7 +611,7 @@ pub fn handle_file_dialog_results(
                             mass,
                         ) = save_query
                             .get(_entity)
-                            .map(|(_, _, _, _, _, _, _, _, _, _, _, phys_opt, _)| {
+                            .map(|(_, _, _, _, _, _, _, _, _, _, _, phys_opt, _, _)| {
                                 if let Some(phys) = phys_opt {
                                     (
                                         phys.enabled,
@@ -664,7 +676,7 @@ pub fn handle_file_dialog_results(
                         }
                         let transform = save_query
                             .get(_entity)
-                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _)| *t)
+                            .map(|(_, t, _, _, _, _, _, _, _, _, _, _, _, _)| *t)
                             .unwrap_or_default();
                         sounds_data.push(crate::common::core::vrtx::VrtxSound {
                             name: name.to_string(),

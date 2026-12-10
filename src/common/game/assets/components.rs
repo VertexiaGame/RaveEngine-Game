@@ -59,6 +59,7 @@ pub struct Mesh {
     Component, Clone, Copy, Debug, PartialEq, Eq, Reflect, Default, Serialize, Deserialize,
 )]
 #[reflect(Component)]
+#[require(Transform)]
 pub struct Texture {
     pub asset_id: u32,
     pub is_decal: bool,
@@ -81,6 +82,23 @@ impl Texture {
         }
     }
 }
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TexturePixels {
+    pub width: u8,
+    pub height: u8,
+    pub rgba: Vec<u8>,
+}
+
+impl TexturePixels {
+    pub const MAX_SIZE: u8 = 16;
+
+    pub fn is_valid(&self) -> bool {
+        (1..=Self::MAX_SIZE).contains(&self.width)
+            && (1..=Self::MAX_SIZE).contains(&self.height)
+            && self.rgba.len() == usize::from(self.width) * usize::from(self.height) * 4
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Component)]
 pub struct Sound {

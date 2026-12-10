@@ -159,6 +159,22 @@ pub struct BrickShapeComponent {
     pub shape: BrickShape,
 }
 
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[require(Brick, BrickShapeComponent, BrickPhysics)]
+pub struct SpawnLocation {
+    pub enabled: bool,
+}
+
+impl SpawnLocation {
+    pub const SIZE_SCALE: Vec3 = Vec3::new(1.5, 1.0, 3.0);
+}
+
+impl Default for SpawnLocation {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug, Reflect, Serialize, Deserialize)]
 #[reflect(Component)]
 pub struct BrickPhysics {

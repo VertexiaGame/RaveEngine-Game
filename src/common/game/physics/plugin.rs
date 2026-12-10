@@ -2,7 +2,7 @@ use avian3d::prelude::*;
 use bevy::ecs::system::{SystemParam, lifetimeless::Read};
 use bevy::prelude::*;
 use super::bricks::{
-    handle_newly_spawned_bricks, handle_physics_simulation_actions,
+    detach_stale_mesh_colliders, handle_newly_spawned_bricks, handle_physics_simulation_actions,
     sync_brick_physics_after_changes,
 };
 use super::sanitize::{sanitize_physics_state, setup_physics};
@@ -81,6 +81,9 @@ impl Plugin for PhysicsSimulationPlugin {
                     handle_physics_simulation_actions,
                     handle_newly_spawned_bricks,
                     sync_brick_physics_after_changes,
+                    detach_stale_mesh_colliders
+                        .after(handle_newly_spawned_bricks)
+                        .after(sync_brick_physics_after_changes),
                 ),
             )
             .add_systems(

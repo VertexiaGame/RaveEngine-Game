@@ -5,6 +5,7 @@ pub(crate) mod life;
 pub mod movement;
 pub mod service;
 pub mod sound;
+pub(crate) mod spawn;
 pub mod sync;
 pub use auth::*;
 pub use chat::*;

@@ -434,15 +434,14 @@ pub(crate) fn try_set_property(
                             ..default()
                         });
                     }
-                    let is_enabled = world.get::<BrickPhysics>(this.entity).map_or(true, |p| p.enabled);
-                    if is_enabled {
-                        let mut entity = world.entity_mut(this.entity);
-                        entity.insert(RigidBody::Dynamic);
-                        if let Some(velocity) = entity.take::<SurfaceVelocity>() {
-                            entity.insert(LinearVelocity(velocity.0));
-                        }
-                    } else {
-                        world.entity_mut(this.entity).insert(RigidBody::Static);
+                    let mut entity = world.entity_mut(this.entity);
+                    if !entity.contains::<crate::common::game::assets::components::Mesh>()
+                        || entity.contains::<Collider>()
+                    {
+                        entity.insert(if b { RigidBody::Static } else { RigidBody::Dynamic });
+                    }
+                    if !b && let Some(velocity) = entity.take::<SurfaceVelocity>() {
+                        entity.insert(LinearVelocity(velocity.0));
                     }
                 }
                 Ok(())
@@ -544,7 +543,11 @@ pub(crate) fn try_set_property(
                 }
                 if world.get::<crate::common::game::assets::components::Texture>(this.entity).is_some() {
                     let parsed = match &value {
-                        LuaValue::Number(n) => u32::try_from(*n as u64).ok().map(|v| (v, true)),
+                        LuaValue::Number(n)
+                            if *n >= 0.0 && *n <= f64::from(u32::MAX) && n.fract() == 0.0 =>
+                        {
+                            Some((*n as u32, true))
+                        }
                         LuaValue::Integer(i) => u32::try_from(*i).ok().map(|v| (v, true)),
                         LuaValue::String(s) => {
                             crate::common::game::assets::components::Texture::parse_content_id(&s.to_string_lossy())
@@ -560,6 +563,7 @@ pub(crate) fn try_set_property(
                         texture.asset_id = asset_id;
                         texture.is_decal = is_decal;
                     }
+                    world.entity_mut(this.entity).remove::<crate::common::game::assets::components::TexturePixels>();
                     return Ok(());
                 }
                 let parsed: Option<(u32, bool)> = match value {
@@ -597,7 +601,9 @@ pub(crate) fn try_set_property(
                         if let Some(old) = old_asset_id {
                             crate::common::game::assets::follow_mesh_id_change(world, this.entity, old, asset_id);
                         }
-                        crate::common::game::assets::ensure_texture_child_world(world, this.entity);
+                        if asset_id != 0 && old_asset_id.unwrap_or(0) == 0 {
+                            crate::common::game::assets::ensure_texture_child_world(world, this.entity);
+                        }
                     }
                 } else if let Some(mut image) = world.get_mut::<crate::common::game::assets::components::Image>(this.entity) {
                     image.asset_id = asset_id;

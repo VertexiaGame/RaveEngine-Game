@@ -1,23 +1,54 @@
 use super::caches::*;
 use super::images::decode_image_asset;
-use std::collections::{HashMap, HashSet};
-
-use super::components::ImageFace;
-use super::meshdata::{
-    LoadedMeshAsset, LoadedMeshData, build_bevy_mesh, mesh_bounds, normalize_mesh_data,
-};
-use crate::common::game::bricks::components::{Brick, BrickShape, BrickShapeComponent};
+use super::meshdata::{LoadedMeshAsset, LoadedMeshData, mesh_bounds, normalize_mesh_data};
+use crate::common::game::bricks::components::{Brick, BrickMeshKey};
 use avian3d::prelude::{Collider, TrimeshFlags};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{
-    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
-    ImageSamplerDescriptor, ImageType,
-};
-use bevy::log::{info, warn};
-use bevy::pbr::StandardMaterial;
+use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_resource::TextureFormat;
+use std::collections::HashSet;
+
+pub(crate) struct PreparedMesh {
+    pub loaded: LoadedMeshAsset,
+    pub normalized: LoadedMeshData,
+    pub meta: MeshAssetMeta,
+    pub colliders: [Option<(Collider, Collider)>; 2],
+}
+
+impl PreparedMesh {
+    pub fn load(bytes: &[u8]) -> Result<Self, String> {
+        let loaded = if bytes.starts_with(b"glTF") {
+            super::meshdata::load_glb(bytes)?
+        } else {
+            let mesh = super::meshdata::load_obj(bytes)?;
+            LoadedMeshAsset {
+                size: mesh_bounds(&mesh),
+                rotation: Quat::IDENTITY,
+                mesh,
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                texture_bytes: None,
+                double_sided: true,
+                alpha_mode: 0,
+            }
+        };
+        let mut normalized = loaded.mesh.clone();
+        normalize_mesh_data(&mut normalized);
+        let meta = MeshAssetMeta {
+            size_studs: (loaded.size / 0.28).max(Vec3::splat(0.001)),
+            normalized_size_studs: (mesh_bounds(&normalized) / 0.28).max(Vec3::splat(0.001)),
+            rotation: loaded.rotation,
+        };
+        let colliders = [
+            build_mesh_colliders(&loaded.mesh),
+            build_mesh_colliders(&normalized),
+        ];
+        Ok(Self {
+            loaded,
+            normalized,
+            meta,
+            colliders,
+        })
+    }
+}
 
 pub(crate) fn build_mesh_material(
     loaded: &LoadedMeshAsset,
@@ -59,14 +90,19 @@ pub(crate) fn fetch_missing_meshes(
     mut pool: ResMut<super::fetch::AssetFetchPool>,
     auth_store: Option<Res<crate::studio::auth::StudioAuthStore>>,
     client_ukey: Option<Res<crate::client::ClientUkey>>,
+    playtest_identity: Option<Res<crate::common::net::auth::PlaytestIdentity>>,
 ) {
-    let user_ukey = current_user_ukey(auth_store, client_ukey);
+    let user_ukey = current_user_ukey(auth_store, client_ukey).or_else(|| {
+        playtest_identity
+            .filter(|identity| !identity.ukey.is_empty())
+            .map(|identity| identity.ukey.clone())
+    });
     for mesh in &meshes {
         let asset_id = mesh.asset_id;
         if asset_id == 0 || pending.0.contains(&asset_id) {
             continue;
         }
-        if cache.meshes.contains_key(&(asset_id, mesh.normalize)) {
+        if cache.meta.contains_key(&asset_id) {
             continue;
         }
         pool.ensure_started();
@@ -76,45 +112,94 @@ pub(crate) fn fetch_missing_meshes(
     }
 }
 
-pub(crate) fn apply_cached_mesh_visuals(
+#[derive(Component)]
+pub(crate) struct AppliedMesh(super::components::Mesh);
+
+pub(crate) fn apply_cached_meshes(
     mut commands: Commands,
     cache: Res<MeshAssetCache>,
-    meshes: Query<(Entity, &super::components::Mesh, Option<&Mesh3d>)>,
+    meshes: Query<
+        (
+            Entity,
+            Option<&super::components::Mesh>,
+            Option<&AppliedMesh>,
+            Option<&Mesh3d>,
+            Has<Brick>,
+        ),
+        Or<(With<super::components::Mesh>, With<AppliedMesh>)>,
+    >,
     mut transforms: Query<&mut Transform>,
 ) {
-    for (entity, mesh_comp, existing) in &meshes {
-        let key = (mesh_comp.asset_id, mesh_comp.normalize);
-        if mesh_comp.asset_id == 0 {
-            continue;
-        }
-        let (Some(mesh_handle), Some(material)) =
-            (cache.meshes.get(&key), cache.materials.get(&key))
+    for (entity, mesh_comp, applied, existing, is_brick) in &meshes {
+        let Some((mesh_comp, meta)) =
+            mesh_comp.and_then(|mesh| Some((mesh, cache.meta.get(&mesh.asset_id)?)))
         else {
+            if applied.is_some() {
+                commands.entity(entity).remove::<(
+                    AppliedMesh,
+                    super::textures::AppliedSurfaceMaterial,
+                    Mesh3d,
+                    MeshMaterial3d<StandardMaterial>,
+                    Aabb,
+                )>();
+                if is_brick {
+                    if let Ok(mut transform) = transforms.get_mut(entity) {
+                        transform.set_changed();
+                    }
+                    commands.entity(entity).remove::<BrickMeshKey>();
+                }
+            }
             continue;
         };
-        let needs_attach = match existing {
-            Some(current) => current.0 != *mesh_handle,
-            None => true,
-        };
-        if needs_attach {
-            commands.entity(entity).insert((
-                Mesh3d(mesh_handle.clone()),
-                MeshMaterial3d(material.clone()),
-            ));
-            if let Some(meta) = cache.meta.get(&mesh_comp.asset_id) {
-                apply_mesh_natural_transform(
-                    &mut commands,
-                    entity,
-                    mesh_comp.normalize,
-                    meta,
-                    &mut transforms,
-                );
-            }
+        let key = (mesh_comp.asset_id, mesh_comp.normalize);
+        if let (Some(mesh), Some(material)) = (cache.meshes.get(&key), cache.materials.get(&key))
+            && existing.is_none_or(|current| current.0 != *mesh)
+        {
+            commands
+                .entity(entity)
+                .insert((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+        }
+        if applied.is_none_or(|current| current.0 != *mesh_comp) {
+            commands.entity(entity).insert(AppliedMesh(*mesh_comp));
+            apply_mesh_natural_transform(entity, mesh_comp.normalize, meta, &mut transforms);
         }
     }
 }
 
-pub(crate) fn build_mesh_collider(data: &LoadedMeshData) -> Option<Collider> {
+pub(crate) fn unload_unused_meshes(
+    meshes: Query<&super::components::Mesh>,
+    textures: Query<(&super::components::Texture, &ChildOf), Without<super::components::TexturePixels>>,
+    bricks: Query<(), With<Brick>>,
+    mut cache: ResMut<MeshAssetCache>,
+    mut texture_cache: ResMut<MeshTextureCache>,
+    mut active_meshes: Local<HashSet<u32>>,
+    mut active_sidecars: Local<HashSet<u32>>,
+) {
+    active_meshes.clear();
+    active_meshes.extend(meshes.iter().map(|mesh| mesh.asset_id));
+    active_sidecars.clear();
+    active_sidecars.extend(textures.iter().filter_map(|(texture, parent)| {
+        (!texture.is_decal && (meshes.contains(parent.parent()) || bricks.contains(parent.parent())))
+            .then_some(texture.asset_id)
+    }));
+
+    cache.meta.retain(|id, _| active_meshes.contains(id));
+    cache.meshes.retain(|(id, _), _| active_meshes.contains(id));
+    cache
+        .materials
+        .retain(|(id, _), _| active_meshes.contains(id));
+    cache
+        .colliders
+        .retain(|(id, _), _| active_meshes.contains(id));
+    cache
+        .dynamic_colliders
+        .retain(|(id, _), _| active_meshes.contains(id));
+    texture_cache
+        .sidecars
+        .retain(|id, _| active_sidecars.contains(id));
+}
+
+pub(crate) fn build_mesh_colliders(data: &LoadedMeshData) -> Option<(Collider, Collider)> {
     let vertices: Vec<Vec3> = data.positions.iter().map(|p| Vec3::from(*p)).collect();
     if vertices.is_empty() {
         return None;
@@ -132,8 +217,28 @@ pub(crate) fn build_mesh_collider(data: &LoadedMeshData) -> Option<Collider> {
     if triangles.is_empty() {
         return None;
     }
-    Collider::try_trimesh_with_config(vertices, triangles, TrimeshFlags::MERGE_DUPLICATE_VERTICES)
-        .ok()
+    let collider = Collider::try_trimesh_with_config(
+        vertices,
+        triangles,
+        TrimeshFlags::MERGE_DUPLICATE_VERTICES,
+    )
+    .ok()?;
+    let mesh = collider.shape().as_trimesh()?;
+    let dynamic_collider = Collider::convex_hull(mesh.vertices().to_vec())
+        .filter(|hull| {
+            let volume = hull.shape().mass_properties(1.0).mass();
+            volume.is_finite() && volume > 0.0
+        })
+        .unwrap_or_else(|| {
+            let bounds = mesh.local_aabb();
+            let size = bounds.extents().max(Vec3::splat(0.01));
+            Collider::compound(vec![(
+                bounds.center(),
+                Quat::IDENTITY,
+                Collider::cuboid(size.x, size.y, size.z),
+            )])
+        });
+    Some((collider, dynamic_collider))
 }
 
 pub fn has_texture_child(world: &World, mesh_entity: Entity) -> bool {
@@ -213,31 +318,18 @@ pub fn follow_mesh_id_change(
 }
 
 pub(crate) fn apply_mesh_natural_transform(
-    commands: &mut Commands,
     entity: Entity,
     normalize: bool,
     meta: &MeshAssetMeta,
     transforms: &mut Query<&mut Transform>,
 ) {
-    let Ok(transform) = transforms.get_mut(entity) else {
+    let Ok(mut transform) = transforms.get_mut(entity) else {
         return;
     };
-    let mut new_transform = *transform;
-    let mut changed = false;
-    if new_transform.scale == Vec3::ONE {
-        let scale = if normalize {
-            Vec3::splat(0.28)
-        } else {
-            Vec3::ONE
-        };
-        new_transform.scale = scale.max(Vec3::splat(0.001));
-        changed = true;
+    if normalize && transform.scale == Vec3::ONE {
+        transform.scale = Vec3::splat(0.28);
     }
-    if new_transform.rotation == Quat::IDENTITY && meta.rotation != Quat::IDENTITY {
-        new_transform.rotation = meta.rotation;
-        changed = true;
-    }
-    if changed {
-        commands.entity(entity).insert(new_transform);
+    if transform.rotation == Quat::IDENTITY && meta.rotation != Quat::IDENTITY {
+        transform.rotation = meta.rotation;
     }
 }

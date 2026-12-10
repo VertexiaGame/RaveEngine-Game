@@ -204,6 +204,7 @@ pub struct UiQueries<'w, 's> {
     pub mesh_asset_query: Query<'w, 's, &'static crate::common::game::assets::components::Mesh>,
     pub texture_asset_query:
         Query<'w, 's, &'static crate::common::game::assets::components::Texture>,
+    pub spawn_locations: Query<'w, 's, &'static crate::common::game::bricks::components::SpawnLocation>,
     pub sound_asset_query: Query<'w, 's, &'static crate::common::game::assets::components::Sound>,
     pub explorer_changes: Query<
         'w,
@@ -417,6 +418,55 @@ pub fn studio_ui(
                                     named_entities.insert(name, new_entity);
                                 }
 
+                                for image_data in ui_state.playtest_backup.images.drain(..) {
+                                    let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
+                                    let cmd = ui_res.commands.spawn((
+                                        image_data.transform,
+                                        Name::new(image_data.name),
+                                        crate::common::game::assets::components::Image {
+                                            asset_id: image_data.asset_id,
+                                            face,
+                                        },
+                                        Pickable::default(),
+                                        Visibility::Visible,
+                                    ));
+                                    let new_image_entity = cmd.id();
+                                    if let Some(ref p_name) = image_data.parent_name {
+                                        if let Some(&parent_entity) = named_entities.get(p_name) {
+                                            ui_res.commands.entity(parent_entity).add_child(new_image_entity);
+                                        }
+                                    }
+                                }
+
+                                for mesh_data in ui_state.playtest_backup.meshes.drain(..) {
+                                    let cmd = ui_res.commands.spawn((
+                                        mesh_data.transform,
+                                        Name::new(mesh_data.name.clone()),
+                                        crate::common::game::assets::components::Mesh {
+                                            asset_id: mesh_data.asset_id,
+                                            normalize: mesh_data.normalize,
+                                        },
+                                        crate::common::game::bricks::components::BrickPhysics {
+                                            enabled: mesh_data.physics_enabled,
+                                            bounciness: mesh_data.bounciness,
+                                            player_can_collide: mesh_data.player_can_collide,
+                                            friction: mesh_data.friction,
+                                            gravity_scale: mesh_data.gravity_scale,
+                                            mass: mesh_data.mass,
+                                        },
+                                        avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
+                                        Pickable::default(),
+                                        Visibility::Visible,
+                                    ));
+                                    let new_mesh_entity = cmd.id();
+                                    named_entities.insert(mesh_data.name, new_mesh_entity);
+                                    if let Some(ref p_name) = mesh_data.parent_name {
+                                        if let Some(&parent_entity) = named_entities.get(p_name) {
+                                            ui_res.commands.entity(parent_entity).add_child(new_mesh_entity);
+                                        }
+                                    }
+                                }
+
                                 for script_data in ui_state.playtest_backup.scripts.drain(..) {
                                     let mut cmd = ui_res.commands.spawn(Name::new(script_data.name));
                                     match script_data.script_type {
@@ -456,58 +506,6 @@ pub fn studio_ui(
                                     }
                                 }
 
-                                for image_data in ui_state.playtest_backup.images.drain(..) {
-                                    let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
-                                    let cmd = ui_res.commands.spawn((
-                                        image_data.transform,
-                                        Name::new(image_data.name),
-                                        crate::common::game::assets::components::Image {
-                                            asset_id: image_data.asset_id,
-                                            face,
-                                        },
-                                        Pickable::default(),
-                                        Visibility::Visible,
-                                    ));
-                                    let new_image_entity = cmd.id();
-                                    if let Some(ref p_name) = image_data.parent_name {
-                                        if let Some(&parent_entity) = named_entities.get(p_name) {
-                                            ui_res.commands.entity(parent_entity).add_child(new_image_entity);
-                                        }
-                                    }
-                                }
-
-                                let mut restored_meshes: Vec<(Entity, u32)> = Vec::new();
-                                for mesh_data in ui_state.playtest_backup.meshes.drain(..) {
-                                    let cmd = ui_res.commands.spawn((
-                                        mesh_data.transform,
-                                        Name::new(mesh_data.name.clone()),
-                                        crate::common::game::assets::components::Mesh {
-                                            asset_id: mesh_data.asset_id,
-                                            normalize: mesh_data.normalize,
-                                        },
-                                        crate::common::game::bricks::components::BrickPhysics {
-                                            enabled: mesh_data.physics_enabled,
-                                            bounciness: mesh_data.bounciness,
-                                            player_can_collide: mesh_data.player_can_collide,
-                                            friction: mesh_data.friction,
-                                            gravity_scale: mesh_data.gravity_scale,
-                                            mass: mesh_data.mass,
-                                        },
-                                        avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                                        Pickable::default(),
-                                        Visibility::Visible,
-                                    ));
-                                    let new_mesh_entity = cmd.id();
-                                    named_entities.insert(mesh_data.name, new_mesh_entity);
-                                    restored_meshes.push((new_mesh_entity, mesh_data.asset_id));
-                                    if let Some(ref p_name) = mesh_data.parent_name {
-                                        if let Some(&parent_entity) = named_entities.get(p_name) {
-                                            ui_res.commands.entity(parent_entity).add_child(new_mesh_entity);
-                                        }
-                                    }
-                                }
-
-                                let mut textured_meshes = std::collections::HashSet::new();
                                 for texture_data in ui_state.playtest_backup.textures.drain(..) {
                                     let parsed = crate::common::game::assets::components::Texture::parse_content_id(&texture_data.id_string);
                                     let cmd = ui_res.commands.spawn((
@@ -521,25 +519,9 @@ pub fn studio_ui(
                                     if let Some(ref p_name) = texture_data.parent_name {
                                         if let Some(&parent_entity) = named_entities.get(p_name) {
                                             ui_res.commands.entity(parent_entity).add_child(new_texture_entity);
-                                            textured_meshes.insert(parent_entity);
                                         }
                                     }
                                 }
-                                for (mesh_entity, mesh_asset_id) in restored_meshes {
-                                    if !textured_meshes.contains(&mesh_entity) {
-                                        let texture_entity = ui_res.commands
-                                            .spawn((
-                                                Name::new("Texture"),
-                                                crate::common::game::assets::components::Texture {
-                                                    asset_id: mesh_asset_id,
-                                                    is_decal: false,
-                                                },
-                                            ))
-                                            .id();
-                                        ui_res.commands.entity(mesh_entity).add_child(texture_entity);
-                                    }
-                                }
-
                                 for sound_data in ui_state.playtest_backup.sounds.drain(..) {
                                     let cmd = ui_res.commands.spawn((
                                         sound_data.transform,
@@ -672,6 +654,7 @@ pub fn studio_ui(
             &mut ui_state.copiedbuffer,
             &queries.texture_asset_query,
             &queries.sound_asset_query,
+            &queries.spawn_locations,
             studio_auth_creds.clone(),
             studio_avatar_tex,
             &mut *ui_state.publish_window,
@@ -724,6 +707,7 @@ pub fn studio_ui(
                         &queries.mesh_asset_query,
                         &queries.texture_asset_query,
                         &queries.sound_asset_query,
+                        &queries.spawn_locations,
                         &mut ui_res.explorer_cache,
                         &mut ui_res.explorer_expanded,
                     );
@@ -787,6 +771,7 @@ pub fn studio_ui(
                                     &mut ui_state.active_editor,
                                     &queries.studs_query,
                                     &queries.brick_materials,
+                                    &queries.spawn_locations,
                                     &ui_res.workspace_studs,
                                     &ui_res.asset_status,
                                     current_uid,
@@ -866,11 +851,11 @@ pub fn studio_ui(
                         entity,
                         transform,
                         name,
-                        _,
+                        parent,
                         _,
                         brick_opt,
                         shape_opt,
-                        _,
+                        global,
                         _,
                         mat_opt,
                         studs_mat_opt,
@@ -910,9 +895,15 @@ pub fn studio_ui(
                             } else {
                                 (true, 0.3, true, 0.3, 1.0, 1.0)
                             };
+                            let spawn_location = queries.spawn_locations.get(entity).ok().copied();
                             bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                                spawn_location,
                                 name: name.to_string(),
-                                transform: *transform,
+                                transform: if spawn_location.is_some() && parent.is_some() {
+                                    global.compute_transform()
+                                } else {
+                                    *transform
+                                },
                                 shape,
                                 color: current_color,
                                 physics_enabled,
@@ -1211,6 +1202,7 @@ pub fn studio_ui(
                         &queries.mesh_asset_query,
                         &queries.texture_asset_query,
                         &queries.sound_asset_query,
+                        &queries.spawn_locations,
                     )
                 })
             });

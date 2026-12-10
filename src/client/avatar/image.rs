@@ -5,19 +5,11 @@ use bevy::image::{
     ImageSamplerDescriptor, ImageType, TextureFormatPixelInfo as _,
 };
 use bevy::prelude::*;
-use lightyear::prelude::*;
-use std::collections::{HashMap, HashSet};
 
-use crate::client::player::animation::{AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig};
-use crate::client::{CharacterVisualsSpawned, PlayerVisualChild, PlaytestState, is_playtesting};
-use crate::common::core::assets::resolve_asset_path;
-use crate::common::game::assets::meshdata::{build_bevy_mesh, load_obj_preserve_origin};
-use crate::common::net::avatar::{
-    AVATAR_MAX_ASSET_BYTES, AvatarAppearance, mesh_key, parse_key, texture_key,
-};
+use crate::common::game::assets::meshdata::load_obj_preserve_origin;
 
-pub(crate) fn decode_image(bytes: &[u8]) -> Option<Image> {
-    for ext in ["png", "jpg", "webp", "gif"] {
+fn decode_rgba8(bytes: &[u8]) -> Option<Image> {
+    ["png", "jpg", "webp", "gif"].into_iter().find_map(|ext| {
         let Ok(img) = Image::from_buffer(
             bytes,
             ImageType::Extension(ext),
@@ -26,58 +18,43 @@ pub(crate) fn decode_image(bytes: &[u8]) -> Option<Image> {
             ImageSampler::Default,
             RenderAssetUsages::default(),
         ) else {
-            continue;
+            return None;
         };
-        let Some(mut fresh) = to_rgba8(img) else {
-            continue;
-        };
-        fresh.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::ClampToEdge,
-            address_mode_v: ImageAddressMode::ClampToEdge,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            ..default()
-        });
-        flip_y(&mut fresh);
-        return Some(fresh);
+        let mut image = to_rgba8(img)?;
+        image.sampler = ImageSampler::Descriptor(avatar_sampler());
+        Some(image)
+    })
+}
+
+fn avatar_sampler() -> ImageSamplerDescriptor {
+    ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
     }
-    None
+}
+
+pub(crate) fn decode_image(bytes: &[u8]) -> Option<Image> {
+    let mut image = decode_rgba8(bytes)?;
+    flip_y(&mut image);
+    Some(image)
 }
 
 pub fn decode_ui_image(bytes: &[u8]) -> Option<Image> {
-    for ext in ["png", "jpg", "webp", "gif"] {
-        let Ok(img) = Image::from_buffer(
-            bytes,
-            ImageType::Extension(ext),
-            CompressedImageFormats::all(),
-            true,
-            ImageSampler::Default,
-            RenderAssetUsages::default(),
-        ) else {
-            continue;
-        };
-        let Some(mut fresh) = to_rgba8(img) else {
-            continue;
-        };
-        if let Some(ref mut data) = fresh.data {
-            for pixel in data.chunks_exact_mut(4) {
-                let alpha = pixel[3] as f32 / 255.0;
-                pixel[0] = (pixel[0] as f32 * alpha) as u8;
-                pixel[1] = (pixel[1] as f32 * alpha) as u8;
-                pixel[2] = (pixel[2] as f32 * alpha) as u8;
-            }
+    let mut image = decode_rgba8(bytes)?;
+    for pixel in image.data.as_mut()?.chunks_exact_mut(4) {
+        let alpha = pixel[3] as f32 / 255.0;
+        for channel in &mut pixel[..3] {
+            *channel = (*channel as f32 * alpha) as u8;
         }
-        fresh.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::ClampToEdge,
-            address_mode_v: ImageAddressMode::ClampToEdge,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            ..default()
-        });
-        return Some(fresh);
     }
-    None
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mipmap_filter: ImageFilterMode::Linear,
+        ..avatar_sampler()
+    });
+    Some(image)
 }
 
 pub(crate) fn image_alpha_mode(img: &Image) -> AlphaMode {
@@ -275,13 +252,7 @@ pub(crate) fn make_image(w: u32, h: u32, data: Vec<u8>) -> Option<Image> {
         bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::ClampToEdge,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        ..default()
-    });
+    img.sampler = ImageSampler::Descriptor(avatar_sampler());
     Some(img)
 }
 
@@ -300,25 +271,16 @@ pub(crate) fn is_rgba8(img: &Image, w: u32, h: u32) -> bool {
 }
 
 pub fn blend_over(overlay: &Image, base: Color) -> Option<Image> {
-    let (w, h) = img_size(overlay)?;
-    if !is_rgba8(overlay, w, h) {
-        return None;
-    }
-    let data = overlay.data.as_ref()?;
-    let flat = color_bytes(base);
-    let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    for pix in data.chunks_exact(4) {
-        let a = pix[3] as f32 / 255.0;
-        let inv = 1.0 - a;
-        let r = (pix[0] as f32 * a + flat[0] as f32 * inv) as u8;
-        let g = (pix[1] as f32 * a + flat[1] as f32 * inv) as u8;
-        let b = (pix[2] as f32 * a + flat[2] as f32 * inv) as u8;
-        out.extend_from_slice(&[r, g, b, 255]);
-    }
-    make_image(w, h, out)
+    blend_layers(base, &[overlay])
 }
 
-pub(crate) fn resize_rgba(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Option<Vec<u8>> {
+pub(crate) fn resize_rgba(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Option<Vec<u8>> {
     if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return None;
     }
@@ -347,68 +309,57 @@ pub(crate) fn resize_rgba(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h:
 }
 
 pub fn blend_stack(base: Color, layers: &[&[u8]]) -> Option<Image> {
-    if layers.len() == 1 {
-        blend_over(&decode_image(layers[0])?, base)
-    } else {
-        let mut pics = Vec::with_capacity(layers.len());
-        for bytes in layers {
-            pics.push(decode_image(bytes)?);
-        }
-        blend_layers(base, &pics)
-    }
+    let decoded: Vec<_> = layers
+        .iter()
+        .map(|bytes| decode_image(bytes))
+        .collect::<Option<_>>()?;
+    let layers: Vec<_> = decoded.iter().collect();
+    blend_layers(base, &layers)
 }
 
-pub(crate) fn blend_layers(base: Color, layers: &[Image]) -> Option<Image> {
+pub(crate) fn blend_layers(base: Color, layers: &[&Image]) -> Option<Image> {
     let first = layers.first()?;
     let (tw, th) = img_size(first)?;
     if !is_rgba8(first, tw, th) {
         return None;
     }
     let pixels = tw as usize * th as usize;
-    if pixels == 0 || pixels > MAX_PIXELS {
-        return None;
-    }
-    let flat = color_bytes(base);
+    let [red, green, blue] = color_bytes(base);
     let mut out = Vec::with_capacity(pixels * 4);
     for _ in 0..pixels {
-        out.push(flat[0]);
-        out.push(flat[1]);
-        out.push(flat[2]);
-        out.push(255);
+        out.extend_from_slice(&[red, green, blue, 255]);
     }
     for layer in layers {
         let (w, h) = img_size(layer)?;
         if !is_rgba8(layer, w, h) {
             return None;
         }
-        let data = layer.data.as_ref()?.clone();
+        let data = layer.data.as_ref()?;
+        let resized;
         let data = if w == tw && h == th {
-            data
+            data.as_slice()
         } else {
-            resize_rgba(&data, w, h, tw, th)?
+            resized = resize_rgba(data, w, h, tw, th)?;
+            resized.as_slice()
         };
-        if data.len() != pixels * 4 {
-            return None;
-        }
-        for i in 0..pixels {
-            let pix = data.get(i * 4..i * 4 + 4)?;
+        for (pix, target) in data.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
             let a = pix[3] as f32 / 255.0;
             let inv = 1.0 - a;
-            out[i * 4] = (pix[0] as f32 * a + out[i * 4] as f32 * inv) as u8;
-            out[i * 4 + 1] = (pix[1] as f32 * a + out[i * 4 + 1] as f32 * inv) as u8;
-            out[i * 4 + 2] = (pix[2] as f32 * a + out[i * 4 + 2] as f32 * inv) as u8;
+            for (channel, overlay) in target[..3].iter_mut().zip(pix) {
+                *channel = (*overlay as f32 * a + *channel as f32 * inv) as u8;
+            }
         }
     }
     make_image(tw, th, out)
 }
 
-pub fn load_hat(bytes: &[u8]) -> Option<Mesh> {
-    let data = load_obj_preserve_origin(bytes).ok()?;
-    if data.positions.is_empty() {
-        return None;
-    }
-    Some(build_bevy_mesh(&data))
+pub fn load_accessory_mesh(bytes: &[u8]) -> Option<Mesh> {
+    load_obj_preserve_origin(bytes)
+        .ok()
+        .map(|mesh| mesh.into_bevy_mesh())
 }
+
+pub use load_accessory_mesh as load_hat;
 
 pub(crate) fn body_mat(base: Color, texture: Option<Handle<Image>>) -> StandardMaterial {
     StandardMaterial {

@@ -1,6 +1,6 @@
 use crate::client::avatar::*;
 use crate::common::core::assets::resolve_asset_path;
-use crate::common::net::avatar::{AvatarAppearance, mesh_key, texture_key};
+use crate::common::net::avatar::{AvatarAppearance, ShopItem};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
@@ -175,7 +175,6 @@ use bevy::prelude::*;
     fn default_face_path_resolves_under_character_dir() {
         let resolved = resolve_asset_path(DEFAULT_FACE_PATH);
         assert!(resolved.ends_with(std::path::Path::new("content/game/character/def.png")));
-        assert_eq!(DEFAULT_FACE_KEY, "local:faces:def");
     }
 
     #[test]
@@ -242,7 +241,7 @@ use bevy::prelude::*;
         world
             .run_system_once(
                 move |mut commands: Commands,
-                 mut store: ResMut<ClientAvatarStore>,
+                 store: Res<ClientAvatarStore>,
                  mut mats: ResMut<Assets<StandardMaterial>>,
                  mut holders: Query<(&AvatarAppearance, &mut AvatarVisualState)>| {
                     let (person, mut state) = holders.single_mut().unwrap();
@@ -264,7 +263,7 @@ use bevy::prelude::*;
         world
             .resource_mut::<ClientAvatarStore>()
             .meshes
-            .insert(mesh_key("gear", 1007), gear);
+            .insert(ShopItem::Tool.mesh(1007).unwrap(), gear);
         let root = world.spawn_empty().id();
         let mut person = AvatarAppearance::for_uid(1);
         person.tool = 1007;
@@ -289,6 +288,20 @@ use bevy::prelude::*;
             .expect("mesh should live inside the tool instance");
         assert!(world.get::<Mesh3d>(mesh_child).is_some());
         assert!(world.get::<MeshMaterial3d<StandardMaterial>>(mesh_child).is_some());
+
+        let texture = Assets::<Image>::default().add(
+            make_image(1, 1, vec![255, 255, 255, 128]).unwrap(),
+        );
+        world.resource_mut::<ClientAvatarStore>().textures.insert(
+            ShopItem::Tool.texture(1007).unwrap(),
+            AvatarTexture { image: texture.clone(), alpha_mode: AlphaMode::Blend },
+        );
+        run_sync_tool(&mut world, root);
+        assert_eq!(world.get::<AvatarVisualState>(holder).unwrap().tool, Some(instance));
+        let material = world.get::<MeshMaterial3d<StandardMaterial>>(mesh_child).unwrap();
+        let material = world.resource::<Assets<StandardMaterial>>().get(&material.0).unwrap();
+        assert_eq!(material.base_color_texture.as_ref(), Some(&texture));
+        assert_eq!(material.alpha_mode, AlphaMode::Blend);
 
         world.get_mut::<AvatarVisualState>(holder).unwrap().applied = Some(person);
         world.get_mut::<AvatarAppearance>(holder).unwrap().tool = 0;
@@ -323,12 +336,12 @@ use bevy::prelude::*;
     }
 
     #[test]
-    fn missing_texture_alpha_mode_defaults_opaque() {
-        let store = ClientAvatarStore::default();
-        assert_eq!(
-            store.texture_alpha_mode("texture:hat:16"),
-            AlphaMode::Opaque
-        );
+    fn accessory_without_a_texture_uses_an_opaque_material() {
+        let mut store = ClientAvatarStore::default();
+        store.meshes.insert(ShopItem::Hat.mesh(16).unwrap(), Handle::default());
+        let material = store.accessory(ShopItem::Hat, 16).unwrap().material();
+        assert_eq!(material.alpha_mode, AlphaMode::Opaque);
+        assert!(material.base_color_texture.is_none());
     }
 
     fn ingest_texture(store: &mut ClientAvatarStore, key: &str, bytes: &[u8]) {
@@ -343,9 +356,8 @@ use bevy::prelude::*;
             return;
         };
         let mut store = ClientAvatarStore::default();
-        let key = texture_key("hat", 16);
-        ingest_texture(&mut store, &key, &bytes);
-        assert_eq!(store.texture_alpha_mode(&key), AlphaMode::Opaque);
+        ingest_texture(&mut store, "texture:hat:16", &bytes);
+        assert_eq!(store.texture(ShopItem::Hat, 16).unwrap().alpha_mode, AlphaMode::Opaque);
     }
 
     #[test]
@@ -354,9 +366,8 @@ use bevy::prelude::*;
             return;
         };
         let mut store = ClientAvatarStore::default();
-        let key = texture_key("hat", 20);
-        ingest_texture(&mut store, &key, &bytes);
-        assert_eq!(store.texture_alpha_mode(&key), AlphaMode::Blend);
+        ingest_texture(&mut store, "texture:hat:20", &bytes);
+        assert_eq!(store.texture(ShopItem::Hat, 20).unwrap().alpha_mode, AlphaMode::Blend);
     }
 
     #[test]
@@ -373,7 +384,7 @@ use bevy::prelude::*;
         world
             .resource_mut::<ClientAvatarStore>()
             .meshes
-            .insert(mesh_key("hat", 16), hat_mesh);
+            .insert(ShopItem::Hat.mesh(16).unwrap(), hat_mesh);
         let rig = AvatarRig {
             limbs: std::array::from_fn(|_| world.spawn_empty().id()),
         };
@@ -388,10 +399,12 @@ use bevy::prelude::*;
                  mut mats: ResMut<Assets<StandardMaterial>>,
                  mut images: ResMut<Assets<Image>>,
                  mut holders: Query<(&AvatarAppearance, &mut AvatarVisualState)>| {
-                    let key = texture_key("hat", 16);
+                    let key = ShopItem::Hat.texture(16).unwrap();
                     let img = make_image(1, 1, vec![255, 255, 255, 255]).expect("image");
-                    store.textures.insert(key.clone(), images.add(img));
-                    store.alpha_modes.insert(key.clone(), AlphaMode::Mask(0.5));
+                    store.textures.insert(key, AvatarTexture {
+                        image: images.add(img),
+                        alpha_mode: AlphaMode::Mask(0.5),
+                    });
                     let (person, mut state) = holders.single_mut().unwrap();
                     sync_hats(person, &mut state, &rig, &store, &mut mats, &mut commands);
                 },
@@ -401,7 +414,7 @@ use bevy::prelude::*;
         let state = world
             .get::<AvatarVisualState>(holder)
             .expect("visual state");
-        let hat = state.hats.first().copied().expect("hat should spawn");
+        let hat = state.hats.first().expect("hat should spawn").visual;
         let mat_handle = world
             .get::<MeshMaterial3d<StandardMaterial>>(hat)
             .expect("hat should have a material")
@@ -417,18 +430,26 @@ use bevy::prelude::*;
 
 #[test]
 fn torso_composite_updates_when_second_clothing_layer_arrives() {
-    let bytes = vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
     let mut store = ClientAvatarStore::default();
     let mut images = Assets::<Image>::default();
-    let mut person = AvatarAppearance::for_uid(1);
-    person.pants = 12;
-    person.shirt = 13;
-    store.raw_png.insert(texture_key("pants", 12), bytes.clone());
-    build_skins(&person, &mut store, &mut images);
-    let first: Vec<_> = store.textures.keys().filter(|key| key.starts_with("torso:")).cloned().collect();
-    assert_eq!(first.len(), 1);
-    store.raw_png.insert(texture_key("shirts", 13), bytes);
-    build_skins(&person, &mut store, &mut images);
-    let torso_count = store.textures.keys().filter(|key| key.starts_with("torso:")).count();
-    assert_eq!(torso_count, 2);
+    let person = AvatarAppearance { pants: 12, shirt: 13, ..AvatarAppearance::for_uid(1) };
+    let pants = make_image(1, 1, vec![0, 0, 255, 255]).unwrap();
+    store.textures.insert(ShopItem::Pants.texture(12).unwrap(), AvatarTexture {
+        image: images.add(pants),
+        alpha_mode: AlphaMode::Opaque,
+    });
+    let first = build_skins(&person, &mut store, &mut images);
+    let first = first.torso_texture().unwrap();
+    assert_eq!(images.get(first).unwrap().data.as_deref(), Some([0, 0, 255, 255].as_slice()));
+
+    let shirt = make_image(1, 1, vec![255, 0, 0, 255]).unwrap();
+    store.textures.insert(ShopItem::Shirt.texture(13).unwrap(), AvatarTexture {
+        image: images.add(shirt),
+        alpha_mode: AlphaMode::Opaque,
+    });
+    let updated = build_skins(&person, &mut store, &mut images);
+    let updated = updated.torso_texture().unwrap();
+    assert_ne!(first, updated);
+    assert_eq!(images.get(updated).unwrap().data.as_deref(), Some([255, 0, 0, 255].as_slice()));
+    assert_eq!(build_skins(&person, &mut store, &mut images).torso_texture(), Some(updated));
 }

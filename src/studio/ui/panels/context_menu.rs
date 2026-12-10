@@ -49,15 +49,30 @@ pub fn draw_entity_context_menu(
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
+    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
 ) -> bool {
     let mut closed = false;
+    let is_surface = mesh_assets.contains(entity)
+        || entities_query.get(entity).is_ok_and(|(_, _, _, _, _, brick, ..)| brick.is_some());
+    if is_surface && ui.button("Add Texture").clicked() {
+        let data = crate::common::game::bricks::data::BrickData::texture(entity);
+        let texture = crate::common::game::bricks::data::spawn_from_data(commands, &data);
+        history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: texture, data });
+        selection.entity = Some(texture);
+        selection.entities = vec![texture];
+        selection.workspace_selected = false;
+        selection.players_selected = false;
+        selection.lighting_selected = false;
+        ui.close();
+        return true;
+    }
     if ui.button("Copy").clicked() {
         if let Ok((
             _,
             transform,
             name,
             _,
-            _,
+            children,
             brick_opt,
             shape_opt,
             _,
@@ -71,7 +86,11 @@ pub fn draw_entity_context_menu(
             copiedbuffer.mesh = mesh_opt.cloned();
             copiedbuffer.mesh_asset = mesh_assets.get(entity).ok().copied();
             copiedbuffer.sound_asset = sound_assets.get(entity).ok().copied();
+            copiedbuffer.spawn_location = spawn_locations.get(entity).ok().copied();
             copiedbuffer.texture = texture_assets.get(entity).ok().copied();
+            copiedbuffer.texture_children = crate::common::game::bricks::data::capture_texture_children(children, texture_assets, |child| {
+                entities_query.get(child).ok().map(|(_, _, name, ..)| name.clone())
+            });
             copiedbuffer.material = mat_opt.cloned();
             copiedbuffer.studs_material = studs_mat_opt.cloned();
             copiedbuffer.name = Some(name.to_string());
@@ -113,11 +132,9 @@ pub fn draw_entity_context_menu(
                 commands.entity(new_entity).insert(*sound_asset);
             }
             if let Some(texture) = copiedbuffer.texture {
-                let texture_entity = commands
-                    .spawn((Name::new("Texture"), Transform::default(), texture))
-                    .id();
-                commands.entity(new_entity).add_child(texture_entity);
+                commands.entity(new_entity).insert(texture);
             }
+            crate::common::game::bricks::data::spawn_texture_children(commands, new_entity, &copiedbuffer.texture_children);
             if let Some(ref mat) = copiedbuffer.material {
                 commands.entity(new_entity).insert(mat.clone());
             }
@@ -140,6 +157,9 @@ pub fn draw_entity_context_menu(
                     copiedbuffer.brick_material,
                 ));
             }
+            if let Some(spawn_location) = copiedbuffer.spawn_location {
+                commands.entity(new_entity).insert(spawn_location);
+            }
             if let Some(phys) = copiedbuffer.physics {
                 let layers = if phys.player_can_collide {
                     avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)
@@ -155,6 +175,10 @@ pub fn draw_entity_context_menu(
             }
 
             let data = crate::common::game::bricks::data::BrickData {
+                global_transform: None,
+                spawn_location: copiedbuffer.spawn_location,
+                texture: copiedbuffer.texture,
+                texture_children: copiedbuffer.texture_children.clone(),
                 transform: newtransform,
                 name: format!("{} - Copy", name),
                 is_brick: copiedbuffer.is_brick,
@@ -186,108 +210,19 @@ pub fn draw_entity_context_menu(
         }
     }
     if ui.button("Duplicate").clicked() {
-        if let Ok((
-            _,
-            transform,
-            name,
-            child_of_opt,
-            _,
-            brick_opt,
-            shape_opt,
-            _,
-            mesh_opt,
-            mat_opt,
-            studs_mat_opt,
-            phys_opt,
-        )) = entities_query.get(entity)
-        {
-            let newtransform = *transform;
-
-            let new_entity = commands
-                .spawn((
-                    newtransform,
-                    Name::new(format!("{} - Copy", name.as_str())),
-                    Pickable::default(),
-                ))
-                .id();
-
-            if let Some(mesh) = mesh_opt {
-                commands.entity(new_entity).insert(mesh.clone());
-            }
-            if let Ok(sound) = sound_assets.get(entity) {
-                commands.entity(new_entity).insert(*sound);
-            }
-            if let Ok(texture) = texture_assets.get(entity) {
-                let texture_entity = commands
-                    .spawn((Name::new("Texture"), Transform::default(), *texture))
-                    .id();
-                commands.entity(new_entity).add_child(texture_entity);
-            }
-            if let Some(mat) = mat_opt {
-                commands.entity(new_entity).insert(mat.clone());
-            }
-            if let Some(studs_mat) = studs_mat_opt {
-                commands.entity(new_entity).insert(studs_mat.clone());
-            }
-            let shape = shape_opt
-                .as_ref()
-                .map(|s| s.shape)
-                .unwrap_or(crate::common::game::bricks::components::BrickShape::Block);
-            if brick_opt.is_some() {
-                let mut new_entity_cmd = commands.entity(new_entity);
-                new_entity_cmd.insert((
-                    Brick,
-                    crate::common::game::bricks::components::BrickShapeComponent { shape },
-                    crate::common::game::bricks::components::BrickStuds {
-                        enabled: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
-                    },
-                    crate::common::game::bricks::components::BrickColor {
-                        color: brick_colors
-                            .get(entity)
-                            .map(|bc| bc.color)
-                            .unwrap_or(Color::srgb(0.84, 0.24, 0.16)),
-                    },
-                    brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
-                ));
-            }
-            if let Some(phys) = phys_opt {
-                let layers = if phys.player_can_collide {
-                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)
-                } else {
-                    avian3d::prelude::CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD)
-                };
-                commands.entity(new_entity).insert((phys.clone(), layers));
-            } else if brick_opt.is_some() {
-                commands.entity(new_entity).insert((
-                    crate::common::game::bricks::components::BrickPhysics::default(),
-                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                ));
-            }
-
-            let parent_entity = child_of_opt.map(|co| co.parent());
-            if let Some(p) = parent_entity {
-                if let Ok(mut p_cmd) = commands.get_entity(p) {
-                    p_cmd.add_child(new_entity);
-                }
-            }
-
-            let data = crate::common::game::bricks::data::BrickData {
-                transform: newtransform,
-                name: format!("{} - Copy", name.as_str()),
-                is_brick: brick_opt.is_some(),
-                shape,
-                mesh: mesh_opt.cloned(),
-                mesh_asset: mesh_assets.get(entity).ok().copied(),
-                sound_asset: sound_assets.get(entity).ok().copied(),
-                standard_material: mat_opt.cloned(),
-                studs_material: studs_mat_opt.cloned(),
-                parent: parent_entity,
-                physics: phys_opt.cloned(),
-                studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
-                color: brick_colors.get(entity).ok().map(|bc| bc.color),
-                material: brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
-            };
-
+        if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(
+            entity,
+            entities_query,
+            studs_query,
+            brick_colors,
+            brick_materials,
+            mesh_assets,
+            sound_assets,
+            texture_assets,
+            spawn_locations,
+        ) {
+            data.name.push_str(" - Copy");
+            let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &data);
             history.push_command(crate::studio::tools::UndoCommand::Spawn {
                 entity: new_entity,
                 data,
@@ -308,22 +243,22 @@ pub fn draw_entity_context_menu(
         } else {
             vec![entity]
         };
-        let mut undo_commands = Vec::new();
-        for target in targets {
-            if let Some(data) = crate::common::game::bricks::data::capture_brick_data(
-                target,
+        let undo = crate::studio::tools::delete_with_texture_children(
+            commands,
+            targets,
+            |entity| crate::common::game::bricks::data::capture_brick_data(
+                entity,
                 entities_query,
                 studs_query,
                 brick_colors,
                 brick_materials,
                 mesh_assets,
                 sound_assets,
-            ) {
-                undo_commands.push(crate::studio::tools::UndoCommand::Delete { entity: target, data });
-            }
-            commands.entity(target).try_despawn();
-        }
-        history.push_commands(undo_commands);
+                texture_assets,
+                spawn_locations,
+            ),
+        );
+        history.push_commands(undo);
         if selection.entities.contains(&entity) || selection.entity == Some(entity) {
             selection.entity = None;
             selection.entities.clear();

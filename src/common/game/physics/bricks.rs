@@ -7,6 +7,23 @@ use super::state::{
     PhysicsSimulationState, TransformBackup,
 };
 
+#[derive(Component)]
+pub(crate) struct AppliedMeshCollider(MeshComponent);
+
+pub(crate) fn detach_stale_mesh_colliders(
+    mut commands: Commands,
+    colliders: Query<(Entity, &AppliedMeshCollider, Option<&MeshComponent>)>,
+) {
+    for (entity, applied, mesh) in &colliders {
+        if mesh != Some(&applied.0) {
+            detach_brick_physics(&mut commands, entity);
+            if mesh.is_none() {
+                commands.entity(entity).remove::<TransformBackup>();
+            }
+        }
+    }
+}
+
 pub(crate) fn sanitize_brick_transform(transform: &Transform) -> Transform {
     let mut out = *transform;
     if !out.translation.is_finite() {
@@ -112,10 +129,12 @@ pub(crate) fn attach_brick_physics(
         let Some(cache) = collider_cache else {
             return false;
         };
-        match cache
-            .colliders
-            .get(&(mesh_comp.asset_id, mesh_comp.normalize))
-        {
+        let colliders = if enabled {
+            &cache.dynamic_colliders
+        } else {
+            &cache.colliders
+        };
+        match colliders.get(&(mesh_comp.asset_id, mesh_comp.normalize)) {
             Some(collider) => Some(collider.clone()),
             None => return false,
         }
@@ -180,6 +199,9 @@ pub(crate) fn attach_brick_physics(
             PhysicsAttached,
         ));
     }
+    if let Some(mesh) = mesh_comp_opt.filter(|_| !is_brick) {
+        commands.entity(entity).insert(AppliedMeshCollider(*mesh));
+    }
     true
 }
 
@@ -200,7 +222,7 @@ pub(crate) fn detach_brick_physics(commands: &mut Commands, entity: Entity) {
         SleepThreshold,
         ActiveCollisionHooks,
         PhysicsAttached,
-    )>();
+    )>().remove::<AppliedMeshCollider>();
 }
 
 pub(crate) fn handle_physics_simulation_actions(
@@ -351,20 +373,20 @@ pub(crate) fn handle_newly_spawned_bricks(
             Option<&crate::common::game::bricks::components::BrickPhysics>,
             Option<&Mesh3d>,
             Option<&MeshComponent>,
+            Has<TransformBackup>,
         ),
         (
             Or<(
                 With<crate::common::game::bricks::components::Brick>,
                 With<MeshComponent>,
             )>,
-            Without<TransformBackup>,
             Without<PhysicsAttached>,
         ),
     >,
 ) {
     if *state == PhysicsSimulationState::Running {
         let client_mode = crate::client::is_playtesting(playtest);
-        for (entity, transform, brick_opt, shape_opt, phys_opt, mesh3d_opt, mesh_comp_opt) in
+        for (entity, transform, brick_opt, shape_opt, phys_opt, mesh3d_opt, mesh_comp_opt, has_backup) in
             &query
         {
             if !physics_components_ready(
@@ -387,7 +409,7 @@ pub(crate) fn handle_newly_spawned_bricks(
                 Some(&mesh_assets),
                 mesh_comp_opt,
                 Some(&mesh_cache),
-            ) {
+            ) && !has_backup {
                 commands
                     .entity(entity)
                     .insert(TransformBackup(sanitize_brick_transform(transform)));

@@ -1,6 +1,6 @@
 use super::helpers::*;
 use crate::common::game::bricks::components::Brick;
-use crate::common::game::bricks::components::BrickMaterial;
+use crate::common::game::bricks::components::{BrickMaterial, SpawnLocation};
 use avian3d::prelude::{CollisionLayers, Friction, GravityScale, Mass, Restitution, RigidBody};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
@@ -76,6 +76,7 @@ pub fn draw_properties(
     active_editor: &mut ResMut<crate::studio::ui::resources::ActiveScriptEditor>,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_materials: &Query<&BrickMaterial>,
+    spawn_locations: &Query<&SpawnLocation>,
     workspace_studs: &crate::common::game::bricks::WorkspaceShowStuds,
     asset_status: &crate::common::game::assets::status::AssetStatusCache,
     current_uid: Option<i32>,
@@ -560,7 +561,7 @@ pub fn draw_properties(
                                 .color(egui::Color32::from_rgb(60, 60, 60))
                                 .size(13.0),
                         );
-                        let name_id = ui.make_persistent_id("properties_texture_name_input");
+                        let name_id = ui.make_persistent_id(("properties_texture_name_input", entity));
                         let mut name_edit = ui.data_mut(|d| {
                             d.get_temp::<String>(name_id)
                                 .unwrap_or_else(|| name_str.clone())
@@ -594,13 +595,12 @@ pub fn draw_properties(
                                 .color(egui::Color32::from_rgb(60, 60, 60))
                                 .size(13.0),
                         );
-                        let id_id = ui.make_persistent_id("properties_texture_id_input");
+                        let id_id = ui.make_persistent_id(("properties_texture_id_input", entity));
                         let mut id_text = ui.data_mut(|d| {
                             d.get_temp::<String>(id_id)
                                 .unwrap_or_else(|| current_id_text.clone())
                         });
-                        let id_res =
-                            ui.add(egui::TextEdit::singleline(&mut id_text).desired_width(90.0));
+                        let id_res = ui.add(egui::TextEdit::singleline(&mut id_text).id(id_id).desired_width(90.0));
                         if id_res.changed() {
                             ui.data_mut(|d| d.insert_temp(id_id, id_text.clone()));
                             if let Some((asset_id, is_decal)) =
@@ -613,7 +613,7 @@ pub fn draw_properties(
                                         asset_id,
                                         is_decal,
                                     },
-                                );
+                                ).remove::<crate::common::game::assets::components::TexturePixels>();
                             }
                         } else if !id_res.has_focus() {
                             if id_text != current_id_text {
@@ -755,7 +755,7 @@ pub fn draw_properties(
                                             let has_texture_child = children_opt.is_some_and(|children| {
                                                 children.iter().any(|c| texture_assets.get(c).is_ok())
                                             });
-                                            if !has_texture_child {
+                                            if old_id == 0 && parsed != 0 && !has_texture_child {
                                                 let texture_entity = commands
                                                     .spawn((
                                                         Name::new("Texture"),
@@ -1843,6 +1843,48 @@ pub fn draw_properties(
                             ui.end_row();
                         });
                 });
+
+            if let Ok(first_spawn) = spawn_locations.get(first_entity)
+                && selected_entities.iter().all(|&entity| spawn_locations.contains(entity))
+            {
+                ui.add_space(8.0);
+
+                egui::CollapsingHeader::new(
+                    egui::RichText::new("Spawn Location")
+                        .color(egui::Color32::BLACK)
+                        .strong()
+                        .size(14.0),
+                )
+                .default_open(true)
+                .show(ui, |ui| {
+                    egui::Grid::new("properties_spawn_location_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("Enabled")
+                                    .color(egui::Color32::from_rgb(60, 60, 60))
+                                    .size(13.0),
+                            );
+                            let mut enabled = first_spawn.enabled;
+                            let all_same = selected_entities.iter().all(|&entity| {
+                                spawn_locations.get(entity).is_ok_and(|spawn| spawn.enabled == enabled)
+                            });
+                            let changed = if all_same {
+                                ui.checkbox(&mut enabled, "").changed()
+                            } else {
+                                enabled = true;
+                                ui.button("Mixed (Click to set)").clicked()
+                            };
+                            if changed {
+                                for &entity in selected_entities {
+                                    commands.entity(entity).insert(SpawnLocation { enabled });
+                                }
+                            }
+                            ui.end_row();
+                        });
+                });
+            }
 
             ui.add_space(8.0);
 

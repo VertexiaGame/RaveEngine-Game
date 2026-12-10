@@ -1,3 +1,4 @@
+use crate::common::game::assets::components::{Texture, TexturePixels};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use mlua::prelude::*;
@@ -48,7 +49,11 @@ pub(crate) fn direct_children(world: &World, entity: Entity) -> Vec<Entity> {
                 if world.get::<ChildOf>(child).is_some() {
                     continue;
                 }
-                if is_managed(world, child) {
+                if is_managed(world, child)
+                    && (world.get::<crate::common::game::bricks::components::SpawnLocation>(child).is_none()
+                        || world.get::<crate::server::player::spawn::MapSpawnLocation>(child).is_some()
+                        || world.get::<lightyear::prelude::Replicated>(child).is_some())
+                {
                     children.push(child);
                 }
             }
@@ -81,10 +86,18 @@ pub(crate) fn try_get_hierarchy(
         "Parent" => Some(
             (|| -> LuaResult<LuaValue> {
                 if let Some(child_of) = world.get::<ChildOf>(this.entity) {
+                    if world.get::<crate::common::game::bricks::components::SpawnLocation>(this.entity).is_some()
+                        && is_workspace(world, child_of.parent())
+                    {
+                        return lua.create_userdata(crate::scripting::services::workspace::WorkspaceService).map(LuaValue::UserData);
+                    }
                     lua.create_userdata(Instance {
                         entity: child_of.parent(),
                     })
                     .map(LuaValue::UserData)
+                } else if world.get::<crate::server::player::spawn::MapSpawnLocation>(this.entity).is_some() {
+                    use crate::scripting::services::workspace::WorkspaceService;
+                    lua.create_userdata(WorkspaceService).map(LuaValue::UserData)
                 } else {
                     Ok(LuaValue::Nil)
                 }
@@ -158,7 +171,8 @@ pub(crate) fn try_get_hierarchy(
                         let class = class_name_of(world, entity);
                         let is = want == "Instance"
                             || class == want
-                            || (want == "BasePart" && class == "Part");
+                            || (want == "BasePart" && matches!(class, "Part" | "SpawnLocation"))
+                            || (want == "Part" && class == "SpawnLocation");
                         Ok(LuaValue::Boolean(is))
                     },
                 )?))
@@ -316,23 +330,39 @@ pub(crate) fn try_get_hierarchy(
                                 sound,
                             )
                         };
+                        let spawn_location = world.get::<crate::common::game::bricks::components::SpawnLocation>(entity).copied();
+                        let had_mesh = mesh.is_some();
+                        let texture = world.get::<Texture>(entity).copied();
+                        let pixels = world.get::<TexturePixels>(entity).cloned();
+                        let texture_children: Vec<_> = world.get::<Children>(entity)
+                            .into_iter()
+                            .flat_map(Children::iter)
+                            .filter_map(|child| {
+                                let texture = *world.get::<Texture>(child)?;
+                                let name = world.get::<Name>(child).cloned().unwrap_or_else(|| Name::new("Texture"));
+                                Some((name, texture, world.get::<TexturePixels>(child).cloned()))
+                            })
+                            .collect();
                         let mut new_entity = world.spawn((transform, name));
+                        if let Some(spawn_location) = spawn_location {
+                            new_entity.insert((spawn_location, RigidBodyDisabled));
+                        }
                         if is_brick {
-                            new_entity.insert((
-                                Brick,
-                                NetworkTransform {
-                                    translation: transform.translation,
-                                    rotation: transform.rotation,
-                                    scale: transform.scale,
-                                    velocity: Vec3::ZERO,
-                                    teleport_epoch: 0,
-                                },
-                            ));
+                            new_entity.insert(Brick);
+                        }
+                        if is_brick || had_mesh {
+                            new_entity.insert(NetworkTransform {
+                                translation: transform.translation,
+                                rotation: transform.rotation,
+                                scale: transform.scale,
+                                velocity: Vec3::ZERO,
+                                teleport_epoch: 0,
+                            });
                         }
                         if let Some(s) = shape {
                             new_entity.insert(s);
                         }
-                        if let Some(p) = phys {
+                        if let Some(p) = phys.or_else(|| had_mesh.then(BrickPhysics::default)) {
                             new_entity.insert(p);
                         }
                         if let Some(c) = color {
@@ -350,7 +380,6 @@ pub(crate) fn try_get_hierarchy(
                         if let Some(code) = module_code {
                             new_entity.insert(ModuleScript { code });
                         }
-                        let had_mesh = mesh.is_some();
                         if let Some(img) = image {
                             new_entity.insert(img);
                         }
@@ -360,22 +389,56 @@ pub(crate) fn try_get_hierarchy(
                         if let Some(s) = sound {
                             new_entity.insert(s);
                         }
-                        new_entity.insert(lightyear::prelude::Replicate::default());
+                        if let Some(texture) = texture {
+                            new_entity.insert(texture);
+                        }
+                        if let Some(pixels) = pixels {
+                            new_entity.insert(pixels);
+                        }
+                        if spawn_location.is_none() {
+                            new_entity.insert(lightyear::prelude::Replicate::default());
+                        }
                         let new_id = new_entity.id();
                         drop(new_entity);
-                        if let Some(parent) = parent {
+                        if let Some(parent) = parent.filter(|_| spawn_location.is_none()) {
                             world.entity_mut(parent).add_child(new_id);
                         }
-                        if had_mesh {
-                            crate::common::game::assets::ensure_texture_child_world(
-                                world, new_id,
-                            );
+                        for (name, texture, pixels) in texture_children {
+                            let mut child = world.spawn((
+                                name,
+                                texture,
+                                ChildOf(new_id),
+                                lightyear::prelude::Replicate::default(),
+                            ));
+                            if let Some(pixels) = pixels {
+                                child.insert(pixels);
+                            }
                         }
                         lua.create_userdata(Instance { entity: new_id })
                             .map(LuaValue::UserData)
                     },
                 )?))
             })(),
+        ),
+        "SetPixels" if world.get::<Texture>(this.entity).is_some() => Some(
+            lua.create_function(|lua, (instance, width, height, rgba): (LuaAnyUserData, u8, u8, mlua::Buffer)| {
+                let entity = instance.borrow::<Instance>()?.entity;
+                if !(1..=TexturePixels::MAX_SIZE).contains(&width)
+                    || !(1..=TexturePixels::MAX_SIZE).contains(&height)
+                    || rgba.len() != usize::from(width) * usize::from(height) * 4
+                {
+                    return Err(mlua::Error::RuntimeError(
+                        "Texture:SetPixels expects dimensions from 1 to 16 and an RGBA buffer with four bytes per pixel".into(),
+                    ));
+                }
+                let world_ref = lua.app_data_ref::<crate::scripting::vm::server_vm::WorldRef>().unwrap();
+                let world = unsafe { &mut *world_ref.0 };
+                if world.get::<Texture>(entity).is_none() {
+                    return Err(mlua::Error::RuntimeError("SetPixels requires a Texture".into()));
+                }
+                world.entity_mut(entity).insert(TexturePixels { width, height, rgba: rgba.to_vec() });
+                Ok(())
+            }).map(LuaValue::Function),
         ),
         "Destroy" => Some(
             (|| -> LuaResult<LuaValue> {
@@ -409,10 +472,16 @@ pub(crate) fn try_set_hierarchy(
     match key {
         "Parent" => Some(
             (|| -> LuaResult<()> {
+                use crate::server::player::spawn::MapSpawnLocation;
                 match value {
                     LuaValue::UserData(ud) => {
-                        if let Ok(parent_inst) = ud.borrow::<Instance>() {
+                        if ud.is::<crate::scripting::services::workspace::WorkspaceService>() {
+                            if let Some(workspace) = super::find_service_entity(world, "Workspace") {
+                                world.entity_mut(this.entity).remove::<MapSpawnLocation>().insert(ChildOf(workspace));
+                            }
+                        } else if let Ok(parent_inst) = ud.borrow::<Instance>() {
                             if world.get_entity(parent_inst.entity).is_ok() {
+                                world.entity_mut(this.entity).remove::<MapSpawnLocation>();
                                 world.entity_mut(parent_inst.entity).add_child(this.entity);
                             } else {
                                 return Err(mlua::Error::RuntimeError(
@@ -422,7 +491,7 @@ pub(crate) fn try_set_hierarchy(
                         }
                     }
                     LuaValue::Nil => {
-                        world.entity_mut(this.entity).remove::<ChildOf>();
+                        world.entity_mut(this.entity).remove::<(ChildOf, MapSpawnLocation)>();
                     }
                     _ => {}
                 }

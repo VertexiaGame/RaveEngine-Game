@@ -144,6 +144,7 @@ pub fn draw_top_bar(
     copied_buffer: &mut ResMut<crate::studio::ui::CopiedEntityBuffer>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
+    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
     auth_creds: Option<crate::studio::auth::StoredCredentials>,
     avatar_texture: Option<egui::TextureId>,
     publish_window: &mut crate::studio::publish::PublishWindow,
@@ -199,7 +200,7 @@ pub fn draw_top_bar(
                         let save_enabled = !onboarding_data.save_path.is_empty();
                         if ui.add_enabled(save_enabled, egui::Button::new("Save")).clicked() {
                             let mut bricks_data = Vec::new();
-                            for (entity, transform, name, _, _, brick_opt, shape_opt, _, _, mat_opt, studs_mat_opt, phys_opt) in entities_query.iter() {
+                            for (entity, transform, name, parent, _, brick_opt, shape_opt, global, _, mat_opt, studs_mat_opt, phys_opt) in entities_query.iter() {
                                 if brick_opt.is_some() {
                                     let shape = shape_opt.as_ref().map(|s| s.shape).unwrap_or(crate::common::game::bricks::components::BrickShape::Block);
                                     let mut current_color = Color::Srgba(Srgba::new(0.84, 0.24, 0.16, 1.0));
@@ -217,9 +218,11 @@ pub fn draw_top_bar(
                                     } else {
                                         (true, 0.3, true, 0.3, 1.0, 1.0)
                                     };
+                                    let spawn_location = spawn_locations.get(entity).ok().copied();
                                     bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                                        spawn_location,
                                         name: name.to_string(),
-                                        transform: *transform,
+                                        transform: if spawn_location.is_some() && parent.is_some() { global.compute_transform() } else { *transform },
                                         shape,
                                         color: current_color,
                                         physics_enabled,
@@ -498,12 +501,16 @@ pub fn draw_top_bar(
                         let has_selection = !selection.entities.is_empty();
                         if ui.add_enabled(has_selection, egui::Button::new("Cut  Ctrl+X")).clicked() {
                             if let Some(primary) = selection.entity {
-                                if let Ok((_, transform, name, _, _, brick_opt, shape_opt, _, mesh_opt, mat_opt, studs_mat_opt, phys_opt)) = entities_query.get(primary) {
+                                if let Ok((_, transform, name, _, children, brick_opt, shape_opt, _, mesh_opt, mat_opt, studs_mat_opt, phys_opt)) = entities_query.get(primary) {
                                     copied_buffer.transform = Some(*transform);
                                     copied_buffer.mesh = mesh_opt.cloned();
                                     copied_buffer.mesh_asset = mesh_assets.get(primary).ok().copied();
                                     copied_buffer.sound_asset = sound_assets.get(primary).ok().copied();
+                                    copied_buffer.spawn_location = spawn_locations.get(primary).ok().copied();
                                     copied_buffer.texture = texture_assets.get(primary).ok().copied();
+                                    copied_buffer.texture_children = crate::common::game::bricks::data::capture_texture_children(children, texture_assets, |child| {
+                                        entities_query.get(child).ok().map(|(_, _, name, ..)| name.clone())
+                                    });
                                     copied_buffer.material = mat_opt.cloned();
                                     copied_buffer.studs_material = studs_mat_opt.cloned();
                                     copied_buffer.name = Some(name.to_string());
@@ -515,12 +522,12 @@ pub fn draw_top_bar(
                                     copied_buffer.brick_material = brick_materials.get(primary).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic);
                                 }
                             }
-                            for entity in selection.entities.drain(..).collect::<Vec<_>>() {
-                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
-                                    history.push_command(crate::studio::tools::UndoCommand::Delete { entity, data });
-                                }
-                                commands.entity(entity).try_despawn();
-                            }
+                            let undo = crate::studio::tools::delete_with_texture_children(
+                                commands,
+                                selection.entities.drain(..),
+                                |entity| crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations),
+                            );
+                            history.push_commands(undo);
                             selection.entity = None;
                             selection.workspace_selected = false;
                             selection.players_selected = false;
@@ -529,12 +536,16 @@ pub fn draw_top_bar(
                         }
                         if ui.add_enabled(has_selection, egui::Button::new("Copy  Ctrl+C")).clicked() {
                             if let Some(primary) = selection.entity {
-                                if let Ok((_, transform, name, _, _, brick_opt, shape_opt, _, mesh_opt, mat_opt, studs_mat_opt, phys_opt)) = entities_query.get(primary) {
+                                if let Ok((_, transform, name, _, children, brick_opt, shape_opt, _, mesh_opt, mat_opt, studs_mat_opt, phys_opt)) = entities_query.get(primary) {
                                     copied_buffer.transform = Some(*transform);
                                     copied_buffer.mesh = mesh_opt.cloned();
                                     copied_buffer.mesh_asset = mesh_assets.get(primary).ok().copied();
                                     copied_buffer.sound_asset = sound_assets.get(primary).ok().copied();
+                                    copied_buffer.spawn_location = spawn_locations.get(primary).ok().copied();
                                     copied_buffer.texture = texture_assets.get(primary).ok().copied();
+                                    copied_buffer.texture_children = crate::common::game::bricks::data::capture_texture_children(children, texture_assets, |child| {
+                                        entities_query.get(child).ok().map(|(_, _, name, ..)| name.clone())
+                                    });
                                     copied_buffer.material = mat_opt.cloned();
                                     copied_buffer.studs_material = studs_mat_opt.cloned();
                                     copied_buffer.name = Some(name.to_string());
@@ -559,9 +570,9 @@ pub fn draw_top_bar(
                                 if let Some(ref mesh_asset) = copied_buffer.mesh_asset { commands.entity(new_entity).insert(*mesh_asset); }
                                 if let Some(ref sound_asset) = copied_buffer.sound_asset { commands.entity(new_entity).insert(*sound_asset); }
                                 if let Some(texture) = copied_buffer.texture {
-                                    let tex_entity = commands.spawn((Name::new("Texture"), Transform::default(), texture)).id();
-                                    commands.entity(new_entity).add_child(tex_entity);
+                                    commands.entity(new_entity).insert(texture);
                                 }
+                                crate::common::game::bricks::data::spawn_texture_children(commands, new_entity, &copied_buffer.texture_children);
                                 if let Some(ref mat) = copied_buffer.material { commands.entity(new_entity).insert(mat.clone()); }
                                 if let Some(ref studs_mat) = copied_buffer.studs_material { commands.entity(new_entity).insert(studs_mat.clone()); }
                                 if copied_buffer.is_brick {
@@ -573,6 +584,9 @@ pub fn draw_top_bar(
                                         copied_buffer.brick_material,
                                     ));
                                 }
+                                if let Some(spawn_location) = copied_buffer.spawn_location {
+                                    commands.entity(new_entity).insert(spawn_location);
+                                }
                                 if let Some(phys) = copied_buffer.physics {
                                     let layers = if phys.player_can_collide { avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF) } else { avian3d::prelude::CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD) };
                                     commands.entity(new_entity).insert((phys, layers));
@@ -580,6 +594,10 @@ pub fn draw_top_bar(
                                     commands.entity(new_entity).insert((crate::common::game::bricks::components::BrickPhysics::default(), avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)));
                                 }
                                 let data = crate::common::game::bricks::data::BrickData {
+                                    global_transform: None,
+                                    spawn_location: copied_buffer.spawn_location,
+                                    texture: copied_buffer.texture,
+                                    texture_children: copied_buffer.texture_children.clone(),
                                     transform: new_transform,
                                     name: format!("{} - Copy", name),
                                     is_brick: copied_buffer.is_brick,
@@ -608,7 +626,7 @@ pub fn draw_top_bar(
                             let to_duplicate: Vec<Entity> = selection.entities.clone();
                             let mut new_entities = Vec::new();
                             for entity in to_duplicate {
-                                if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
+                                if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
                                     let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &data);
                                     history.push_command(crate::studio::tools::UndoCommand::Spawn { entity: new_entity, data });
                                     new_entities.push(new_entity);
@@ -624,12 +642,12 @@ pub fn draw_top_bar(
                             ui.close_menu();
                         }
                         if ui.add_enabled(has_selection, egui::Button::new("Delete  Del")).clicked() {
-                            for entity in selection.entities.drain(..).collect::<Vec<_>>() {
-                                if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
-                                    history.push_command(crate::studio::tools::UndoCommand::Delete { entity, data });
-                                }
-                                commands.entity(entity).try_despawn();
-                            }
+                            let undo = crate::studio::tools::delete_with_texture_children(
+                                commands,
+                                selection.entities.drain(..),
+                                |entity| crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations),
+                            );
+                            history.push_commands(undo);
                             selection.entity = None;
                             selection.workspace_selected = false;
                             selection.players_selected = false;
@@ -720,6 +738,10 @@ pub fn draw_top_bar(
                             let default_name = format!("Part{}", count.count - 1);
                             let default_mesh = Some(Mesh3d(meshes.add(crate::common::game::bricks::block_brick_mesh(Vec3::ONE))));
                             let data = crate::common::game::bricks::data::BrickData {
+                                global_transform: None,
+                                spawn_location: None,
+                                texture: None,
+                                texture_children: Vec::new(),
                                 transform: Transform::from_translation(spawn_pos),
                                 name: default_name,
                                 is_brick: true,
@@ -776,6 +798,10 @@ pub fn draw_top_bar(
                             let default_name = format!("Sphere{}", count.count - 1);
                             let default_mesh = Some(Mesh3d(meshes.add(Sphere::new(1.0 * 0.28))));
                             let data = crate::common::game::bricks::data::BrickData {
+                                global_transform: None,
+                                spawn_location: None,
+                                texture: None,
+                                texture_children: Vec::new(),
                                 transform: Transform::from_translation(spawn_pos),
                                 name: default_name,
                                 is_brick: true,
@@ -1016,7 +1042,7 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
+                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
                                         backup_bricks.push(data);
                                     }
                                     commands.entity(entity).despawn();
@@ -1105,7 +1131,7 @@ pub fn draw_top_bar(
                                     let mut current_color = Color::Srgba(Srgba::new(0.84, 0.24, 0.16, 1.0));
                                     if let Some(ref studs_material_handle) = b.studs_material { if let Some(mat) = studs_materials.get(&studs_material_handle.0) { current_color = mat.base.base_color; } } else if let Some(ref mat_handle) = b.standard_material { if let Some(mat) = materials.get(&mat_handle.0) { current_color = mat.base.base_color; } }
                                     let (physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass) = if let Some(phys) = b.physics { (phys.enabled, phys.bounciness, phys.player_can_collide, phys.friction, phys.gravity_scale, phys.mass) } else { (true, 0.3, true, 0.3, 1.0, 1.0) };
-                                    crate::common::core::vrtx::VrtxBrick { name: b.name.clone(), transform: b.transform, shape: b.shape, color: current_color, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass, show_studs: b.studs, material: b.material }
+                                    crate::common::core::vrtx::VrtxBrick { spawn_location: b.spawn_location, name: b.name.clone(), transform: b.export_transform(), shape: b.shape, color: current_color, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass, show_studs: b.studs, material: b.material }
                                 }).collect(),
                                 scripts: playtest_backup.scripts.clone(),
                                 images: playtest_backup.images.clone(),
@@ -1153,6 +1179,18 @@ pub fn draw_top_bar(
                             for (entity, _, _, _, _, _, _, _, _, _, mesh_opt, sound_opt) in explorer_query.iter() { if mesh_opt.is_some() || sound_opt.is_some() { commands.entity(entity).try_despawn(); } }
                             let mut named_entities = std::collections::HashMap::new();
                             for brick_data in playtest_backup.bricks.drain(..) { let name = brick_data.name.clone(); let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &brick_data); named_entities.insert(name, new_entity); }
+                            for image_data in playtest_backup.images.drain(..) {
+                                let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
+                                let cmd = commands.spawn((image_data.transform, Name::new(image_data.name), crate::common::game::assets::components::Image { asset_id: image_data.asset_id, face }, Pickable::default(), Visibility::Visible));
+                                let new_image_entity = cmd.id();
+                                if let Some(ref p_name) = image_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_image_entity); } }
+                            }
+                            for mesh_data in playtest_backup.meshes.drain(..) {
+                                let cmd = commands.spawn((mesh_data.transform, Name::new(mesh_data.name.clone()), crate::common::game::assets::components::Mesh { asset_id: mesh_data.asset_id, normalize: mesh_data.normalize }, crate::common::game::bricks::components::BrickPhysics { enabled: mesh_data.physics_enabled, bounciness: mesh_data.bounciness, player_can_collide: mesh_data.player_can_collide, friction: mesh_data.friction, gravity_scale: mesh_data.gravity_scale, mass: mesh_data.mass }, avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF), Pickable::default(), Visibility::Visible));
+                                let new_mesh_entity = cmd.id();
+                                named_entities.insert(mesh_data.name, new_mesh_entity);
+                                if let Some(ref p_name) = mesh_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_mesh_entity); } }
+                            }
                             for script_data in playtest_backup.scripts.drain(..) {
                                 let mut cmd = commands.spawn(Name::new(script_data.name));
                                 match script_data.script_type {
@@ -1162,17 +1200,6 @@ pub fn draw_top_bar(
                                 }
                                 let new_script_entity = cmd.id();
                                 if let Some(ref p_name) = script_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_script_entity); } }
-                            }
-                            for image_data in playtest_backup.images.drain(..) {
-                                let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
-                                let cmd = commands.spawn((image_data.transform, Name::new(image_data.name), crate::common::game::assets::components::Image { asset_id: image_data.asset_id, face }, Pickable::default(), Visibility::Visible));
-                                let new_image_entity = cmd.id();
-                                if let Some(ref p_name) = image_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_image_entity); } }
-                            }
-                            for mesh_data in playtest_backup.meshes.drain(..) {
-                                let cmd = commands.spawn((mesh_data.transform, Name::new(mesh_data.name), crate::common::game::assets::components::Mesh { asset_id: mesh_data.asset_id, normalize: mesh_data.normalize }, crate::common::game::bricks::components::BrickPhysics { enabled: mesh_data.physics_enabled, bounciness: mesh_data.bounciness, player_can_collide: mesh_data.player_can_collide, friction: mesh_data.friction, gravity_scale: mesh_data.gravity_scale, mass: mesh_data.mass }, avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF), Pickable::default(), Visibility::Visible));
-                                let new_mesh_entity = cmd.id();
-                                if let Some(ref p_name) = mesh_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_mesh_entity); } }
                             }
                             for sound_data in playtest_backup.sounds.drain(..) {
                                 let cmd = commands.spawn((sound_data.transform, Name::new(sound_data.name.clone()), crate::common::game::assets::components::Sound { asset_id: sound_data.asset_id, volume: crate::common::game::assets::components::Sound::clamp_volume(sound_data.volume), speed: crate::common::game::assets::components::Sound::clamp_speed(sound_data.speed), looped: sound_data.looped, replicate_time: sound_data.replicate_time, playing: sound_data.playing, spatial: sound_data.spatial, position: 0.0 }, Pickable::default(), Visibility::Visible));
@@ -1364,18 +1391,24 @@ pub fn draw_top_bar(
                             });
                             ui.separator();
 
+                            use crate::common::game::bricks::components::SpawnLocation;
                             let parts_items = [
-                                ("Block", crate::common::game::bricks::components::BrickShape::Block),
-                                ("Sphere", crate::common::game::bricks::components::BrickShape::Sphere),
-                                ("Cylinder", crate::common::game::bricks::components::BrickShape::Cylinder),
-                                ("Wedge", crate::common::game::bricks::components::BrickShape::Wedge),
-                                ("CornerWedge", crate::common::game::bricks::components::BrickShape::CornerWedge),
+                                ("Block", crate::common::game::bricks::components::BrickShape::Block, false),
+                                ("Sphere", crate::common::game::bricks::components::BrickShape::Sphere, false),
+                                ("Cylinder", crate::common::game::bricks::components::BrickShape::Cylinder, false),
+                                ("Wedge", crate::common::game::bricks::components::BrickShape::Wedge, false),
+                                ("CornerWedge", crate::common::game::bricks::components::BrickShape::CornerWedge, false),
+                                ("SpawnLocation", crate::common::game::bricks::components::BrickShape::Block, true),
                             ];
-                            let parts_visible = parts_items.iter().any(|(item, _)| item.to_lowercase().contains(&search_query.to_lowercase()));
+                            let query = search_query.to_lowercase();
+                            let matches_part = |item: &str, is_spawn: bool| {
+                                item.to_lowercase().contains(&query) || (is_spawn && "spawnpoint".contains(&query))
+                            };
+                            let parts_visible = parts_items.iter().any(|(item, _, is_spawn)| matches_part(item, *is_spawn));
                             if parts_visible {
                                 ui.label(egui::RichText::new("Parts").color(egui::Color32::from_rgb(120, 120, 120)).size(12.0).strong());
-                                for (item, shape) in parts_items {
-                                    if item.to_lowercase().contains(&search_query.to_lowercase()) {
+                                for (item, shape, is_spawn) in parts_items {
+                                    if matches_part(item, is_spawn) {
                                         if ui.add(egui::Button::image_and_text(
                                             (brick_tex, egui::vec2(16.0, 16.0)),
                                             item,
@@ -1402,9 +1435,10 @@ pub fn draw_top_bar(
                                             }
                                         }
 
+                                        let scale = if is_spawn { SpawnLocation::SIZE_SCALE } else { Vec3::ONE };
                                         if snap_config.enabled && snap_config.distance > 0.0 {
                                             let snap_interval = snap_config.distance * 0.28;
-                                            let half_ext = shape.base_half_extents_world();
+                                            let half_ext = shape.base_half_extents_world() * scale;
                                             spawn_pos.x = ((spawn_pos.x - half_ext.x) / snap_interval).round() * snap_interval + half_ext.x;
                                             spawn_pos.z = ((spawn_pos.z - half_ext.z) / snap_interval).round() * snap_interval + half_ext.x;
                                             spawn_pos.y = ((spawn_pos.y - half_ext.y) / snap_interval).round() * snap_interval + half_ext.y;
@@ -1417,11 +1451,24 @@ pub fn draw_top_bar(
 
                                         commands.entity(new_entity).insert(crate::common::game::bricks::components::BrickStuds { enabled: workspace_studs.enabled });
 
-                                        let default_name = format!(
-                                            "{}{}",
-                                            shape.default_name_prefix(),
-                                            count.count - 1
-                                        );
+                                        let (default_name, color) = if is_spawn {
+                                            ("SpawnLocation".to_owned(), Color::srgb(0.82, 0.84, 0.88))
+                                        } else {
+                                            (format!("{}{}", shape.default_name_prefix(), count.count - 1), Color::srgb(0.84, 0.24, 0.16))
+                                        };
+                                        let transform = Transform::from_translation(spawn_pos).with_scale(scale);
+                                        let spawn_location = is_spawn.then(SpawnLocation::default);
+                                        if let Some(spawn_location) = spawn_location {
+                                            commands.entity(new_entity).insert((
+                                                spawn_location, transform, Name::new(default_name.clone()),
+                                                crate::common::game::bricks::components::BrickColor { color },
+                                            ));
+                                            selection.entity = Some(new_entity);
+                                            selection.entities = vec![new_entity];
+                                            selection.workspace_selected = false;
+                                            selection.players_selected = false;
+                                            selection.lighting_selected = false;
+                                        }
 
                                         let default_mesh = match shape {
                                             crate::common::game::bricks::components::BrickShape::Block => Some(Mesh3d(meshes.add(crate::common::game::bricks::block_brick_mesh(Vec3::ONE)))),
@@ -1432,7 +1479,11 @@ pub fn draw_top_bar(
                                         };
 
                                         let data = crate::common::game::bricks::data::BrickData {
-                                            transform: Transform::from_translation(spawn_pos),
+                                            global_transform: None,
+                                            spawn_location,
+                                            texture: None,
+                                            texture_children: Vec::new(),
+                                            transform,
                                             name: default_name,
                                             is_brick: true,
                                             shape,
@@ -1442,7 +1493,7 @@ pub fn draw_top_bar(
                                             standard_material: None,
                                             studs_material: Some(MeshMaterial3d(studs_materials.add(ExtendedMaterial {
                                                 base: StandardMaterial {
-                                                    base_color: Color::srgb(0.84, 0.24, 0.16),
+                                                    base_color: color,
                                                     perceptual_roughness: 0.95,
                                                     reflectance: 0.1,
                                                     ..default()
@@ -1452,7 +1503,7 @@ pub fn draw_top_bar(
                                             parent: None,
                                             physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
                                             studs: workspace_studs.enabled,
-                                            color: None,
+                                            color: Some(color),
                                             material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                         };
 
@@ -1746,6 +1797,55 @@ pub fn draw_top_bar(
                                 named_entities.insert(name, new_entity);
                             }
 
+                            for image_data in playtest_backup.images.drain(..) {
+                                let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
+                                let cmd = commands.spawn((
+                                    image_data.transform,
+                                    Name::new(image_data.name),
+                                    crate::common::game::assets::components::Image {
+                                        asset_id: image_data.asset_id,
+                                        face,
+                                    },
+                                    Pickable::default(),
+                                    Visibility::Visible,
+                                ));
+                                let new_image_entity = cmd.id();
+                                if let Some(ref p_name) = image_data.parent_name {
+                                    if let Some(&parent_entity) = named_entities.get(p_name) {
+                                        commands.entity(parent_entity).add_child(new_image_entity);
+                                    }
+                                }
+                            }
+
+                            for mesh_data in playtest_backup.meshes.drain(..) {
+                                let cmd = commands.spawn((
+                                    mesh_data.transform,
+                                    Name::new(mesh_data.name.clone()),
+                                    crate::common::game::assets::components::Mesh {
+                                        asset_id: mesh_data.asset_id,
+                                        normalize: mesh_data.normalize,
+                                    },
+                                    crate::common::game::bricks::components::BrickPhysics {
+                                        enabled: mesh_data.physics_enabled,
+                                        bounciness: mesh_data.bounciness,
+                                        player_can_collide: mesh_data.player_can_collide,
+                                        friction: mesh_data.friction,
+                                        gravity_scale: mesh_data.gravity_scale,
+                                        mass: mesh_data.mass,
+                                    },
+                                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
+                                    Pickable::default(),
+                                    Visibility::Visible,
+                                ));
+                                let new_mesh_entity = cmd.id();
+                                named_entities.insert(mesh_data.name, new_mesh_entity);
+                                if let Some(ref p_name) = mesh_data.parent_name {
+                                    if let Some(&parent_entity) = named_entities.get(p_name) {
+                                        commands.entity(parent_entity).add_child(new_mesh_entity);
+                                    }
+                                }
+                            }
+
                             for script_data in playtest_backup.scripts.drain(..) {
                                 let mut cmd = commands.spawn(Name::new(script_data.name));
                                 match script_data.script_type {
@@ -1781,54 +1881,6 @@ pub fn draw_top_bar(
                                 if let Some(ref p_name) = script_data.parent_name {
                                     if let Some(&parent_entity) = named_entities.get(p_name) {
                                         commands.entity(parent_entity).add_child(new_script_entity);
-                                    }
-                                }
-                            }
-
-                            for image_data in playtest_backup.images.drain(..) {
-                                let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
-                                let cmd = commands.spawn((
-                                    image_data.transform,
-                                    Name::new(image_data.name),
-                                    crate::common::game::assets::components::Image {
-                                        asset_id: image_data.asset_id,
-                                        face,
-                                    },
-                                    Pickable::default(),
-                                    Visibility::Visible,
-                                ));
-                                let new_image_entity = cmd.id();
-                                if let Some(ref p_name) = image_data.parent_name {
-                                    if let Some(&parent_entity) = named_entities.get(p_name) {
-                                        commands.entity(parent_entity).add_child(new_image_entity);
-                                    }
-                                }
-                            }
-
-                            for mesh_data in playtest_backup.meshes.drain(..) {
-                                let cmd = commands.spawn((
-                                    mesh_data.transform,
-                                    Name::new(mesh_data.name),
-                                    crate::common::game::assets::components::Mesh {
-                                        asset_id: mesh_data.asset_id,
-                                        normalize: mesh_data.normalize,
-                                    },
-                                    crate::common::game::bricks::components::BrickPhysics {
-                                        enabled: mesh_data.physics_enabled,
-                                        bounciness: mesh_data.bounciness,
-                                        player_can_collide: mesh_data.player_can_collide,
-                                        friction: mesh_data.friction,
-                                        gravity_scale: mesh_data.gravity_scale,
-                                        mass: mesh_data.mass,
-                                    },
-                                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                                    Pickable::default(),
-                                    Visibility::Visible,
-                                ));
-                                let new_mesh_entity = cmd.id();
-                                if let Some(ref p_name) = mesh_data.parent_name {
-                                    if let Some(&parent_entity) = named_entities.get(p_name) {
-                                        commands.entity(parent_entity).add_child(new_mesh_entity);
                                     }
                                 }
                             }
@@ -1912,7 +1964,7 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets) {
+                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
                                         backup_bricks.push(data);
                                     }
                                     commands.entity(entity).despawn();
@@ -2095,8 +2147,9 @@ pub fn draw_top_bar(
                                     };
                                     crate::common::core::vrtx::VrtxBrick {
                                         name: b.name.clone(),
-                                        transform: b.transform,
+                                        transform: b.export_transform(),
                                         shape: b.shape,
+                                        spawn_location: b.spawn_location,
                                         color: current_color,
                                         physics_enabled,
                                         bounciness,

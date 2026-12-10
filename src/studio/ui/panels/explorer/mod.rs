@@ -92,6 +92,7 @@ pub fn draw_explorer(
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
+    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
     explorer_cache: &mut ExplorerRowCache,
     expanded: &mut HashSet<Entity>,
 ) {
@@ -285,6 +286,7 @@ pub fn draw_explorer(
                                     mesh_assets,
                                     texture_assets,
                                     sound_assets,
+                                    spawn_locations,
                                     brick_tex,
                                     script_tex,
                                     localscript_tex,
@@ -326,6 +328,7 @@ pub fn draw_explorer(
                         mesh_assets,
                         texture_assets,
                         sound_assets,
+                        spawn_locations,
                         brick_tex,
                         script_tex,
                         localscript_tex,

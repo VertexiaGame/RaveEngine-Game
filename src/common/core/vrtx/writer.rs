@@ -145,6 +145,14 @@ fn write_brick(w: &mut impl Write, brick: &VrtxBrick, version: u32) -> std::io::
     if version >= 15 {
         write_u8(w, brick.material.to_u8())?;
     }
+    if version >= 17 {
+        write_u8(w, u8::from(brick.spawn_location.is_some()))?;
+        if let Some(spawn) = brick.spawn_location {
+            write_u8(w, u8::from(spawn.enabled))?;
+            // Preserve the VRTX 17 record layout with neutral, unprotected defaults.
+            w.write_all(&[1, 194, 0, 0, 0, 0, 0, 0])?;
+        }
+    }
     Ok(())
 }
 

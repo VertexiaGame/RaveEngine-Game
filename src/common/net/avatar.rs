@@ -95,6 +95,21 @@ impl AvatarAppearance {
         [self.hat1, self.hat2, self.hat3, self.hat4, self.hat5]
     }
 
+    pub fn remove_hat(&mut self, id: i32) -> bool {
+        let slots = [
+            &mut self.hat1,
+            &mut self.hat2,
+            &mut self.hat3,
+            &mut self.hat4,
+            &mut self.hat5,
+        ];
+        let Some(slot) = slots.into_iter().find(|slot| id > 0 && **slot == id) else {
+            return false;
+        };
+        *slot = 0;
+        true
+    }
+
     pub fn clean_hex(hex: &str) -> String {
         let text = hex.trim().trim_start_matches('#').to_lowercase();
         if text.len() == 6 && text.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -138,43 +153,84 @@ impl AvatarAppearance {
     }
 
     pub fn needed_keys(&self) -> Vec<String> {
-        let mut keys = Vec::new();
-        if self.face > 0 {
-            keys.push(texture_key("faces", self.face));
+        self.needed_assets().map(|key| key.to_string()).collect()
+    }
+
+    pub fn needed_assets(&self) -> impl Iterator<Item = AssetKey> {
+        use ShopItem::*;
+        [
+            (Face, self.face),
+            (Shirt, self.shirt),
+            (Pants, self.pants),
+            (TShirt, self.tshirt),
+        ]
+        .into_iter()
+        .chain(self.hats().map(|id| (Hat, id)))
+        .chain([(Tool, self.tool)])
+        .flat_map(|(item, id)| [item.mesh(id), item.texture(id)].into_iter().flatten())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShopItem {
+    Face,
+    Shirt,
+    Pants,
+    TShirt,
+    Hat,
+    Tool,
+}
+
+impl ShopItem {
+    fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "face" | "faces" => Some(Self::Face),
+            "shirt" | "shirts" => Some(Self::Shirt),
+            "pant" | "pants" => Some(Self::Pants),
+            "tshirt" | "tshirts" => Some(Self::TShirt),
+            "hat" | "hats" => Some(Self::Hat),
+            "gear" | "tool" | "tools" => Some(Self::Tool),
+            _ => None,
         }
-        if self.shirt > 0 {
-            keys.push(texture_key("shirts", self.shirt));
+    }
+
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Face => "faces",
+            Self::Shirt => "shirts",
+            Self::Pants => "pants",
+            Self::TShirt => "tshirts",
+            Self::Hat => "hat",
+            Self::Tool => "gear",
         }
-        if self.pants > 0 {
-            keys.push(texture_key("pants", self.pants));
-        }
-        if self.tshirt > 0 {
-            keys.push(texture_key("tshirts", self.tshirt));
-        }
-        for hat in self.hats() {
-            if hat > 0 {
-                keys.push(mesh_key("hat", hat));
-                keys.push(texture_key("hat", hat));
-            }
-        }
-        if self.tool > 0 {
-            keys.push(mesh_key("gear", self.tool));
-            keys.push(texture_key("gear", self.tool));
-        }
-        keys
+    }
+
+    fn has_mesh(self) -> bool {
+        matches!(self, Self::Hat | Self::Tool)
+    }
+
+    pub fn texture(self, id: i32) -> Option<AssetKey> {
+        (id > 0).then_some(AssetKey {
+            kind: AssetKind::Texture,
+            item: self,
+            id,
+        })
+    }
+
+    pub fn mesh(self, id: i32) -> Option<AssetKey> {
+        (id > 0 && self.has_mesh()).then_some(AssetKey {
+            kind: AssetKind::Mesh,
+            item: self,
+            id,
+        })
     }
 }
 
 pub fn shop_kind(item_type: &str) -> String {
-    match item_type.trim().to_lowercase().as_str() {
-        "hat" | "hats" => "hat".to_string(),
-        "face" | "faces" => "faces".to_string(),
-        "shirt" | "shirts" => "shirts".to_string(),
-        "tshirt" | "tshirts" => "tshirts".to_string(),
-        "pants" | "pant" => "pants".to_string(),
-        "gear" | "tool" | "tools" => "gear".to_string(),
-        other => other.to_string(),
-    }
+    ShopItem::parse(item_type).map_or_else(
+        || item_type.trim().to_lowercase(),
+        |item| item.directory().to_string(),
+    )
 }
 
 pub fn texture_key(item_type: &str, id: i32) -> String {
@@ -185,29 +241,65 @@ pub fn mesh_key(item_type: &str, id: i32) -> String {
     format!("mesh:{}:{}", shop_kind(item_type), id)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AssetKind {
+    Texture,
+    Mesh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AssetKey {
-    pub kind: String,
-    pub item: String,
-    pub id: i32,
+    kind: AssetKind,
+    item: ShopItem,
+    id: i32,
+}
+
+impl AssetKey {
+    pub fn kind(self) -> AssetKind {
+        self.kind
+    }
+
+    pub fn is_optional_texture(self) -> bool {
+        self.kind == AssetKind::Texture && self.item.has_mesh()
+    }
+
+    pub fn url(self) -> String {
+        self.url_at(&crate::common::net::api::api_base())
+    }
+
+    fn url_at(self, base: &str) -> String {
+        let ext = match self.kind {
+            AssetKind::Texture => "png",
+            AssetKind::Mesh => "obj",
+        };
+        format!(
+            "{base}/assets/uploads/shop/{}/{}.{ext}",
+            self.item.directory(),
+            self.id
+        )
+    }
+}
+
+impl std::fmt::Display for AssetKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self.kind {
+            AssetKind::Texture => "texture",
+            AssetKind::Mesh => "mesh",
+        };
+        write!(f, "{kind}:{}:{}", self.item.directory(), self.id)
+    }
 }
 
 pub fn parse_key(key: &str) -> Option<AssetKey> {
-    let mut parts = key.split(':');
-    let kind = parts.next()?.to_string();
-    let item = parts.next()?.to_string();
-    let id: i32 = parts.next()?.parse().ok()?;
-    if id <= 0 {
-        return None;
+    let (kind, rest) = key.trim().split_once(':')?;
+    let (item, id) = rest.split_once(':')?;
+    let item = ShopItem::parse(item)?;
+    let id = id.parse().ok()?;
+    match kind {
+        "texture" => item.texture(id),
+        "mesh" => item.mesh(id),
+        _ => None,
     }
-    if kind != "texture" && kind != "mesh" {
-        return None;
-    }
-    Some(AssetKey {
-        kind,
-        item: shop_kind(&item),
-        id,
-    })
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -258,7 +350,11 @@ struct AvatarBundleJson {
 }
 
 fn from_json(uid: i32, data: AvatarJson) -> AvatarAppearance {
-    let face = if data.face != 0 { data.face } else { data.face_id };
+    let face = if data.face != 0 {
+        data.face
+    } else {
+        data.face_id
+    };
     AvatarAppearance {
         uid,
         head_color: AvatarAppearance::clean_hex(&data.head_color),
@@ -267,7 +363,7 @@ fn from_json(uid: i32, data: AvatarJson) -> AvatarAppearance {
         rarm_color: AvatarAppearance::clean_hex(&data.rarm_color),
         lleg_color: AvatarAppearance::clean_hex(&data.lleg_color),
         rleg_color: AvatarAppearance::clean_hex(&data.rleg_color),
-        face,
+        face: face.max(0),
         shirt: data.shirt.max(0),
         pants: data.pants.max(0),
         tshirt: data.tshirt.max(0),
@@ -280,10 +376,7 @@ fn from_json(uid: i32, data: AvatarJson) -> AvatarAppearance {
     }
 }
 
-fn local_bundle() -> (
-    crate::common::net::auth::ValidateResponse,
-    AvatarAppearance,
-) {
+fn local_bundle() -> (crate::common::net::auth::ValidateResponse, AvatarAppearance) {
     (
         crate::common::net::auth::ValidateResponse {
             uid: 1,
@@ -353,7 +446,7 @@ fn fetch_remote(
         serde_json::from_str(&body).map_err(|e| format!("invalid avatar bundle: {e}"))?;
     let validate = crate::common::net::auth::ValidateResponse {
         uid: bundle.uid,
-        username: bundle.username.clone(),
+        username: bundle.username,
     };
     Ok((validate, from_json(bundle.uid, bundle.avatar)))
 }
@@ -365,16 +458,9 @@ pub struct AssetUrl {
 
 pub fn asset_url(key: &str) -> Option<AssetUrl> {
     let parsed = parse_key(key)?;
-    let ext = if parsed.kind == "mesh" { "obj" } else { "png" };
     Some(AssetUrl {
-        key: format!("{}:{}:{}", parsed.kind, parsed.item, parsed.id),
-        url: format!(
-            "{}/assets/uploads/shop/{}/{}.{}",
-            crate::common::net::api::api_base(),
-            parsed.item,
-            parsed.id,
-            ext
-        ),
+        key: parsed.to_string(),
+        url: parsed.url(),
     })
 }
 
@@ -385,7 +471,10 @@ mod tests {
     #[test]
     fn invalid_unicode_color_uses_fallback() {
         let fallback = [0.1, 0.2, 0.3];
-        assert_eq!(AvatarAppearance::hex_to_color("aéabc", fallback), Color::srgb(0.1, 0.2, 0.3));
+        assert_eq!(
+            AvatarAppearance::hex_to_color("aéabc", fallback),
+            Color::srgb(0.1, 0.2, 0.3)
+        );
     }
 
     #[test]
@@ -404,15 +493,18 @@ mod tests {
         let Some(parsed) = parse_key(&key) else {
             panic!("shirt key should parse");
         };
-        assert_eq!(parsed.kind, "texture");
-        assert_eq!(parsed.item, "shirts");
+        assert_eq!(parsed.kind, AssetKind::Texture);
+        assert_eq!(parsed.item, ShopItem::Shirt);
         assert_eq!(parsed.id, 12);
         let mesh = mesh_key("HAT", 5);
         let Some(parsed) = parse_key(&mesh) else {
             panic!("hat mesh key should parse");
         };
-        assert_eq!(parsed.item, "hat");
+        assert_eq!(parsed.item, ShopItem::Hat);
         assert!(parse_key("texture:shirts:0").is_none());
+        assert!(parse_key("mesh:faces:3").is_none());
+        assert!(parse_key("texture:unknown:3").is_none());
+        assert!(parse_key("texture:faces:3:extra").is_none());
         assert!(parse_key("bogus").is_none());
     }
 
@@ -531,43 +623,23 @@ mod tests {
 
     #[test]
     fn asset_urls_point_at_public_shop_uploads() {
-        let prev = std::env::var("VERTIGO_API_DOMAIN").ok();
-        unsafe {
-            std::env::remove_var("VERTIGO_API_DOMAIN");
-        }
-        let texture = asset_url(&texture_key("faces", 3)).unwrap();
-        assert_eq!(texture.key, "texture:faces:3");
+        let base = crate::common::net::api::API_BASE_URL;
+        let texture = parse_key("texture:face:3").unwrap();
+        assert_eq!(texture.to_string(), "texture:faces:3");
         assert_eq!(
-            texture.url,
-            format!(
-                "{}/assets/uploads/shop/faces/3.png",
-                crate::common::net::api::API_BASE_URL
-            )
+            texture.url_at(base),
+            format!("{base}/assets/uploads/shop/faces/3.png")
         );
-        let mesh = asset_url(&mesh_key("hat", 1001)).unwrap();
-        assert_eq!(mesh.key, "mesh:hat:1001");
+        let mesh = parse_key("mesh:hats:1001").unwrap();
+        assert_eq!(mesh.to_string(), "mesh:hat:1001");
         assert_eq!(
-            mesh.url,
-            format!(
-                "{}/assets/uploads/shop/hat/1001.obj",
-                crate::common::net::api::API_BASE_URL
-            )
+            mesh.url_at(base),
+            format!("{base}/assets/uploads/shop/hat/1001.obj")
         );
-        unsafe {
-            std::env::set_var("VERTIGO_API_DOMAIN", "http://127.0.0.1:3000");
-        }
-        let local = asset_url(&texture_key("gear", 1007)).unwrap();
+        let local = parse_key("texture:tool:1007").unwrap();
         assert_eq!(
-            local.url,
+            local.url_at("http://127.0.0.1:3000"),
             "http://127.0.0.1:3000/assets/uploads/shop/gear/1007.png"
         );
-        match prev {
-            Some(value) => unsafe {
-                std::env::set_var("VERTIGO_API_DOMAIN", value);
-            },
-            None => unsafe {
-                std::env::remove_var("VERTIGO_API_DOMAIN");
-            },
-        }
     }
 }

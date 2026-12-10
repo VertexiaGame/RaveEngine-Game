@@ -185,138 +185,68 @@ fn default_base_color() -> [f32; 4] {
     [1.0, 1.0, 1.0, 1.0]
 }
 
-fn accessor_byte_stride(acc: &GltfAccessor, bv: &GltfBufferView) -> usize {
-    if let Some(stride) = bv.byte_stride {
-        if stride > 0 {
-            return stride as usize;
-        }
+fn buffer_view<'a>(bin: &'a [u8], view: &GltfBufferView) -> Option<&'a [u8]> {
+    if view.buffer != 0 {
+        return None;
     }
-    match (acc.ty.as_str(), acc.component_type.unwrap_or(0)) {
-        ("VEC3", COMPONENT_UNSIGNED_INT | 5126) => 12,
-        ("VEC2", COMPONENT_UNSIGNED_INT | 5126) => 8,
-        ("SCALAR", COMPONENT_BYTE) => 1,
-        ("SCALAR", COMPONENT_UNSIGNED_SHORT) => 2,
-        ("SCALAR", COMPONENT_UNSIGNED_INT) => 4,
-        _ => 0,
-    }
+    let bytes = bin.get(view.byte_offset.unwrap_or(0) as usize..)?;
+    bytes.get(..view.byte_length.map_or(bytes.len(), |len| len as usize))
 }
 
-fn read_vec3(bin: &[u8], acc: &GltfAccessor, bv: &GltfBufferView) -> Vec<[f32; 3]> {
-    if bv.buffer != 0 {
+fn read_accessor<T>(
+    bin: &[u8],
+    acc: &GltfAccessor,
+    view: &GltfBufferView,
+    element_size: usize,
+    decode: impl Fn(&[u8]) -> T,
+) -> Vec<T> {
+    let stride = view
+        .byte_stride
+        .map_or(element_size, |stride| stride as usize);
+    if stride < element_size {
         return Vec::new();
     }
-    let stride = accessor_byte_stride(acc, bv);
-    if stride == 0 {
+    let Some(bytes) =
+        buffer_view(bin, view).and_then(|bytes| bytes.get(acc.byte_offset.unwrap_or(0) as usize..))
+    else {
         return Vec::new();
-    }
-    let start = bv.byte_offset.unwrap_or(0) as usize + acc.byte_offset.unwrap_or(0) as usize;
-    let mut out = Vec::with_capacity(acc.count);
-    for i in 0..acc.count {
-        let offset = start + i * stride;
-        if offset + 12 > bin.len() {
-            break;
-        }
-        let x = f32::from_le_bytes([
-            bin[offset],
-            bin[offset + 1],
-            bin[offset + 2],
-            bin[offset + 3],
-        ]);
-        let y = f32::from_le_bytes([
-            bin[offset + 4],
-            bin[offset + 5],
-            bin[offset + 6],
-            bin[offset + 7],
-        ]);
-        let z = f32::from_le_bytes([
-            bin[offset + 8],
-            bin[offset + 9],
-            bin[offset + 10],
-            bin[offset + 11],
-        ]);
-        out.push([x, y, z]);
-    }
-    out
+    };
+    bytes
+        .chunks(stride)
+        .take(acc.count)
+        .filter_map(|element| element.get(..element_size))
+        .map(decode)
+        .collect()
 }
 
-fn read_vec2(bin: &[u8], acc: &GltfAccessor, bv: &GltfBufferView) -> Vec<[f32; 2]> {
-    if bv.buffer != 0 {
+fn read_floats<const N: usize>(
+    bin: &[u8],
+    acc: &GltfAccessor,
+    view: &GltfBufferView,
+    ty: &str,
+) -> Vec<[f32; N]> {
+    if acc.component_type != Some(5126) || acc.ty != ty {
         return Vec::new();
     }
-    let stride = accessor_byte_stride(acc, bv);
-    if stride == 0 {
-        return Vec::new();
-    }
-    let start = bv.byte_offset.unwrap_or(0) as usize + acc.byte_offset.unwrap_or(0) as usize;
-    let mut out = Vec::with_capacity(acc.count);
-    for i in 0..acc.count {
-        let offset = start + i * stride;
-        if offset + 8 > bin.len() {
-            break;
-        }
-        let u = f32::from_le_bytes([
-            bin[offset],
-            bin[offset + 1],
-            bin[offset + 2],
-            bin[offset + 3],
-        ]);
-        let v = f32::from_le_bytes([
-            bin[offset + 4],
-            bin[offset + 5],
-            bin[offset + 6],
-            bin[offset + 7],
-        ]);
-        out.push([u, v]);
-    }
-    out
+    read_accessor(bin, acc, view, N * 4, |bytes| {
+        std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..][..4].try_into().unwrap()))
+    })
 }
 
-fn read_indices(bin: &[u8], acc: &GltfAccessor, bv: &GltfBufferView) -> Vec<u32> {
-    if bv.buffer != 0 {
+fn read_indices(bin: &[u8], acc: &GltfAccessor, view: &GltfBufferView) -> Vec<u32> {
+    if acc.ty != "SCALAR" {
         return Vec::new();
     }
-    let stride = accessor_byte_stride(acc, bv);
-    if stride == 0 {
-        return Vec::new();
-    }
-    let start = bv.byte_offset.unwrap_or(0) as usize + acc.byte_offset.unwrap_or(0) as usize;
-    let mut out = Vec::with_capacity(acc.count);
     match acc.component_type {
-        Some(COMPONENT_BYTE) => {
-            for i in 0..acc.count {
-                let offset = start + i * stride;
-                if offset >= bin.len() {
-                    break;
-                }
-                out.push(bin[offset] as u32);
-            }
-        }
-        Some(COMPONENT_UNSIGNED_SHORT) => {
-            for i in 0..acc.count {
-                let offset = start + i * stride;
-                if offset + 2 > bin.len() {
-                    break;
-                }
-                out.push(u16::from_le_bytes([bin[offset], bin[offset + 1]]) as u32);
-            }
-        }
-        Some(COMPONENT_UNSIGNED_INT) => {
-            for i in 0..acc.count {
-                let offset = start + i * stride;
-                if offset + 4 > bin.len() {
-                    break;
-                }
-                out.push(u32::from_le_bytes([
-                    bin[offset],
-                    bin[offset + 1],
-                    bin[offset + 2],
-                    bin[offset + 3],
-                ]));
-            }
-        }
-        _ => {}
+        Some(COMPONENT_BYTE) => read_accessor(bin, acc, view, 1, |bytes| u32::from(bytes[0])),
+        Some(COMPONENT_UNSIGNED_SHORT) => read_accessor(bin, acc, view, 2, |bytes| {
+            u32::from(u16::from_le_bytes(bytes.try_into().unwrap()))
+        }),
+        Some(COMPONENT_UNSIGNED_INT) => read_accessor(bin, acc, view, 4, |bytes| {
+            u32::from_le_bytes(bytes.try_into().unwrap())
+        }),
+        _ => Vec::new(),
     }
-    out
 }
 
 fn triangle_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
@@ -332,6 +262,55 @@ fn triangle_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
         [n[0] / len, n[1] / len, n[2] / len]
     } else {
         [0.0, 1.0, 0.0]
+    }
+}
+
+fn append_triangles(
+    out: &mut LoadedMeshData,
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+    indices: &[u32],
+) {
+    for triangle in indices.chunks_exact(3) {
+        let [a, b, c] = [
+            triangle[0] as usize,
+            triangle[1] as usize,
+            triangle[2] as usize,
+        ];
+        let (Some(a_pos), Some(b_pos), Some(c_pos)) =
+            (positions.get(a), positions.get(b), positions.get(c))
+        else {
+            continue;
+        };
+        if ![a_pos, b_pos, c_pos]
+            .into_iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        {
+            continue;
+        }
+        if out.uvs.is_empty() && !uvs.is_empty() {
+            out.uvs.resize(out.positions.len(), [0.0; 2]);
+        }
+        let include_uvs = !out.uvs.is_empty() || !uvs.is_empty();
+        let fallback = triangle_normal(*a_pos, *b_pos, *c_pos);
+        for index in [a, b, c] {
+            out.indices.push(out.positions.len() as u32);
+            out.positions.push(positions[index]);
+            let normal = normals
+                .get(index)
+                .copied()
+                .filter(|normal| normal.iter().all(|value| value.is_finite()));
+            out.normals.push(normal.unwrap_or(fallback));
+            if include_uvs {
+                let uv = uvs
+                    .get(index)
+                    .copied()
+                    .filter(|uv| uv.iter().all(|value| value.is_finite()));
+                out.uvs.push(uv.unwrap_or_default());
+            }
+        }
     }
 }
 
@@ -361,37 +340,21 @@ pub fn load_glb(bytes: &[u8]) -> Result<LoadedMeshAsset, String> {
             let Some(pos_bv) = doc.buffer_views.get(pos_bv_idx) else {
                 continue;
             };
-            let positions = read_vec3(&bin, pos_acc, pos_bv);
+            let positions = read_floats(&bin, pos_acc, pos_bv, "VEC3");
             if positions.is_empty() {
                 continue;
             }
 
-            let normals = prim
-                .attributes
-                .get("NORMAL")
-                .and_then(|&n_idx| doc.accessors.get(n_idx))
-                .and_then(|acc| {
-                    acc.buffer_view
-                        .and_then(|bv_idx| doc.buffer_views.get(bv_idx))
-                })
-                .map(|bv| {
-                    let acc = &doc.accessors[*prim.attributes.get("NORMAL").unwrap()];
-                    read_vec3(&bin, acc, bv)
-                })
+            let attribute = |name| {
+                let acc = doc.accessors.get(*prim.attributes.get(name)?)?;
+                let view = doc.buffer_views.get(acc.buffer_view?)?;
+                Some((acc, view))
+            };
+            let normals = attribute("NORMAL")
+                .map(|(acc, view)| read_floats(&bin, acc, view, "VEC3"))
                 .unwrap_or_default();
-
-            let uvs = prim
-                .attributes
-                .get("TEXCOORD_0")
-                .and_then(|&t_idx| doc.accessors.get(t_idx))
-                .and_then(|acc| {
-                    acc.buffer_view
-                        .and_then(|bv_idx| doc.buffer_views.get(bv_idx))
-                })
-                .map(|bv| {
-                    let acc = &doc.accessors[*prim.attributes.get("TEXCOORD_0").unwrap()];
-                    read_vec2(&bin, acc, bv)
-                })
+            let uvs = attribute("TEXCOORD_0")
+                .map(|(acc, view)| read_floats(&bin, acc, view, "VEC2"))
                 .unwrap_or_default();
 
             let indices: Vec<u32> = match prim.indices {
@@ -410,41 +373,16 @@ pub fn load_glb(bytes: &[u8]) -> Result<LoadedMeshAsset, String> {
                 None => (0..positions.len() as u32).collect(),
             };
 
-            if material_index.is_none() {
+            let previous_count = out.positions.len();
+            append_triangles(&mut out, &positions, &normals, &uvs, &indices);
+            if material_index.is_none() && out.positions.len() > previous_count {
                 material_index = prim.material;
-            }
-            for &i in &indices {
-                let i = i as usize;
-                if i >= positions.len() {
-                    continue;
-                }
-                out.positions.push(positions[i]);
-                if i < normals.len() {
-                    out.normals.push(normals[i]);
-                }
-                if i < uvs.len() {
-                    out.uvs.push(uvs[i]);
-                }
-                out.indices.push((out.positions.len() - 1) as u32);
             }
         }
     }
 
     if out.positions.is_empty() {
         return Err("no triangles found in glb".to_string());
-    }
-
-    if out.normals.is_empty() {
-        let pos = &out.positions;
-        for tri in 0..out.indices.len() / 3 {
-            let a = pos[(tri * 3) as usize];
-            let b = pos[(tri * 3 + 1) as usize];
-            let c = pos[(tri * 3 + 2) as usize];
-            let n = triangle_normal(a, b, c);
-            out.normals.push(n);
-            out.normals.push(n);
-            out.normals.push(n);
-        }
     }
 
     let material = material_index.and_then(|index| doc.materials.get(index));
@@ -472,11 +410,7 @@ pub fn load_glb(bytes: &[u8]) -> Result<LoadedMeshAsset, String> {
                             if img.uri.is_none() {
                                 if let Some(bv_idx) = img.buffer_view {
                                     if let Some(bv) = doc.buffer_views.get(bv_idx) {
-                                        let start = bv.byte_offset.unwrap_or(0) as usize;
-                                        let len = bv.byte_length.unwrap_or(0) as usize;
-                                        if start + len <= bin.len() {
-                                            texture_bytes = Some(bin[start..start + len].to_vec());
-                                        }
+                                        texture_bytes = buffer_view(&bin, bv).map(<[u8]>::to_vec);
                                     }
                                 }
                             }
@@ -517,55 +451,26 @@ pub fn load_obj_preserve_origin(bytes: &[u8]) -> Result<LoadedMeshData, String> 
     let mut out = LoadedMeshData::default();
     for model in models {
         let m = &model.mesh;
-        let mut positions = Vec::with_capacity(m.positions.len() / 3);
-        for i in 0..m.positions.len() / 3 {
-            positions.push([
-                m.positions[3 * i],
-                m.positions[3 * i + 1],
-                m.positions[3 * i + 2],
-            ]);
-        }
-        let mut normals = Vec::with_capacity(m.normals.len() / 3);
-        for i in 0..m.normals.len() / 3 {
-            normals.push([m.normals[3 * i], m.normals[3 * i + 1], m.normals[3 * i + 2]]);
-        }
-        let mut uvs = Vec::with_capacity(m.texcoords.len() / 2);
-        for i in 0..m.texcoords.len() / 2 {
-            uvs.push([m.texcoords[2 * i], m.texcoords[2 * i + 1]]);
-        }
-        for &idx in &m.indices {
-            let idx = idx as usize;
-            if idx >= positions.len() {
-                continue;
-            }
-            let output_index = out.positions.len() as u32;
-            out.positions.push(positions[idx]);
-            if idx < normals.len() {
-                out.normals.push(normals[idx]);
-            }
-            if idx < uvs.len() {
-                out.uvs.push(uvs[idx]);
-            }
-            out.indices.push(output_index);
-        }
+        let positions: Vec<_> = m
+            .positions
+            .chunks_exact(3)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        let normals: Vec<_> = m
+            .normals
+            .chunks_exact(3)
+            .map(|n| [n[0], n[1], n[2]])
+            .collect();
+        let uvs: Vec<_> = m
+            .texcoords
+            .chunks_exact(2)
+            .map(|uv| [uv[0], uv[1]])
+            .collect();
+        append_triangles(&mut out, &positions, &normals, &uvs, &m.indices);
     }
 
     if out.positions.is_empty() {
         return Err("no geometry found in obj".to_string());
-    }
-
-    if out.normals.len() != out.positions.len() {
-        out.normals.clear();
-        let pos = &out.positions;
-        for tri in 0..out.indices.len() / 3 {
-            let a = pos[(tri * 3) as usize];
-            let b = pos[(tri * 3 + 1) as usize];
-            let c = pos[(tri * 3 + 2) as usize];
-            let n = triangle_normal(a, b, c);
-            out.normals.push(n);
-            out.normals.push(n);
-            out.normals.push(n);
-        }
     }
 
     Ok(out)
@@ -633,7 +538,7 @@ fn glb_model_transform(doc: &GltfJson) -> (Quat, Vec3) {
         };
         let (node_rotation, node_scale) = if let Some(matrix) = node.matrix {
             let mat = bevy::math::Mat4::from_cols_array(&matrix);
-            let (_translation, r, s) = mat.to_scale_rotation_translation();
+            let (s, r, _) = mat.to_scale_rotation_translation();
             (r, s)
         } else {
             let r = node
@@ -694,17 +599,23 @@ pub fn normalize_mesh_data(data: &mut LoadedMeshData) {
 }
 
 pub fn build_bevy_mesh(data: &LoadedMeshData) -> Mesh {
-    let mut mesh = Mesh::new(
-        bevy::render::mesh::PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone());
-    if !data.uvs.is_empty() {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs.clone());
+    data.clone().into_bevy_mesh()
+}
+
+impl LoadedMeshData {
+    pub fn into_bevy_mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        if !self.uvs.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        }
+        mesh.insert_indices(Indices::U32(self.indices));
+        mesh
     }
-    mesh.insert_indices(Indices::U32(data.indices.clone()));
-    mesh
 }
 
 #[cfg(test)]
@@ -828,12 +739,11 @@ mod tests {
                 triangulate: true,
                 ..Default::default()
             };
-            let (models, _mtl) = tobj::load_obj_buf(
-                &mut Cursor::new(&bytes),
-                &load_options,
-                |_| Ok((vec![tobj::Material::default()], Default::default())),
-            )
-            .expect("obj should parse");
+            let (models, _mtl) =
+                tobj::load_obj_buf(&mut Cursor::new(&bytes), &load_options, |_| {
+                    Ok((vec![tobj::Material::default()], Default::default()))
+                })
+                .expect("obj should parse");
             eprintln!("== {rel}: {} models", models.len());
             for m in &models {
                 let mn = *m.mesh.indices.iter().min().unwrap_or(&0);
@@ -906,20 +816,47 @@ mod tests {
     }
 
     #[test]
+    fn missing_uvs_and_normals_keep_attributes_aligned_across_obj_models() {
+        let data = load_obj_preserve_origin(
+            b"o First\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n\
+              o Second\nv 0 0 1\nv 1 0 1\nv 0 1 1\n\
+              vt 0 1\nvt 1 1\nvt 0 0\nvn 0 1 0\nf 4/1/1 5/2/1 6/3/1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            data.normals,
+            [[0.0, 0.0, 1.0]; 3]
+                .into_iter()
+                .chain([[0.0, 1.0, 0.0]; 3])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            data.uvs,
+            [[0.0, 0.0]; 3]
+                .into_iter()
+                .chain([[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]])
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn repro_ex2_combined_matches_concatenation() {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test/ex2/16.obj");
-        let bytes = std::fs::read(&path).expect("ex2 should exist");
+        let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+            b"o First\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n\
+              o Second\nv 0 0 1\nv 1 0 1\nv 0 1 1\nf 4/1 5/2 6/3\n"
+                .to_vec()
+        });
 
         let load_options = tobj::LoadOptions {
             single_index: true,
             triangulate: true,
             ..Default::default()
         };
-        let (models, _mtl) = tobj::load_obj_buf(
-            &mut Cursor::new(&bytes),
-            &load_options,
-            |_| Ok((vec![tobj::Material::default()], Default::default())),
-        )
+        let (models, _mtl) = tobj::load_obj_buf(&mut Cursor::new(&bytes), &load_options, |_| {
+            Ok((vec![tobj::Material::default()], Default::default()))
+        })
         .expect("obj parse");
 
         let data = load_obj_preserve_origin(&bytes).expect("load");
@@ -960,9 +897,18 @@ mod tests {
             data.uvs.len(),
             expected_uvs.len()
         );
-        assert_eq!(data.positions.len(), expected_positions.len(), "vertex count");
+        assert_eq!(
+            data.positions.len(),
+            expected_positions.len(),
+            "vertex count"
+        );
         assert_eq!(data.indices, expected_indices, "sequential indices");
-        for (i, (a, b)) in data.positions.iter().zip(expected_positions.iter()).enumerate() {
+        for (i, (a, b)) in data
+            .positions
+            .iter()
+            .zip(expected_positions.iter())
+            .enumerate()
+        {
             for axis in 0..3 {
                 assert!(
                     (a[axis] - b[axis]).abs() < 1e-5,

@@ -3,8 +3,11 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
+use super::meshes::PreparedMesh;
+
 const ASSET_WORKERS: usize = 4;
 const ASSET_QUEUE_CAP: usize = 64;
+const ASSET_RESULTS_PER_UPDATE: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AssetKind {
@@ -14,29 +17,38 @@ pub enum AssetKind {
     Sound,
 }
 
+pub(crate) enum FetchedAsset {
+    Bytes(Vec<u8>),
+    Mesh(Box<PreparedMesh>),
+}
+
+type AssetResult = (u32, AssetKind, Result<FetchedAsset, String>);
+
 struct AssetWorkers {
     tx: crossbeam_channel::Sender<(u32, AssetKind, Option<String>)>,
-    rx: std::sync::Mutex<crossbeam_channel::Receiver<(u32, AssetKind, Result<Vec<u8>, String>)>>,
+    rx: std::sync::Mutex<crossbeam_channel::Receiver<AssetResult>>,
 }
 
 impl AssetWorkers {
     fn start() -> Self {
         let (job_tx, job_rx) =
             crossbeam_channel::bounded::<(u32, AssetKind, Option<String>)>(ASSET_QUEUE_CAP);
-        let (res_tx, res_rx) =
-            crossbeam_channel::bounded::<(u32, AssetKind, Result<Vec<u8>, String>)>(
-                ASSET_QUEUE_CAP,
-            );
+        let (res_tx, res_rx) = crossbeam_channel::bounded::<AssetResult>(ASSET_QUEUE_CAP);
         for _ in 0..ASSET_WORKERS {
             let job_rx = job_rx.clone();
             let res_tx = res_tx.clone();
             std::thread::spawn(move || {
                 while let Ok((asset_id, kind, user_ukey)) = job_rx.recv() {
                     let result = match kind {
+                        AssetKind::Mesh => fetch_asset_bytes(asset_id, user_ukey.as_deref())
+                            .and_then(|bytes| PreparedMesh::load(&bytes))
+                            .map(|mesh| FetchedAsset::Mesh(Box::new(mesh))),
                         AssetKind::MeshTexture => {
                             fetch_texture_bytes(asset_id, user_ukey.as_deref())
+                                .map(FetchedAsset::Bytes)
                         }
-                        _ => fetch_asset_bytes(asset_id, user_ukey.as_deref()),
+                        _ => fetch_asset_bytes(asset_id, user_ukey.as_deref())
+                            .map(FetchedAsset::Bytes),
                     };
                     let _ = res_tx.send((asset_id, kind, result));
                 }
@@ -147,15 +159,15 @@ impl AssetFetchPool {
         self.1.lock().unwrap().remove(&(asset_id, kind));
     }
 
-    pub fn drain_results(&self) -> Vec<(u32, AssetKind, Result<Vec<u8>, String>)> {
+    pub(crate) fn drain_results(&self) -> Vec<AssetResult> {
         match &self.0 {
             Some(workers) => {
                 let rx = workers.rx.lock().unwrap();
-                let results: Vec<_> = rx.try_iter().collect();
+                let results: Vec<_> = rx.try_iter().take(ASSET_RESULTS_PER_UPDATE).collect();
                 for (id, kind, result) in &results {
                     if result.is_err() {
                         self.record_failure(*id, *kind);
-                    } else if !matches!(kind, AssetKind::Mesh | AssetKind::MeshTexture) {
+                    } else if matches!(kind, AssetKind::Sound) {
                         self.clear_failure(*id, *kind);
                     }
                 }
@@ -169,6 +181,123 @@ impl AssetFetchPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_mesh_load_is_shared_and_released_after_the_last_entity() {
+        use crate::common::game::assets::{
+            AssetsPlugin, MeshAssetCache, components::Mesh as MeshComponent,
+        };
+
+        let (job_tx, jobs) = crossbeam_channel::bounded(2);
+        let (result_tx, results) = crossbeam_channel::bounded(2);
+        let pool = AssetFetchPool(
+            Some(std::sync::Arc::new(AssetWorkers {
+                tx: job_tx,
+                rx: std::sync::Mutex::new(results),
+            })),
+            default(),
+        );
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .add_plugins(AssetsPlugin)
+            .insert_resource(pool);
+        let raw = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                MeshComponent {
+                    asset_id: 38,
+                    normalize: false,
+                },
+            ))
+            .id();
+        let normalized = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                MeshComponent {
+                    asset_id: 38,
+                    normalize: true,
+                },
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(jobs.try_recv().unwrap().0, 38);
+        assert!(jobs.is_empty());
+        let mesh = PreparedMesh::load(b"v 0 0 0\nv 2 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        assert!(
+            result_tx
+                .try_send((38, AssetKind::Mesh, Ok(FetchedAsset::Mesh(Box::new(mesh)))))
+                .is_ok()
+        );
+
+        app.update();
+        let cache = app.world().resource::<MeshAssetCache>();
+        assert_eq!(cache.colliders.len(), 2);
+        assert_eq!(cache.dynamic_colliders.len(), 2);
+        assert!(cache.meshes.is_empty());
+        assert!(cache.materials.is_empty());
+        assert_eq!(
+            app.world().get::<Transform>(normalized).unwrap().scale,
+            Vec3::splat(0.28)
+        );
+        assert!(app.world().get::<Mesh3d>(normalized).is_none());
+
+        app.world_mut().despawn(raw);
+        app.update();
+        assert!(jobs.is_empty());
+        assert!(
+            app.world()
+                .resource::<MeshAssetCache>()
+                .meta
+                .contains_key(&38)
+        );
+        app.world_mut().despawn(normalized);
+        app.update();
+        let cache = app.world().resource::<MeshAssetCache>();
+        assert!(cache.meta.is_empty());
+        assert!(cache.colliders.is_empty());
+        assert!(cache.dynamic_colliders.is_empty());
+    }
+
+    #[test]
+    fn mesh_fetch_uses_the_studio_playtest_identity_on_the_server() {
+        use crate::common::game::assets::{
+            MeshAssetCache, PendingMeshFetches, components::Mesh, meshes::fetch_missing_meshes,
+        };
+        use crate::common::net::auth::PlaytestIdentity;
+
+        let (job_tx, jobs) = crossbeam_channel::bounded(1);
+        let (_result_tx, results) = crossbeam_channel::bounded(1);
+        let pool = AssetFetchPool(
+            Some(std::sync::Arc::new(AssetWorkers {
+                tx: job_tx,
+                rx: std::sync::Mutex::new(results),
+            })),
+            default(),
+        );
+        let mut app = App::new();
+        app.insert_resource(pool)
+            .insert_resource(PlaytestIdentity {
+                ukey: "test-playtest-key".into(),
+                ..default()
+            })
+            .init_resource::<MeshAssetCache>()
+            .init_resource::<PendingMeshFetches>()
+            .add_systems(Update, fetch_missing_meshes);
+        app.world_mut().spawn(Mesh {
+            asset_id: 38,
+            normalize: false,
+        });
+
+        app.update();
+
+        let (asset_id, kind, ukey) = jobs.try_recv().unwrap();
+        assert_eq!((asset_id, kind), (38, AssetKind::Mesh));
+        assert_eq!(ukey.as_deref(), Some("test-playtest-key"));
+    }
 
     #[test]
     fn failures_are_throttled_by_asset_and_kind() {

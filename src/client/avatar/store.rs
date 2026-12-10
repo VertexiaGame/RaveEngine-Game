@@ -1,168 +1,278 @@
-use super::image::blend_stack;
-use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use bevy::prelude::*;
+
+use super::image::{blend_layers, color_bytes, decode_image};
 use crate::client::{PlaytestState, is_playtesting};
 use crate::common::core::assets::resolve_asset_path;
-use crate::common::net::avatar::{AVATAR_MAX_ASSET_BYTES, AvatarAppearance};
+use crate::common::net::avatar::{AVATAR_MAX_ASSET_BYTES, AssetKey, ShopItem};
 
 pub(crate) const DEFAULT_FACE_PATH: &str = "content/game/character/def.png";
-
-pub(crate) const DEFAULT_FACE_KEY: &str = "local:faces:def";
-
-pub(crate) const STALL_SECS: u64 = 30;
-
 pub(crate) const MAX_PIXELS: usize = 4096 * 4096;
+const URL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Resource, Default)]
 pub struct ClientAvatarStore {
-    pub textures: HashMap<String, Handle<Image>>,
-    pub(crate) alpha_modes: HashMap<String, AlphaMode>,
-    pub meshes: HashMap<String, Handle<Mesh>>,
-    pub requested: HashSet<String>,
-    pub(crate) progress_at: HashMap<String, std::time::Instant>,
-    pub(crate) downloading: HashSet<String>,
-    pub(crate) retries: HashMap<String, (u32, std::time::Instant)>,
-    pub(crate) raw_png: HashMap<String, Vec<u8>>,
+    pub(crate) textures: HashMap<AssetKey, AvatarTexture>,
+    pub(crate) meshes: HashMap<AssetKey, Handle<Mesh>>,
+    needed: HashSet<AssetKey>,
+    transfers: HashMap<AssetKey, AssetTransfer>,
+    default_face: OnceLock<Option<Handle<Image>>>,
+    skins: HashMap<SkinKey, AssetId<Image>>,
     pub version: u64,
 }
 
+pub(crate) struct AvatarTexture {
+    pub image: Handle<Image>,
+    pub alpha_mode: AlphaMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TransferStage {
+    AwaitingUrl(Instant),
+    Downloading,
+    RetryAt(Instant),
+    Missing,
+}
+
+struct AssetTransfer {
+    stage: TransferStage,
+    failures: u32,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct SkinKey {
+    color: [u8; 3],
+    layers: [Option<AssetId<Image>>; 2],
+}
+
 impl ClientAvatarStore {
-    pub(crate) fn retry_later(&mut self, key: &str) {
-        let attempts = self
-            .retries
-            .get(key)
-            .map_or(1, |(n, _)| n.saturating_add(1));
-        let delay = std::time::Duration::from_secs((1u64 << attempts.min(6)).min(60));
-        self.retries.insert(
-            key.to_string(),
-            (attempts, std::time::Instant::now() + delay),
-        );
+    pub(super) fn set_needed(&mut self, needed: HashSet<AssetKey>) {
+        if self.needed == needed {
+            return;
+        }
+        self.meshes.retain(|key, _| needed.contains(key));
+        self.textures.retain(|key, _| needed.contains(key));
+        self.transfers.retain(|key, transfer| {
+            needed.contains(key) || transfer.stage == TransferStage::Downloading
+        });
+        self.needed = needed;
     }
 
-    pub(crate) fn can_request(&self, key: &str, now: std::time::Instant) -> bool {
-        !self.requested.contains(key)
-            && !self.downloading.contains(key)
-            && self.retries.get(key).is_none_or(|(_, until)| *until <= now)
-    }
-
-    pub(crate) fn texture_alpha_mode(&self, key: &str) -> AlphaMode {
-        self.alpha_modes
-            .get(key)
+    pub(super) fn pending_requests(&self, now: Instant, limit: usize) -> Vec<AssetKey> {
+        let active = self
+            .transfers
+            .values()
+            .filter(|transfer| {
+                matches!(
+                    transfer.stage,
+                    TransferStage::AwaitingUrl(_) | TransferStage::Downloading
+                )
+            })
+            .count();
+        self.needed
+            .iter()
             .copied()
-            .unwrap_or(AlphaMode::Opaque)
+            .filter(|key| {
+                !self.textures.contains_key(key)
+                    && !self.meshes.contains_key(key)
+                    && match self.transfer_stage(*key) {
+                        None => true,
+                        Some(TransferStage::RetryAt(until)) => now >= until,
+                        _ => false,
+                    }
+            })
+            .take(limit.saturating_sub(active))
+            .collect()
     }
-}
 
-#[derive(Component, Default)]
-pub struct AvatarVisualState {
-    pub applied: Option<AvatarAppearance>,
-    pub hats: Vec<Entity>,
-    pub tool: Option<Entity>,
-    pub version_seen: u64,
-}
-
-pub(crate) fn face_bytes(store: &mut ClientAvatarStore) -> Option<Vec<u8>> {
-    if let Some(bytes) = store.raw_png.get(DEFAULT_FACE_KEY) {
-        return Some(bytes.clone());
+    pub(super) fn transfer_stage(&self, key: AssetKey) -> Option<TransferStage> {
+        self.transfers.get(&key).map(|transfer| transfer.stage)
     }
-    let path = resolve_asset_path(DEFAULT_FACE_PATH);
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() || bytes.len() > AVATAR_MAX_ASSET_BYTES {
-        return None;
+
+    pub(super) fn set_stage(&mut self, key: AssetKey, stage: TransferStage) {
+        self.transfers
+            .entry(key)
+            .and_modify(|transfer| transfer.stage = stage)
+            .or_insert(AssetTransfer { stage, failures: 0 });
     }
-    store
-        .raw_png
-        .insert(DEFAULT_FACE_KEY.to_string(), bytes.clone());
-    Some(bytes)
-}
 
-pub(crate) fn color_hex(color: Color) -> String {
-    let c = color.to_srgba();
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        (c.red * 255.0) as u8,
-        (c.green * 255.0) as u8,
-        (c.blue * 255.0) as u8
-    )
-}
-
-pub(crate) fn cached_img(
-    store: &mut ClientAvatarStore,
-    images: &mut Assets<Image>,
-    key: String,
-    base: Color,
-    layers: &[Vec<u8>],
-) -> Option<Handle<Image>> {
-    if layers.is_empty() {
-        return None;
+    pub(super) fn retry_later(&mut self, key: AssetKey, now: Instant) {
+        if let Some(transfer) = self.transfers.get_mut(&key) {
+            transfer.failures = transfer.failures.saturating_add(1);
+            let delay = Duration::from_secs((1u64 << transfer.failures.min(6)).min(60));
+            transfer.stage = TransferStage::RetryAt(now + delay);
+        }
     }
-    if let Some(found) = store.textures.get(&key) {
-        return Some(found.clone());
+
+    pub(super) fn expire_requests(&mut self, now: Instant) {
+        let stalled: Vec<_> = self
+            .transfers
+            .iter()
+            .filter_map(|(&key, transfer)| match transfer.stage {
+                TransferStage::AwaitingUrl(since) if now.duration_since(since) >= URL_TIMEOUT => {
+                    Some(key)
+                }
+                _ => None,
+            })
+            .collect();
+        for key in stalled {
+            warn!("Avatar asset {key}: timed out waiting for URL");
+            self.retry_later(key, now);
+        }
     }
-    let refs: Vec<&[u8]> = layers.iter().map(|b| b.as_slice()).collect();
-    let img = blend_stack(base, &refs)?;
-    let handle = images.add(img);
-    store.textures.insert(key, handle.clone());
-    Some(handle)
-}
 
-pub(crate) fn layer_data(store: &ClientAvatarStore, key: Option<&str>) -> Option<Vec<u8>> {
-    store.raw_png.get(key?).cloned()
-}
+    pub(super) fn needs(&self, key: AssetKey) -> bool {
+        self.needed.contains(&key)
+    }
 
-pub(crate) fn drop_stalled(store: &mut ClientAvatarStore) {
-    let now = std::time::Instant::now();
-    let stalled: Vec<String> = store
-        .progress_at
-        .keys()
-        .filter(|key| {
-            store
-                .progress_at
-                .get(*key)
-                .is_none_or(|at| now.duration_since(*at).as_secs() >= STALL_SECS)
+    pub(super) fn finish(&mut self, key: AssetKey) {
+        self.transfers.remove(&key);
+    }
+
+    pub(crate) fn texture(&self, item: ShopItem, id: i32) -> Option<&AvatarTexture> {
+        self.textures.get(&item.texture(id)?)
+    }
+
+    pub(crate) fn accessory(&self, item: ShopItem, id: i32) -> Option<AccessoryAssets> {
+        let mesh = self.meshes.get(&item.mesh(id)?)?.clone();
+        let texture = self.texture(item, id);
+        Some(AccessoryAssets {
+            mesh,
+            texture: texture.map(|texture| texture.image.clone()),
+            alpha_mode: texture.map_or(AlphaMode::Opaque, |texture| texture.alpha_mode),
         })
-        .cloned()
-        .collect();
-    for key in stalled {
-        warn!("Avatar asset {key}: stalled, re-requesting");
-        store.requested.remove(&key);
-        store.progress_at.remove(&key);
-        store.retry_later(&key);
+    }
+
+    pub(super) fn default_face(&self, images: &mut Assets<Image>) -> Option<AssetId<Image>> {
+        self.default_face
+            .get_or_init(|| {
+                let bytes = std::fs::read(resolve_asset_path(DEFAULT_FACE_PATH)).ok()?;
+                if bytes.len() > AVATAR_MAX_ASSET_BYTES {
+                    return None;
+                }
+                Some(images.add(decode_image(&bytes)?))
+            })
+            .as_ref()
+            .map(Handle::id)
+    }
+
+    pub(super) fn skin(
+        &mut self,
+        images: &mut Assets<Image>,
+        base: Color,
+        layers: [Option<AssetId<Image>>; 2],
+    ) -> Option<Handle<Image>> {
+        let key = SkinKey {
+            color: color_bytes(base),
+            layers,
+        };
+        if let Some(handle) = self
+            .skins
+            .get(&key)
+            .and_then(|id| images.get_strong_handle(*id))
+        {
+            return Some(handle);
+        }
+        let [first, second] = layers.map(|id| id.and_then(|id| images.get(id)));
+        let image = match (first, second) {
+            (Some(first), Some(second)) => blend_layers(base, &[first, second]),
+            (Some(layer), None) | (None, Some(layer)) => blend_layers(base, &[layer]),
+            (None, None) => return None,
+        }?;
+        let handle = images.add(image);
+        self.skins.insert(key, handle.id());
+        Some(handle)
+    }
+
+    pub(super) fn prune_skins(&mut self, images: &Assets<Image>) {
+        self.skins.retain(|_, id| images.contains(*id));
     }
 }
 
-pub fn reset_on_exit(mut store: ResMut<ClientAvatarStore>, playtest: Option<Res<PlaytestState>>) {
+#[derive(PartialEq)]
+pub(crate) struct AccessoryAssets {
+    pub mesh: Handle<Mesh>,
+    texture: Option<Handle<Image>>,
+    alpha_mode: AlphaMode,
+}
+
+impl AccessoryAssets {
+    pub(crate) fn material(&self) -> StandardMaterial {
+        StandardMaterial {
+            base_color_texture: self.texture.clone(),
+            perceptual_roughness: 0.7,
+            double_sided: true,
+            alpha_mode: self.alpha_mode,
+            ..default()
+        }
+    }
+
+    pub(super) fn components(
+        &self,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> (Mesh3d, MeshMaterial3d<StandardMaterial>) {
+        (
+            Mesh3d(self.mesh.clone()),
+            MeshMaterial3d(materials.add(self.material())),
+        )
+    }
+}
+
+pub fn reset_on_exit(
+    mut commands: Commands,
+    mut store: ResMut<ClientAvatarStore>,
+    playtest: Option<Res<PlaytestState>>,
+    dropped_hats: Query<Entity, With<crate::client::hat_drop::DroppedHat>>,
+) {
     if is_playtesting(playtest) {
         return;
     }
-    if !store.requested.is_empty() || !store.progress_at.is_empty() {
-        store.requested.clear();
-        store.progress_at.clear();
+    store.set_needed(HashSet::new());
+    store.skins.clear();
+    for hat in &dropped_hats {
+        commands.entity(hat).try_despawn();
     }
-    store.retries.clear();
 }
 
 #[cfg(test)]
-mod request_tests {
+mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
-    fn request_lifecycle_avoids_duplicates_and_backs_off() {
+    fn request_lifecycle_limits_in_flight_work_and_backs_off() {
         let mut store = ClientAvatarStore::default();
-        let key = "mesh:hat:1";
-        assert!(store.can_request(key, Instant::now()));
-        store.requested.insert(key.to_string());
-        assert!(!store.can_request(key, Instant::now()));
-        store.requested.remove(key);
-        store.downloading.insert(key.to_string());
-        assert!(!store.can_request(key, Instant::now()));
-        store.downloading.remove(key);
-        store.retry_later(key);
-        assert!(!store.can_request(key, Instant::now()));
-        assert!(store.can_request(key, Instant::now() + std::time::Duration::from_secs(3)));
-        store.retry_later(key);
-        assert!(!store.can_request(key, Instant::now() + std::time::Duration::from_secs(3)));
+        let now = Instant::now();
+        let first = ShopItem::Hat.mesh(1).unwrap();
+        let second = ShopItem::Hat.texture(1).unwrap();
+        store.set_needed(HashSet::from([first, second]));
+        assert_eq!(store.pending_requests(now, 1).len(), 1);
+        store.set_stage(first, TransferStage::AwaitingUrl(now));
+        assert!(store.pending_requests(now, 1).is_empty());
+        store.expire_requests(now + URL_TIMEOUT);
+        assert_eq!(store.pending_requests(now + URL_TIMEOUT, 2), [second]);
+        assert_eq!(
+            store
+                .pending_requests(now + URL_TIMEOUT + Duration::from_secs(2), 2)
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn reequipping_keeps_a_download_in_flight_and_clears_a_missing_texture() {
+        let mut store = ClientAvatarStore::default();
+        let mesh = ShopItem::Tool.mesh(1).unwrap();
+        let texture = ShopItem::Tool.texture(1).unwrap();
+        store.set_needed(HashSet::from([mesh, texture]));
+        store.set_stage(mesh, TransferStage::Downloading);
+        store.set_stage(texture, TransferStage::Missing);
+        assert!(store.pending_requests(Instant::now(), 2).is_empty());
+        store.set_needed(HashSet::new());
+        assert!(!store.needs(mesh));
+        store.set_needed(HashSet::from([mesh, texture]));
+        assert_eq!(store.pending_requests(Instant::now(), 2), [texture]);
     }
 }

@@ -9,9 +9,10 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
         try_spawn_entity(lua)?;
         let world_ref = lua.app_data_ref::<crate::scripting::vm::server_vm::WorldRef>().unwrap();
         let world = unsafe { &mut *world_ref.0 };
+        let is_spawn = class_name == "SpawnLocation";
         let id = match class_name.as_str() {
-            "Part" => {
-                let cmd = world.spawn((
+            "Part" | "SpawnLocation" => {
+                let mut cmd = world.spawn((
                     Name::new(class_name),
                     Transform::default(),
                     Brick,
@@ -21,8 +22,22 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                     BrickMaterial::default(),
                     avian3d::prelude::RigidBody::Static,
                     avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                    lightyear::prelude::Replicate::default(),
                 ));
+                if is_spawn {
+                    use crate::common::game::bricks::components::SpawnLocation;
+                    cmd.insert((
+                        SpawnLocation::default(),
+                        avian3d::prelude::RigidBodyDisabled,
+                        Transform::IDENTITY.with_scale(SpawnLocation::SIZE_SCALE),
+                        crate::common::net::components::NetworkTransform {
+                            scale: SpawnLocation::SIZE_SCALE,
+                            ..Default::default()
+                        },
+                        BrickColor { color: Color::srgb(0.82, 0.84, 0.88) },
+                    ));
+                } else {
+                    cmd.insert(lightyear::prelude::Replicate::default());
+                }
                 cmd.id()
             }
             "Folder" => {
@@ -73,7 +88,7 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             }
             _ => {
                 return Err(mlua::Error::RuntimeError(format!(
-                    "Instance.new: unsupported class '{}' (supported: Part, Folder, ForceField, Image, Mesh, Texture, Sound)",
+                    "Instance.new: unsupported class '{}' (supported: Part, SpawnLocation, Folder, ForceField, Image, Mesh, Texture, Sound)",
                     class_name
                 )))
             }

@@ -1,7 +1,8 @@
 use crate::common::game::movement::{PlayerMovementPlan, ValidatedMove};
 use crate::common::net::components::NetworkTransform;
 use crate::common::net::messages::ResetCharacterRequest;
-use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
+use crate::common::net::player_life::PlayerLife;
+use super::spawn::{RespawnLocation, SpawnLocations};
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -81,6 +82,7 @@ pub(crate) fn handle_reset_character(
 pub(crate) fn tick_player_life(
     mut commands: Commands,
     time: Res<Time>,
+    spawn_locations: SpawnLocations,
     mut players: Query<(
         Entity,
         &mut PlayerLife,
@@ -93,6 +95,7 @@ pub(crate) fn tick_player_life(
         &mut Rotation,
         &mut LinearVelocity,
         &mut NetworkTransform,
+        Option<&RespawnLocation>,
     )>,
 ) {
     for (
@@ -107,6 +110,7 @@ pub(crate) fn tick_player_life(
         mut rotation,
         mut velocity,
         mut network,
+        preferred,
     ) in &mut players
     {
         if life.is_alive() && position.0.y < VOID_HEIGHT {
@@ -135,12 +139,13 @@ pub(crate) fn tick_player_life(
                 commands.entity(entity).insert(ColliderDisabled);
             }
             Some(at) if time.elapsed() >= at => {
-                life.respawn();
+                let spawn_position = spawn_locations.select(preferred.map(|preferred| preferred.0));
+                life.respawn(spawn_position);
                 *clock = PlayerLifeClock::default();
                 *movement = super::ServerMoveState {
                     last_move_at: Some(Instant::now()),
                     last: Some(ValidatedMove {
-                        position: PLAYER_SPAWN_POSITION,
+                        position: spawn_position,
                         velocity: Vec3::ZERO,
                         grounded: false,
                         yaw: 0.0,
@@ -150,12 +155,12 @@ pub(crate) fn tick_player_life(
                     }),
                     ..default()
                 };
-                *transform = Transform::from_translation(PLAYER_SPAWN_POSITION);
-                position.0 = PLAYER_SPAWN_POSITION;
+                *transform = Transform::from_translation(spawn_position);
+                position.0 = spawn_position;
                 rotation.0 = Quat::IDENTITY;
                 *velocity = LinearVelocity::ZERO;
                 *network = NetworkTransform {
-                    translation: PLAYER_SPAWN_POSITION,
+                    translation: spawn_position,
                     rotation: Quat::IDENTITY,
                     scale: Vec3::ONE,
                     velocity: Vec3::ZERO,
@@ -171,6 +176,7 @@ pub(crate) fn tick_player_life(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::net::player_life::PLAYER_SPAWN_POSITION;
     use crate::common::net::player_life::PlayerHealthState;
 
     fn setup() -> (App, Entity) {
@@ -278,6 +284,47 @@ mod tests {
                 .position,
             PLAYER_SPAWN_POSITION
         );
+    }
+
+    #[test]
+    fn respawn_uses_current_enabled_spawn_location() {
+        use crate::common::game::bricks::components::SpawnLocation;
+        use crate::server::player::spawn::MapSpawnLocation;
+
+        let (mut app, player) = setup();
+        let world = app.world_mut();
+        let preferred = world.spawn((
+            MapSpawnLocation,
+            SpawnLocation { enabled: false },
+            Transform::from_xyz(100.0, 4.0, 200.0),
+        )).id();
+        world.entity_mut(player).insert(RespawnLocation(preferred));
+        world.spawn((
+            SpawnLocation::default(),
+            Transform::from_xyz(9.0, 4.0, 9.0),
+        ));
+        world.spawn((
+            MapSpawnLocation,
+            SpawnLocation::default(),
+            Transform::from_xyz(20.0, 4.0, -30.0).with_scale(Vec3::splat(0.25)),
+        ));
+        world.get_mut::<PlayerLife>(player).unwrap().set_health(0.0);
+        app.update();
+        advance(&mut app, RESPAWN_DELAY);
+
+        let world = app.world();
+        let destination = world.get::<PlayerLife>(player).unwrap().spawn_position();
+        assert_eq!(destination.xz(), Vec2::new(20.0, -30.0));
+        assert!(destination.y > 4.7);
+        assert_eq!(world.get::<Position>(player).unwrap().0, destination);
+        assert_eq!(world.get::<NetworkTransform>(player).unwrap().translation, destination);
+
+        app.world_mut().get_mut::<SpawnLocation>(preferred).unwrap().enabled = true;
+        app.world_mut().get_mut::<PlayerLife>(player).unwrap().set_health(0.0);
+        app.update();
+        advance(&mut app, RESPAWN_DELAY);
+        let destination = app.world().get::<PlayerLife>(player).unwrap().spawn_position();
+        assert!((destination.x - 100.0).abs() < 1.0 && (destination.z - 200.0).abs() < 1.0);
     }
 
     #[test]

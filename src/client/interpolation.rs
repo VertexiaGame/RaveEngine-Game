@@ -3,7 +3,7 @@ use super::mode::*;
 use super::state::*;
 use crate::common::game::bricks::components::Brick;
 use crate::common::net::components::NetworkTransform;
-use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
+use crate::common::net::player_life::PlayerLife;
 use bevy::ecs::change_detection::Ref;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
@@ -87,7 +87,7 @@ pub(crate) fn interpolate_remote_transforms(
         buffer.last_seen = now;
         buffer.samples.push_back(RemoteSample {
             time: now,
-            translation: if respawned { PLAYER_SPAWN_POSITION } else { net_transform.translation },
+            translation: life.filter(|_| respawned).map_or(net_transform.translation, PlayerLife::spawn_position),
             rotation: if respawned { Quat::IDENTITY } else { net_transform.rotation },
             scale: net_transform.scale,
         });

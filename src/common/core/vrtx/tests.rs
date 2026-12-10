@@ -147,6 +147,7 @@ fn sample_state() -> VrtxFileState {
         )),
         bricks: vec![
             VrtxBrick {
+                spawn_location: None,
                 name: "Baseplate".to_string(),
                 transform: Transform::from_xyz(0.0, -0.14, 0.0)
                     .with_scale(Vec3::new(25.0, 1.0, 50.0)),
@@ -162,6 +163,7 @@ fn sample_state() -> VrtxFileState {
                 material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
             },
             VrtxBrick {
+                spawn_location: None,
                 name: "Ball".to_string(),
                 transform: Transform::from_xyz(1.0, 2.0, 3.0)
                     .with_rotation(Quat::from_rotation_y(1.25)),
@@ -315,6 +317,23 @@ fn bricks_round_trip_preserves_all_properties() {
         b1.material,
         crate::common::game::bricks::components::BrickMaterial::Metal
     );
+}
+
+#[test]
+fn spawn_location_round_trip_preserves_settings_and_legacy_bricks() {
+    use crate::common::game::bricks::components::SpawnLocation;
+    let mut state = sample_state();
+    let spawn = SpawnLocation { enabled: false };
+    state.bricks[0].spawn_location = Some(spawn);
+    let loaded = round_trip(&state);
+    assert_eq!(loaded.bricks[0].spawn_location, Some(spawn));
+    assert_eq!(loaded.bricks[1].spawn_location, None);
+
+    state.version = 16;
+    state.bricks[0].spawn_location = None;
+    let legacy = round_trip(&state);
+    assert!(legacy.bricks.iter().all(|brick| brick.spawn_location.is_none()));
+    assert_eq!(legacy.bricks[1].shape, state.bricks[1].shape);
 }
 
 #[test]

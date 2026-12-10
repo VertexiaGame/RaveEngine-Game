@@ -1,27 +1,27 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
-use crate::common::net::avatar::asset_url;
+use crate::common::net::avatar::parse_key;
+use crate::common::net::messages::{AvatarAssetRequest, AvatarAssetUrl, GameChannel};
 
 pub fn handle_requests(
-    mut clients: Query<(
-        Entity,
-        &RemoteId,
-        &mut MessageReceiver<crate::common::net::messages::AvatarAssetRequest>,
-        &mut MessageSender<crate::common::net::messages::AvatarAssetUrl>,
-    )>,
+    mut clients: Query<
+        (
+            &mut MessageReceiver<AvatarAssetRequest>,
+            &mut MessageSender<AvatarAssetUrl>,
+        ),
+        With<RemoteId>,
+    >,
 ) {
-    for (_, _remote_id, mut inbox, mut sender) in clients.iter_mut() {
+    for (mut inbox, mut sender) in &mut clients {
         for req in inbox.receive() {
-            let Some(resolved) = asset_url(req.key.trim()) else {
+            let Some(key) = parse_key(&req.key) else {
                 continue;
             };
-            let _ = sender.send::<crate::common::net::messages::GameChannel>(
-                crate::common::net::messages::AvatarAssetUrl {
-                    key: resolved.key,
-                    url: resolved.url,
-                },
-            );
+            sender.send::<GameChannel>(AvatarAssetUrl {
+                key: key.to_string(),
+                url: key.url(),
+            });
         }
     }
 }

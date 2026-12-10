@@ -221,7 +221,17 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
         crate::common::game::bricks::components::BrickMaterial::SmoothPlastic
     };
 
+    let spawn_location = if version >= 17 && read_u8(r)? != 0 {
+        let enabled = read_u8(r)? != 0;
+        // VRTX 17 reserved these bytes for earlier spawn settings.
+        r.read_exact(&mut [0; 8])?;
+        Some(crate::common::game::bricks::components::SpawnLocation { enabled })
+    } else {
+        None
+    };
+
     Ok(VrtxBrick {
+        spawn_location,
         name,
         transform,
         shape,

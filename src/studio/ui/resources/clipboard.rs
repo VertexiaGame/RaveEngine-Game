@@ -1,10 +1,12 @@
 use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct CopiedEntityBuffer {
+    pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
     pub transform: Option<Transform>,
     pub mesh: Option<Mesh3d>,
     pub mesh_asset: Option<crate::common::game::assets::components::Mesh>,
     pub sound_asset: Option<crate::common::game::assets::components::Sound>,
+    pub texture_children: Vec<crate::common::game::bricks::data::TextureChildData>,
     pub texture: Option<crate::common::game::assets::components::Texture>,
     pub material: Option<
         MeshMaterial3d<
