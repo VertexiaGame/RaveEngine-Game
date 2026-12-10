@@ -45,7 +45,57 @@ pub fn add_box_uvs(mesh: &mut Mesh, scale: Vec3) {
 }
 
 pub fn sphere_brick_mesh() -> Mesh {
-    let mut mesh: Mesh = Sphere::new(1.0 * 0.28).into();
+    sphere_mesh_for_scale(Vec3::ONE)
+}
+
+fn sphere_mesh_for_scale(scale: Vec3) -> Mesh {
+    const SEGMENTS: u32 = 16;
+    const RADIUS: f32 = 0.28;
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut surface_uvs = Vec::new();
+    let mut stud_uvs = Vec::new();
+    let mut indices = Vec::new();
+
+    for (axis, tangent) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
+        for normal in [axis, -axis] {
+            let bitangent = normal.cross(tangent);
+            let arc = std::f32::consts::FRAC_PI_2 * RADIUS;
+            let span = |axis: Vec3| {
+                let center_radius = (scale * normal).length();
+                let edge_radius = (scale * axis).length();
+                arc * (center_radius.hypot(edge_radius) / std::f32::consts::SQRT_2)
+            };
+            let size = Vec2::new(span(tangent), span(bitangent));
+            let stud_count = (size / 0.28).round().max(Vec2::ONE);
+            let first = positions.len() as u32;
+            for y in 0..=SEGMENTS {
+                for x in 0..=SEGMENTS {
+                    let uv = Vec2::new(x as f32, y as f32) / SEGMENTS as f32;
+                    let angles = (uv - Vec2::splat(0.5)) * std::f32::consts::FRAC_PI_2;
+                    let direction =
+                        (normal + tangent * angles.x.tan() + bitangent * angles.y.tan())
+                            .normalize();
+                    positions.push((direction * RADIUS).to_array());
+                    normals.push(direction.to_array());
+                    surface_uvs.push((uv * size / BRICK_UV_WORLD_SIZE).to_array());
+                    stud_uvs.push((uv * stud_count).to_array());
+                    if x < SEGMENTS && y < SEGMENTS {
+                        let a = first + y * (SEGMENTS + 1) + x;
+                        let b = a + SEGMENTS + 1;
+                        indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, surface_uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, stud_uvs);
+    mesh.insert_indices(Indices::U32(indices));
     let _ = mesh.generate_tangents();
     mesh
 }
@@ -198,6 +248,10 @@ pub(crate) fn push_flat_tri(
 }
 
 pub fn wedge_brick_mesh() -> Mesh {
+    wedge_mesh_for_scale(Vec3::ONE)
+}
+
+fn wedge_mesh_for_scale(scale: Vec3) -> Mesh {
     let hx = BLOCK_HALF_EXTENTS[0];
     let hy = BLOCK_HALF_EXTENTS[1];
     let hz = BLOCK_HALF_EXTENTS[2];
@@ -262,11 +316,15 @@ pub fn wedge_brick_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_indices(Indices::U32(indices));
-    add_box_uvs(&mut mesh, Vec3::ONE);
+    add_planar_face_uvs(&mut mesh, scale);
     mesh
 }
 
 pub fn corner_wedge_brick_mesh() -> Mesh {
+    corner_wedge_mesh_for_scale(Vec3::ONE)
+}
+
+fn corner_wedge_mesh_for_scale(scale: Vec3) -> Mesh {
     let hx = BLOCK_HALF_EXTENTS[0];
     let hy = BLOCK_HALF_EXTENTS[1];
     let hz = BLOCK_HALF_EXTENTS[2];
@@ -315,8 +373,38 @@ pub fn corner_wedge_brick_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_indices(Indices::U32(indices));
-    add_box_uvs(&mut mesh, Vec3::ONE);
+    add_planar_face_uvs(&mut mesh, scale);
     mesh
+}
+
+fn add_planar_face_uvs(mesh: &mut Mesh, scale: Vec3) {
+    use bevy::render::mesh::VertexAttributeValues::Float32x3;
+
+    let (Some(Float32x3(positions)), Some(Float32x3(normals))) = (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+    ) else {
+        return;
+    };
+    let uvs = positions
+        .iter()
+        .zip(normals)
+        .map(|(&position, &normal)| {
+            let position = Vec3::from_array(position) * scale;
+            let normal = (Vec3::from_array(normal) / scale).normalize();
+            let axis = if normal.x.abs() > normal.z.abs() {
+                Vec3::Z
+            } else {
+                Vec3::X
+            };
+            let tangent = (axis - normal * axis.dot(normal)).normalize();
+            let bitangent = tangent.cross(normal);
+            (Vec2::new(position.dot(tangent), position.dot(bitangent)) / BRICK_UV_WORLD_SIZE)
+                .to_array()
+        })
+        .collect::<Vec<_>>();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    let _ = mesh.generate_tangents();
 }
 
 pub fn sanitize_brick_scale(scale: Vec3) -> Vec3 {
@@ -497,18 +585,36 @@ pub fn block_brick_mesh(scale: Vec3) -> Mesh {
     mesh
 }
 
-pub fn block_mesh_for_scale(
+pub fn brick_mesh_for_scale(
     cache: &mut BrickMaterialCache,
     meshes: &mut Assets<Mesh>,
+    shape: components::BrickShape,
     scale: Vec3,
 ) -> Handle<Mesh> {
-    let key = brick_scale_key(scale);
-    if let Some(existing) = cache.block_meshes.get(&key) {
-        existing.clone()
+    use components::BrickShape;
+
+    let key = (shape, brick_mesh_scale_key(shape, scale));
+    cache
+        .brick_meshes
+        .entry(key)
+        .or_insert_with(|| {
+            let scale = sanitize_brick_scale(scale);
+            meshes.add(match shape {
+                BrickShape::Block => block_brick_mesh(scale),
+                BrickShape::Sphere => sphere_mesh_for_scale(scale),
+                BrickShape::Wedge => wedge_mesh_for_scale(scale),
+                BrickShape::CornerWedge => corner_wedge_mesh_for_scale(scale),
+                BrickShape::Cylinder => cylinder_brick_mesh(),
+            })
+        })
+        .clone()
+}
+
+pub fn brick_mesh_scale_key(shape: components::BrickShape, scale: Vec3) -> [u32; 3] {
+    if shape == components::BrickShape::Cylinder {
+        [0; 3]
     } else {
-        let mesh = meshes.add(block_brick_mesh(scale));
-        cache.block_meshes.insert(key, mesh.clone());
-        mesh
+        brick_scale_key(scale)
     }
 }
 
@@ -532,47 +638,16 @@ pub fn update_brick_meshes_on_shape_change(
 ) {
     for (entity, brick_shape_comp, transform, mesh_key) in &bricks {
         let shape = brick_shape_comp.shape;
-        if mesh_key.is_some_and(|key| {
-            key.shape == shape
-                && (shape != components::BrickShape::Block
-                    || key.scale_key == brick_scale_key(transform.scale))
-        }) {
+        let scale_key = brick_mesh_scale_key(shape, transform.scale);
+        if mesh_key.is_some_and(|key| key.shape == shape && key.scale_key == scale_key) {
             continue;
         }
-        let mesh_handle = match shape {
-            components::BrickShape::Block => {
-                block_mesh_for_scale(&mut cache, &mut meshes, transform.scale)
-            }
-            components::BrickShape::Sphere => {
-                if cache.sphere_mesh.is_none() {
-                    cache.sphere_mesh = Some(meshes.add(sphere_brick_mesh()));
-                }
-                cache.sphere_mesh.clone().unwrap()
-            }
-            components::BrickShape::Cylinder => {
-                if cache.cylinder_mesh.is_none() {
-                    cache.cylinder_mesh = Some(meshes.add(cylinder_brick_mesh()));
-                }
-                cache.cylinder_mesh.clone().unwrap()
-            }
-            components::BrickShape::Wedge => {
-                if cache.wedge_mesh.is_none() {
-                    cache.wedge_mesh = Some(meshes.add(wedge_brick_mesh()));
-                }
-                cache.wedge_mesh.clone().unwrap()
-            }
-            components::BrickShape::CornerWedge => {
-                if cache.corner_wedge_mesh.is_none() {
-                    cache.corner_wedge_mesh = Some(meshes.add(corner_wedge_brick_mesh()));
-                }
-                cache.corner_wedge_mesh.clone().unwrap()
-            }
-        };
+        let mesh_handle = brick_mesh_for_scale(&mut cache, &mut meshes, shape, transform.scale);
         commands.entity(entity).insert((
             Mesh3d(mesh_handle),
             components::BrickMeshKey {
                 shape,
-                scale_key: brick_scale_key(transform.scale),
+                scale_key,
             },
         ));
     }

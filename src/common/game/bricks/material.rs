@@ -17,11 +17,7 @@ pub struct BrickMaterialCache {
         (components::BrickMaterial, [u8; 4]),
         Handle<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>,
     >,
-    pub block_meshes: std::collections::HashMap<[u32; 3], Handle<Mesh>>,
-    pub sphere_mesh: Option<Handle<Mesh>>,
-    pub cylinder_mesh: Option<Handle<Mesh>>,
-    pub wedge_mesh: Option<Handle<Mesh>>,
-    pub corner_wedge_mesh: Option<Handle<Mesh>>,
+    pub brick_meshes: std::collections::HashMap<(components::BrickShape, [u32; 3]), Handle<Mesh>>,
 }
 
 pub struct SurfaceMaps {
@@ -160,12 +156,9 @@ pub fn simple_studs_by_env() -> bool {
 }
 
 pub fn studs_style_for_shape(shape: components::BrickShape) -> u8 {
-    if simple_studs_by_env() {
-        return 0;
-    }
     match shape {
         components::BrickShape::Sphere => 1,
-        components::BrickShape::Cylinder => 2,
+        components::BrickShape::Cylinder if !simple_studs_by_env() => 2,
         _ => 0,
     }
 }

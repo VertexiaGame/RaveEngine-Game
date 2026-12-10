@@ -30,6 +30,17 @@ pub struct MeshAssetCache {
     pub dynamic_colliders: HashMap<(u32, bool), Collider>,
 }
 
+impl MeshAssetCache {
+    pub(crate) fn for_playtest_server(&self) -> Self {
+        Self {
+            meta: self.meta.clone(),
+            colliders: self.colliders.clone(),
+            dynamic_colliders: self.dynamic_colliders.clone(),
+            ..default()
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MeshAssetMeta {
     pub size_studs: Vec3,

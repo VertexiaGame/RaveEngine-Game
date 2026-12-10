@@ -76,6 +76,8 @@ pub struct UiResources<'w, 's> {
     pub workspace_studs: ResMut<'w, crate::common::game::bricks::WorkspaceShowStuds>,
     pub show_audio: ResMut<'w, crate::studio::sound_icons::StudioShowAudio>,
     pub asset_status: Res<'w, crate::common::game::assets::status::AssetStatusCache>,
+    pub mesh_cache: Res<'w, crate::common::game::assets::MeshAssetCache>,
+    pub physics_backups: Query<'w, 's, &'static crate::common::game::physics::TransformBackup>,
     pub explorer_cache: Local<'s, panels::explorer::ExplorerRowCache>,
     pub explorer_expanded: Local<'s, std::collections::HashSet<Entity>>,
 }
@@ -418,6 +420,7 @@ pub fn studio_ui(
                                     named_entities.insert(name, new_entity);
                                 }
 
+                                ui_state.playtest_backup.restore_meshes(&mut ui_res.commands, &mut named_entities);
                                 for image_data in ui_state.playtest_backup.images.drain(..) {
                                     let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
                                     let cmd = ui_res.commands.spawn((
@@ -438,34 +441,6 @@ pub fn studio_ui(
                                     }
                                 }
 
-                                for mesh_data in ui_state.playtest_backup.meshes.drain(..) {
-                                    let cmd = ui_res.commands.spawn((
-                                        mesh_data.transform,
-                                        Name::new(mesh_data.name.clone()),
-                                        crate::common::game::assets::components::Mesh {
-                                            asset_id: mesh_data.asset_id,
-                                            normalize: mesh_data.normalize,
-                                        },
-                                        crate::common::game::bricks::components::BrickPhysics {
-                                            enabled: mesh_data.physics_enabled,
-                                            bounciness: mesh_data.bounciness,
-                                            player_can_collide: mesh_data.player_can_collide,
-                                            friction: mesh_data.friction,
-                                            gravity_scale: mesh_data.gravity_scale,
-                                            mass: mesh_data.mass,
-                                        },
-                                        avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                                        Pickable::default(),
-                                        Visibility::Visible,
-                                    ));
-                                    let new_mesh_entity = cmd.id();
-                                    named_entities.insert(mesh_data.name, new_mesh_entity);
-                                    if let Some(ref p_name) = mesh_data.parent_name {
-                                        if let Some(&parent_entity) = named_entities.get(p_name) {
-                                            ui_res.commands.entity(parent_entity).add_child(new_mesh_entity);
-                                        }
-                                    }
-                                }
 
                                 for script_data in ui_state.playtest_backup.scripts.drain(..) {
                                     let mut cmd = ui_res.commands.spawn(Name::new(script_data.name));
@@ -553,7 +528,7 @@ pub fn studio_ui(
                                 }
 
                                 for (entity, _, _, _, _, _, _, _, _, _, _, _) in queries.entities_query.iter() {
-                                    ui_res.commands.entity(entity).remove::<(
+                                    ui_res.commands.entity(entity).try_remove::<(
                                         avian3d::prelude::RigidBody,
                                         avian3d::prelude::Collider,
                                         crate::common::game::physics::TransformBackup,
@@ -647,6 +622,8 @@ pub fn studio_ui(
             &ui_res.brick_colors,
             &queries.brick_materials,
             &queries.mesh_asset_query,
+            &ui_res.mesh_cache,
+            &ui_res.physics_backups,
             &mut ui_res.workspace_studs,
             &mut ui_res.show_audio,
             &queries.image_entities_query,

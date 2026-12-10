@@ -115,6 +115,8 @@ struct VertexOutput {
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) instance_index: u32,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
 }
 struct FragmentOutput {
     @location(0) color: vec4<f32>,
@@ -174,7 +176,12 @@ fn deferred_output(in: VertexOutput, input: PbrInput) -> FragmentOutput {
         .replace("prepass_io::", "")
         .replace("pbr_deferred_functions::", "");
 
-    for enabled in [&["PREPASS_PIPELINE"][..], &[][..]] {
+    for enabled in [
+        &["PREPASS_PIPELINE"][..],
+        &[][..],
+        &["PREPASS_PIPELINE", "VERTEX_UVS_B", "VERTEX_TANGENTS"][..],
+        &["VERTEX_UVS_B", "VERTEX_TANGENTS"][..],
+    ] {
         let preprocessed = preprocess(&merged, enabled);
         let module = parse_str(&preprocessed).expect("WGSL parse failed");
         Validator::new(ValidationFlags::all(), Capabilities::all())

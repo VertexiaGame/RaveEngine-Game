@@ -21,19 +21,13 @@ pub(crate) fn update_studio_playtest_physics(
     playtest_physics: &mut StudioPlaytestPhysicsState,
 ) {
     if active {
-        if playtest_physics.previous.is_none() {
-            playtest_physics.previous = Some((*state, time_physics.is_paused()));
-        }
         *state = PhysicsSimulationState::Running;
         time_physics.unpause();
-    } else if let Some((previous_state, was_paused)) = playtest_physics.previous.take() {
-        *state = previous_state;
-        if was_paused {
-            time_physics.pause();
-        } else {
-            time_physics.unpause();
-        }
+    } else if playtest_physics.active {
+        *state = PhysicsSimulationState::Stopped;
+        time_physics.pause();
     }
+    playtest_physics.active = active;
 }
 
 pub(crate) fn sync_studio_playtest_physics(

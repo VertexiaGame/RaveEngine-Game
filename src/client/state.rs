@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use crate::common::game::physics::PhysicsSimulationState;
 
 #[derive(Resource, Default)]
 pub struct PlaytestState {
@@ -8,7 +7,7 @@ pub struct PlaytestState {
 
 #[derive(Resource, Default)]
 pub(crate) struct StudioPlaytestPhysicsState {
-    pub(crate) previous: Option<(PhysicsSimulationState, bool)>,
+    pub(crate) active: bool,
 }
 
 #[derive(Resource)]

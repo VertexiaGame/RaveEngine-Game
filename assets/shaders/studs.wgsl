@@ -84,6 +84,35 @@ fn apply_stud_detail(
     fade: f32,
 ) -> pbr_types::PbrInput {
     var pbr_input = input;
+    if (stud_style.x == 1.0) {
+#ifdef VERTEX_UVS_B
+#ifdef VERTEX_TANGENTS
+        let normal = normalize(in.world_normal);
+        let tangent = normalize(in.world_tangent.xyz);
+        let bitangent = in.world_tangent.w * cross(normal, tangent);
+        let view_dir = normalize(view.world_position.xyz - in.world_position.xyz);
+        let parallax_dir = vec2<f32>(dot(view_dir, tangent), dot(view_dir, bitangent))
+            / max(dot(view_dir, normal), 0.1);
+        let detail = fade * fade;
+        let num_layers = max(2u, u32(6.0 * detail + 0.5));
+        let height_lod = log2(max((dist / 0.28) * 0.05, 0.00001));
+        let stud = stud_plane_uv(
+            in.uv_b, parallax_dir, false, fade, detail, height_lod, num_layers, 1.0 / f32(num_layers)
+        );
+        let raw_normal = textureSample(stud_texture, stud_texture_sampler, stud.uv).rgb * 2.0 - 1.0;
+        let slope = tangent * raw_normal.x + bitangent * raw_normal.y;
+        pbr_input.N = normalize(pbr_input.N + slope * (0.55 * fade));
+        let ambient = textureSample(stud_ambient_texture, stud_ambient_texture_sampler, stud.uv).g;
+        let mask = smoothstep(0.12, 0.45, stud.height) * fade;
+        pbr_input.material.base_color = vec4<f32>(
+            pbr_input.material.base_color.rgb * mix(1.0, ambient, mask * 0.35),
+            pbr_input.material.base_color.a
+        );
+#endif
+#endif
+        return pbr_input;
+    }
+
     let model = mesh_functions::get_world_from_local(in.instance_index);
 
     let scale = vec3<f32>(
@@ -98,7 +127,7 @@ fn apply_stud_detail(
 
     let rot_t = transpose(mat3x3<f32>(r0, r1, r2));
     let local_normal = rot_t * in.world_normal;
-    let triplanar = stud_style.x > 0.5;
+    let triplanar = stud_style.x > 1.5;
     if (!(triplanar || local_normal.y > 0.85 || local_normal.y < -0.85)) {
         return pbr_input;
     }

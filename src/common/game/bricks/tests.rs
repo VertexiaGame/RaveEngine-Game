@@ -706,6 +706,54 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
     }
 
     #[test]
+    fn resized_wedge_uvs_measure_distance_along_each_face() {
+        let mut cache = BrickMaterialCache::default();
+        let mut meshes = Assets::<Mesh>::default();
+        let scale = Vec3::new(4.0, 3.0, 7.0);
+        for shape in [components::BrickShape::Wedge, components::BrickShape::CornerWedge] {
+            let handle = brick_mesh_for_scale(&mut cache, &mut meshes, shape, scale);
+            let mesh = meshes.get(&handle).unwrap();
+            let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                panic!("expected mesh positions");
+            };
+            let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+                panic!("expected surface UVs");
+            };
+            let indices = mesh.indices().unwrap().iter().collect::<Vec<_>>();
+            for triangle in indices.chunks_exact(3) {
+                for (&a, &b) in triangle.iter().zip(triangle.iter().cycle().skip(1)) {
+                    let edge = (Vec3::from(positions[b]) - Vec3::from(positions[a])) * scale;
+                    let uv_edge = Vec2::from(uvs[b]) - Vec2::from(uvs[a]);
+                    assert!((edge.length() - uv_edge.length() * BRICK_UV_WORLD_SIZE).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sphere_uvs_tile_equally_on_all_faces_as_it_resizes() {
+        let mut cache = BrickMaterialCache::default();
+        let mut meshes = Assets::<Mesh>::default();
+        for scale in [1.0, 8.0] {
+            let handle = brick_mesh_for_scale(&mut cache, &mut meshes, components::BrickShape::Sphere, Vec3::splat(scale));
+            let mesh = meshes.get(&handle).unwrap();
+            let Some(VertexAttributeValues::Float32x2(surface)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+                panic!("expected surface UVs");
+            };
+            let Some(VertexAttributeValues::Float32x2(studs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else {
+                panic!("expected stud UVs");
+            };
+            let arc = std::f32::consts::FRAC_PI_2 * 0.28 * scale;
+            for (surface, studs) in surface.chunks_exact(surface.len() / 6).zip(studs.chunks_exact(studs.len() / 6)) {
+                assert_eq!(surface[0], [0.0; 2]);
+                assert_eq!(studs[0], [0.0; 2]);
+                assert!(Vec2::from(*surface.last().unwrap()).abs_diff_eq(Vec2::splat(arc / BRICK_UV_WORLD_SIZE), 1e-5));
+                assert_eq!(*studs.last().unwrap(), [(arc / 0.28).round(); 2]);
+            }
+        }
+    }
+
+    #[test]
     fn metal_merge_packs_occlusion_roughness_metallic_channels() {
         use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
         let mut app = App::new();

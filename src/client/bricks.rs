@@ -47,40 +47,8 @@ pub(crate) fn on_brick_added(
         Vec3::ONE
     };
 
-    let mesh_handle = match shape {
-        crate::common::game::bricks::components::BrickShape::Block => {
-            crate::common::game::bricks::block_mesh_for_scale(&mut cache, &mut meshes, scale)
-        }
-        crate::common::game::bricks::components::BrickShape::Sphere => {
-            if cache.sphere_mesh.is_none() {
-                cache.sphere_mesh = Some(meshes.add(crate::common::game::bricks::sphere_brick_mesh()));
-            }
-            cache.sphere_mesh.clone().unwrap()
-        }
-        crate::common::game::bricks::components::BrickShape::Cylinder => {
-            if cache.cylinder_mesh.is_none() {
-                cache.cylinder_mesh = Some(
-                    meshes.add(crate::common::game::bricks::cylinder_brick_mesh()),
-                );
-            }
-            cache.cylinder_mesh.clone().unwrap()
-        }
-        crate::common::game::bricks::components::BrickShape::Wedge => {
-            if cache.wedge_mesh.is_none() {
-                cache.wedge_mesh =
-                    Some(meshes.add(crate::common::game::bricks::wedge_brick_mesh()));
-            }
-            cache.wedge_mesh.clone().unwrap()
-        }
-        crate::common::game::bricks::components::BrickShape::CornerWedge => {
-            if cache.corner_wedge_mesh.is_none() {
-                cache.corner_wedge_mesh = Some(
-                    meshes.add(crate::common::game::bricks::corner_wedge_brick_mesh()),
-                );
-            }
-            cache.corner_wedge_mesh.clone().unwrap()
-        }
-    };
+    let mesh_handle =
+        crate::common::game::bricks::brick_mesh_for_scale(&mut cache, &mut meshes, shape, scale);
 
     let base_color = if let Ok(brick_color) = color_query.get(entity) {
         brick_color.color
@@ -104,7 +72,7 @@ pub(crate) fn on_brick_added(
         .entity(entity)
         .insert(crate::common::game::bricks::components::BrickMeshKey {
             shape,
-            scale_key: crate::common::game::bricks::brick_scale_key(scale),
+            scale_key: crate::common::game::bricks::brick_mesh_scale_key(shape, scale),
         });
     crate::common::game::bricks::swap_brick_material(
         &mut commands,

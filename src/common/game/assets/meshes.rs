@@ -115,6 +115,9 @@ pub(crate) fn fetch_missing_meshes(
 #[derive(Component)]
 pub(crate) struct AppliedMesh(super::components::Mesh);
 
+#[derive(Component)]
+pub(crate) struct PreserveMeshTransform(pub super::components::Mesh);
+
 pub(crate) fn apply_cached_meshes(
     mut commands: Commands,
     cache: Res<MeshAssetCache>,
@@ -124,13 +127,14 @@ pub(crate) fn apply_cached_meshes(
             Option<&super::components::Mesh>,
             Option<&AppliedMesh>,
             Option<&Mesh3d>,
+            Option<&PreserveMeshTransform>,
             Has<Brick>,
         ),
         Or<(With<super::components::Mesh>, With<AppliedMesh>)>,
     >,
     mut transforms: Query<&mut Transform>,
 ) {
-    for (entity, mesh_comp, applied, existing, is_brick) in &meshes {
+    for (entity, mesh_comp, applied, existing, preserve_transform, is_brick) in &meshes {
         let Some((mesh_comp, meta)) =
             mesh_comp.and_then(|mesh| Some((mesh, cache.meta.get(&mesh.asset_id)?)))
         else {
@@ -161,7 +165,12 @@ pub(crate) fn apply_cached_meshes(
         }
         if applied.is_none_or(|current| current.0 != *mesh_comp) {
             commands.entity(entity).insert(AppliedMesh(*mesh_comp));
-            apply_mesh_natural_transform(entity, mesh_comp.normalize, meta, &mut transforms);
+            if preserve_transform.is_none_or(|saved| saved.0 != *mesh_comp) {
+                apply_mesh_natural_transform(entity, mesh_comp.normalize, meta, &mut transforms);
+            }
+            if preserve_transform.is_some() {
+                commands.entity(entity).remove::<PreserveMeshTransform>();
+            }
         }
     }
 }
@@ -172,11 +181,15 @@ pub(crate) fn unload_unused_meshes(
     bricks: Query<(), With<Brick>>,
     mut cache: ResMut<MeshAssetCache>,
     mut texture_cache: ResMut<MeshTextureCache>,
+    playtest_backup: Option<Res<crate::studio::ui::resources::PlaytestBackup>>,
     mut active_meshes: Local<HashSet<u32>>,
     mut active_sidecars: Local<HashSet<u32>>,
 ) {
     active_meshes.clear();
     active_meshes.extend(meshes.iter().map(|mesh| mesh.asset_id));
+    if let Some(backup) = playtest_backup {
+        active_meshes.extend(backup.meshes.iter().map(|mesh| mesh.data.asset_id));
+    }
     active_sidecars.clear();
     active_sidecars.extend(textures.iter().filter_map(|(texture, parent)| {
         (!texture.is_decal && (meshes.contains(parent.parent()) || bricks.contains(parent.parent())))

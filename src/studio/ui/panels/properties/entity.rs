@@ -1,7 +1,7 @@
 use super::helpers::*;
 use crate::common::game::bricks::components::Brick;
 use crate::common::game::bricks::components::{BrickMaterial, SpawnLocation};
-use avian3d::prelude::{CollisionLayers, Friction, GravityScale, Mass, Restitution, RigidBody};
+use avian3d::prelude::{CollisionLayers, Friction, GravityScale, Mass, Restitution};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -950,15 +950,7 @@ pub fn draw_properties(
                                 } else {
                                     CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD)
                                 };
-                                commands.entity(entity).insert((
-                                    mesh_phys.clone(),
-                                    Friction::new(mesh_phys.friction),
-                                    Restitution::new(mesh_phys.bounciness),
-                                    GravityScale(mesh_phys.gravity_scale),
-                                    Mass(mesh_phys.mass),
-                                    if mesh_phys.enabled { RigidBody::Dynamic } else { RigidBody::Static },
-                                    layers,
-                                ));
+                                commands.entity(entity).insert(layers);
                             }
                         });
                 });

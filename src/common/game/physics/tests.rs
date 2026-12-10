@@ -413,6 +413,46 @@ fn launched_mesh_clone_collides_with_a_brick_floor() {
 }
 
 #[test]
+fn playtest_mesh_falls_from_the_initial_pose_without_an_editor_play_action() {
+    let mesh = MeshComponent {
+        asset_id: 38,
+        normalize: false,
+    };
+    let mut editor_cache = MeshAssetCache::default();
+    editor_cache
+        .dynamic_colliders
+        .insert((mesh.asset_id, mesh.normalize), Collider::cuboid(1.0, 1.0, 1.0));
+
+    let mut app = server_physics_test_app();
+    app.insert_resource(editor_cache.for_playtest_server());
+    let initial_pose = Transform::from_xyz(0.0, 10.0, 0.0);
+    let entity = app
+        .world_mut()
+        .spawn((
+            mesh,
+            BrickPhysics {
+                enabled: true,
+                ..default()
+            },
+            initial_pose,
+        ))
+        .id();
+
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().get::<RigidBody>(entity),
+        Some(&RigidBody::Dynamic)
+    );
+    assert!(app.world().get::<Transform>(entity).unwrap().translation.y < initial_pose.translation.y);
+    assert_eq!(
+        app.world().get::<TransformBackup>(entity).unwrap().0,
+        initial_pose
+    );
+}
+
+#[test]
 fn planar_mesh_dynamic_collider_keeps_its_local_offset() {
     use crate::common::game::assets::{meshdata::LoadedMeshData, meshes::build_mesh_colliders};
 

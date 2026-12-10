@@ -123,6 +123,8 @@ pub fn draw_top_bar(
     brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
     brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
+    mesh_cache: &crate::common::game::assets::MeshAssetCache,
+    physics_backups: &Query<&crate::common::game::physics::TransformBackup>,
     workspace_studs: &mut ResMut<crate::common::game::bricks::WorkspaceShowStuds>,
     show_audio: &mut ResMut<crate::studio::sound_icons::StudioShowAudio>,
     images_query: &Query<
@@ -1042,10 +1044,13 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
+                                    if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
+                                        if let Ok(backup) = physics_backups.get(entity) {
+                                            data.transform = backup.0;
+                                        }
                                         backup_bricks.push(data);
                                     }
-                                    commands.entity(entity).despawn();
+                                    commands.entity(entity).try_despawn();
                                 }
                             }
                             playtest_backup.bricks = backup_bricks;
@@ -1059,7 +1064,7 @@ pub fn draw_top_bar(
                                     let mut parent_name = None;
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) = explorer_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
                                     backup_scripts.push(crate::common::core::vrtx::VrtxScript { name: _name.to_string(), script_type, code, parent_name, enabled });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.scripts = backup_scripts;
@@ -1070,7 +1075,7 @@ pub fn draw_top_bar(
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _)) = images_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
                                     let transform = entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t).unwrap_or_default();
                                     backup_images.push(crate::common::core::vrtx::VrtxImage { name: _name.to_string(), asset_id: image.asset_id, face: image.face.as_ref().map(|f| f.as_str().to_string()), parent_name, transform });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.images = backup_images;
@@ -1079,10 +1084,14 @@ pub fn draw_top_bar(
                                 if let Some(mesh) = mesh_opt {
                                     let mut parent_name = None;
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) = explorer_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
-                                    let transform = entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t).unwrap_or_default();
+                                    let transform = physics_backups.get(_entity).map(|backup| backup.0).or_else(|_| entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t)).unwrap_or_default();
                                     let (physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass) = entities_query.get(_entity).map(|(_, _, _, _, _, _, _, _, _, _, _, phys_opt)| { if let Some(phys) = phys_opt { (phys.enabled, phys.bounciness, phys.player_can_collide, phys.friction, phys.gravity_scale, phys.mass) } else { (true, 0.3, true, 0.3, 1.0, 1.0) } }).unwrap_or((true, 0.3, true, 0.3, 1.0, 1.0));
-                                    backup_meshes.push(crate::common::core::vrtx::VrtxMesh { name: _name.to_string(), asset_id: mesh.asset_id, normalize: mesh.normalize, parent_name, transform, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass });
-                                    commands.entity(_entity).despawn();
+                                    backup_meshes.push(crate::studio::ui::resources::PlaytestMesh {
+                                        entity: _entity,
+                                        parent: child_of_opt.map(ChildOf::parent),
+                                        data: crate::common::core::vrtx::VrtxMesh { name: _name.to_string(), asset_id: mesh.asset_id, normalize: mesh.normalize, parent_name, transform, physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass },
+                                    });
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.meshes = backup_meshes;
@@ -1092,7 +1101,7 @@ pub fn draw_top_bar(
                                     let mut parent_name = None;
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) = explorer_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
                                     backup_textures.push(crate::common::core::vrtx::VrtxTexture { name: _name.to_string(), id_string: texture.as_content_id(), parent_name });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.textures = backup_textures;
@@ -1103,7 +1112,7 @@ pub fn draw_top_bar(
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) = explorer_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
                                     let transform = entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t).unwrap_or_default();
                                     backup_sounds.push(crate::common::core::vrtx::VrtxSound { name: _name.to_string(), asset_id: sound.asset_id, volume: sound.volume, speed: sound.speed, looped: sound.looped, replicate_time: sound.replicate_time, playing: sound.playing, spatial: sound.spatial, parent_name, transform });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.sounds = backup_sounds;
@@ -1135,7 +1144,7 @@ pub fn draw_top_bar(
                                 }).collect(),
                                 scripts: playtest_backup.scripts.clone(),
                                 images: playtest_backup.images.clone(),
-                                meshes: playtest_backup.meshes.clone(),
+                                meshes: playtest_backup.meshes.iter().map(|mesh| mesh.data.clone()).collect(),
                                 textures: playtest_backup.textures.clone(),
                                 sounds: playtest_backup.sounds.clone(),
                             };
@@ -1144,7 +1153,7 @@ pub fn draw_top_bar(
                                 let playtest_port = crate::app::server::bootstrap::pick_free_playtest_port();
                                 let playtest_key: [u8; 32] = rand::random();
                                 let playtest_protocol_id: u64 = rand::random();
-                                let server_app = crate::app::server::bootstrap::RaveServerApp::new(crate::app::server::config::ServerAppConfig { port: playtest_port, map_path: temp_map_path, bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), netcode_key: playtest_key, protocol_id: playtest_protocol_id, allow_unauthenticated: true, playtest_identity: playtest_identity.clone() });
+                                let server_app = crate::app::server::bootstrap::RaveServerApp::new(crate::app::server::config::ServerAppConfig { port: playtest_port, map_path: temp_map_path, bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), netcode_key: playtest_key, protocol_id: playtest_protocol_id, allow_unauthenticated: true, playtest_identity: playtest_identity.clone() }).with_playtest_mesh_assets(mesh_cache);
                                 std::thread::spawn(move || { server_app.run(); });
                                 std::thread::sleep(std::time::Duration::from_millis(100));
                                 let server_addr = std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1)), playtest_port);
@@ -1179,17 +1188,12 @@ pub fn draw_top_bar(
                             for (entity, _, _, _, _, _, _, _, _, _, mesh_opt, sound_opt) in explorer_query.iter() { if mesh_opt.is_some() || sound_opt.is_some() { commands.entity(entity).try_despawn(); } }
                             let mut named_entities = std::collections::HashMap::new();
                             for brick_data in playtest_backup.bricks.drain(..) { let name = brick_data.name.clone(); let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &brick_data); named_entities.insert(name, new_entity); }
+                            playtest_backup.restore_meshes(commands, &mut named_entities);
                             for image_data in playtest_backup.images.drain(..) {
                                 let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
                                 let cmd = commands.spawn((image_data.transform, Name::new(image_data.name), crate::common::game::assets::components::Image { asset_id: image_data.asset_id, face }, Pickable::default(), Visibility::Visible));
                                 let new_image_entity = cmd.id();
                                 if let Some(ref p_name) = image_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_image_entity); } }
-                            }
-                            for mesh_data in playtest_backup.meshes.drain(..) {
-                                let cmd = commands.spawn((mesh_data.transform, Name::new(mesh_data.name.clone()), crate::common::game::assets::components::Mesh { asset_id: mesh_data.asset_id, normalize: mesh_data.normalize }, crate::common::game::bricks::components::BrickPhysics { enabled: mesh_data.physics_enabled, bounciness: mesh_data.bounciness, player_can_collide: mesh_data.player_can_collide, friction: mesh_data.friction, gravity_scale: mesh_data.gravity_scale, mass: mesh_data.mass }, avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF), Pickable::default(), Visibility::Visible));
-                                let new_mesh_entity = cmd.id();
-                                named_entities.insert(mesh_data.name, new_mesh_entity);
-                                if let Some(ref p_name) = mesh_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_mesh_entity); } }
                             }
                             for script_data in playtest_backup.scripts.drain(..) {
                                 let mut cmd = commands.spawn(Name::new(script_data.name));
@@ -1208,7 +1212,7 @@ pub fn draw_top_bar(
                                 if let Some(ref p_name) = sound_data.parent_name { if let Some(&parent_entity) = named_entities.get(p_name) { commands.entity(parent_entity).add_child(new_sound_entity); } }
                             }
                             for (entity, _, _, _, _, _, _, _, _, _, _, _) in entities_query.iter() {
-                                commands.entity(entity).remove::<(avian3d::prelude::RigidBody, avian3d::prelude::Collider, crate::common::game::physics::TransformBackup, crate::common::game::physics::PhysicsAttached, avian3d::prelude::Friction, avian3d::prelude::Restitution, avian3d::prelude::GravityScale, avian3d::prelude::Mass, avian3d::prelude::LinearDamping, avian3d::prelude::AngularDamping, avian3d::prelude::SleepThreshold)>();
+                                commands.entity(entity).try_remove::<(avian3d::prelude::RigidBody, avian3d::prelude::Collider, crate::common::game::physics::TransformBackup, crate::common::game::physics::PhysicsAttached, avian3d::prelude::Friction, avian3d::prelude::Restitution, avian3d::prelude::GravityScale, avian3d::prelude::Mass, avian3d::prelude::LinearDamping, avian3d::prelude::AngularDamping, avian3d::prelude::SleepThreshold)>();
                             }
                             if let Some(gravity_val) = playtest_backup.gravity.take() { if let Some(g) = gravity { g.0 = gravity_val; } }
                             if let Some(ps_val) = playtest_backup.players_service.take() { if let Some(ps) = players_service { **ps = ps_val.clone(); } if let Ok(mut shared) = crate::studio::tools::SHARED_PLAYERS_SERVICE.write() { *shared = ps_val; } }
@@ -1797,6 +1801,7 @@ pub fn draw_top_bar(
                                 named_entities.insert(name, new_entity);
                             }
 
+                            playtest_backup.restore_meshes(commands, &mut named_entities);
                             for image_data in playtest_backup.images.drain(..) {
                                 let face = image_data.face.as_deref().and_then(crate::common::game::assets::components::ImageFace::from_str);
                                 let cmd = commands.spawn((
@@ -1813,35 +1818,6 @@ pub fn draw_top_bar(
                                 if let Some(ref p_name) = image_data.parent_name {
                                     if let Some(&parent_entity) = named_entities.get(p_name) {
                                         commands.entity(parent_entity).add_child(new_image_entity);
-                                    }
-                                }
-                            }
-
-                            for mesh_data in playtest_backup.meshes.drain(..) {
-                                let cmd = commands.spawn((
-                                    mesh_data.transform,
-                                    Name::new(mesh_data.name.clone()),
-                                    crate::common::game::assets::components::Mesh {
-                                        asset_id: mesh_data.asset_id,
-                                        normalize: mesh_data.normalize,
-                                    },
-                                    crate::common::game::bricks::components::BrickPhysics {
-                                        enabled: mesh_data.physics_enabled,
-                                        bounciness: mesh_data.bounciness,
-                                        player_can_collide: mesh_data.player_can_collide,
-                                        friction: mesh_data.friction,
-                                        gravity_scale: mesh_data.gravity_scale,
-                                        mass: mesh_data.mass,
-                                    },
-                                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                                    Pickable::default(),
-                                    Visibility::Visible,
-                                ));
-                                let new_mesh_entity = cmd.id();
-                                named_entities.insert(mesh_data.name, new_mesh_entity);
-                                if let Some(ref p_name) = mesh_data.parent_name {
-                                    if let Some(&parent_entity) = named_entities.get(p_name) {
-                                        commands.entity(parent_entity).add_child(new_mesh_entity);
                                     }
                                 }
                             }
@@ -1912,7 +1888,7 @@ pub fn draw_top_bar(
                             }
 
                             for (entity, _, _, _, _, _, _, _, _, _, _, _) in entities_query.iter() {
-                                commands.entity(entity).remove::<(
+                                commands.entity(entity).try_remove::<(
                                     avian3d::prelude::RigidBody,
                                     avian3d::prelude::Collider,
                                     crate::common::game::physics::TransformBackup,
@@ -1964,10 +1940,13 @@ pub fn draw_top_bar(
                             let mut backup_bricks = Vec::new();
                             for (entity, _, _name, _, _, brick_opt, _, _, _, _, _, _) in entities_query.iter() {
                                 if brick_opt.is_some() {
-                                    if let Some(data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
+                                    if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(entity, entities_query, studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) {
+                                        if let Ok(backup) = physics_backups.get(entity) {
+                                            data.transform = backup.0;
+                                        }
                                         backup_bricks.push(data);
                                     }
-                                    commands.entity(entity).despawn();
+                                    commands.entity(entity).try_despawn();
                                 }
                             }
                             playtest_backup.bricks = backup_bricks;
@@ -2003,7 +1982,7 @@ pub fn draw_top_bar(
                                         parent_name,
                                         enabled,
                                     });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.scripts = backup_scripts;
@@ -2028,7 +2007,7 @@ pub fn draw_top_bar(
                                         parent_name,
                                         transform,
                                     });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.images = backup_images;
@@ -2042,9 +2021,12 @@ pub fn draw_top_bar(
                                             parent_name = Some(p_name.to_string());
                                         }
                                     }
-                                    let transform = entities_query
+                                    let transform = physics_backups
                                         .get(_entity)
-                                        .map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t)
+                                        .map(|backup| backup.0)
+                                        .or_else(|_| {
+                                            entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t)
+                                        })
                                         .unwrap_or_default();
                                     let (physics_enabled, bounciness, player_can_collide, friction, gravity_scale, mass) = entities_query
                                         .get(_entity)
@@ -2056,20 +2038,24 @@ pub fn draw_top_bar(
                                             }
                                         })
                                         .unwrap_or((true, 0.3, true, 0.3, 1.0, 1.0));
-                                    backup_meshes.push(crate::common::core::vrtx::VrtxMesh {
-                                        name: _name.to_string(),
-                                        asset_id: mesh.asset_id,
-                                        normalize: mesh.normalize,
-                                        parent_name,
-                                        transform,
-                                        physics_enabled,
-                                        bounciness,
-                                        player_can_collide,
-                                        friction,
-                                        gravity_scale,
-                                        mass,
+                                    backup_meshes.push(crate::studio::ui::resources::PlaytestMesh {
+                                        entity: _entity,
+                                        parent: child_of_opt.map(ChildOf::parent),
+                                        data: crate::common::core::vrtx::VrtxMesh {
+                                            name: _name.to_string(),
+                                            asset_id: mesh.asset_id,
+                                            normalize: mesh.normalize,
+                                            parent_name,
+                                            transform,
+                                            physics_enabled,
+                                            bounciness,
+                                            player_can_collide,
+                                            friction,
+                                            gravity_scale,
+                                            mass,
+                                        },
                                     });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.meshes = backup_meshes;
@@ -2088,7 +2074,7 @@ pub fn draw_top_bar(
                                         id_string: texture.as_content_id(),
                                         parent_name,
                                     });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.textures = backup_textures;
@@ -2099,7 +2085,7 @@ pub fn draw_top_bar(
                                     if let Some(child_of) = child_of_opt { if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) = explorer_query.get(child_of.parent()) { parent_name = Some(p_name.to_string()); } }
                                     let transform = entities_query.get(_entity).map(|(_, t, _, _, _, _, _, _, _, _, _, _)| *t).unwrap_or_default();
                                     backup_sounds.push(crate::common::core::vrtx::VrtxSound { name: _name.to_string(), asset_id: sound.asset_id, volume: sound.volume, speed: sound.speed, looped: sound.looped, replicate_time: sound.replicate_time, playing: sound.playing, spatial: sound.spatial, parent_name, transform });
-                                    commands.entity(_entity).despawn();
+                                    commands.entity(_entity).try_despawn();
                                 }
                             }
                             playtest_backup.sounds = backup_sounds;
@@ -2163,7 +2149,7 @@ pub fn draw_top_bar(
                                 }).collect(),
                                 scripts: playtest_backup.scripts.clone(),
                                 images: playtest_backup.images.clone(),
-                                meshes: playtest_backup.meshes.clone(),
+                                meshes: playtest_backup.meshes.iter().map(|mesh| mesh.data.clone()).collect(),
                                 textures: playtest_backup.textures.clone(),
                                 sounds: playtest_backup.sounds.clone(),
                             };
@@ -2185,7 +2171,7 @@ pub fn draw_top_bar(
                                         allow_unauthenticated: true,
                                         playtest_identity: playtest_identity.clone(),
                                     }
-                                );
+                                ).with_playtest_mesh_assets(mesh_cache);
                                 std::thread::spawn(move || {
                                     server_app.run();
                                 });

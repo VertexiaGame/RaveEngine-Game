@@ -79,7 +79,8 @@ impl Plugin for PhysicsSimulationPlugin {
                 Update,
                 (
                     handle_physics_simulation_actions,
-                    handle_newly_spawned_bricks,
+                    handle_newly_spawned_bricks
+                        .after(crate::common::game::assets::meshes::apply_cached_meshes),
                     sync_brick_physics_after_changes,
                     detach_stale_mesh_colliders
                         .after(handle_newly_spawned_bricks)

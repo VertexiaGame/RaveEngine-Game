@@ -445,7 +445,7 @@ use lightyear::prelude::*;
     }
 
     #[test]
-    fn preserves_running_studio_physics_after_playtest() {
+    fn stops_running_studio_physics_after_playtest() {
         let mut time_physics = Time::<Physics>::default();
         let mut state = PhysicsSimulationState::Running;
         let mut playtest_physics = StudioPlaytestPhysicsState::default();
@@ -453,8 +453,8 @@ use lightyear::prelude::*;
         update_studio_playtest_physics(true, &mut time_physics, &mut state, &mut playtest_physics);
         update_studio_playtest_physics(false, &mut time_physics, &mut state, &mut playtest_physics);
 
-        assert_eq!(state, PhysicsSimulationState::Running);
-        assert!(!time_physics.is_paused());
+        assert_eq!(state, PhysicsSimulationState::Stopped);
+        assert!(time_physics.is_paused());
     }
 
     #[cfg(feature = "bench")]

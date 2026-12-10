@@ -1,6 +1,7 @@
 use crate::app::common::log::setup_app_logging;
 use crate::app::server::config::ServerAppConfig;
 use crate::common::CommonPlugin;
+use crate::common::game::assets::MeshAssetCache;
 use crate::server::ServerPlugin;
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
@@ -33,6 +34,7 @@ pub fn pick_free_playtest_port() -> u16 {
 pub struct RaveServerApp {
     config: ServerAppConfig,
     epoch: u64,
+    mesh_assets: Option<MeshAssetCache>,
 }
 
 impl RaveServerApp {
@@ -40,7 +42,13 @@ impl RaveServerApp {
         Self {
             config,
             epoch: PLAYTEST_SERVER_EPOCH.load(Ordering::SeqCst),
+            mesh_assets: None,
         }
+    }
+
+    pub(crate) fn with_playtest_mesh_assets(mut self, cache: &MeshAssetCache) -> Self {
+        self.mesh_assets = Some(cache.for_playtest_server());
+        self
     }
 
     pub fn run(self) {
@@ -57,6 +65,9 @@ impl RaveServerApp {
         app.add_plugins(StatesPlugin);
         app.add_plugins(TransformPlugin);
         app.add_plugins(CommonPlugin);
+        if let Some(cache) = self.mesh_assets {
+            app.insert_resource(cache);
+        }
         app.add_plugins(ServerPlugin {
             map_path: self.config.map_path,
             port: self.config.port,
