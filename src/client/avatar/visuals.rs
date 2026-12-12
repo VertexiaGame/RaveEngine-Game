@@ -5,7 +5,9 @@ use lightyear::prelude::*;
 
 use super::image::body_mat;
 use super::store::{AccessoryAssets, ClientAvatarStore};
-use crate::client::player::animation::{AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig};
+use crate::client::player::animation::{
+    AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig, TOOL_FORWARD_SHIFT,
+};
 use crate::client::{CharacterVisualsSpawned, PlayerVisualChild};
 use crate::common::net::avatar::{AvatarAppearance, ShopItem};
 
@@ -291,7 +293,7 @@ pub(crate) fn sync_tool(
         let instance = commands
             .spawn((
                 Name::new(format!("Tool{id}")),
-                Transform::default(),
+                Transform::from_translation(Vec3::Z * TOOL_FORWARD_SHIFT),
                 Visibility::Inherited,
                 ChildOf(root),
             ))

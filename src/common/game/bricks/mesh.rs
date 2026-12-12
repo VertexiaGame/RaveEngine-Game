@@ -1,5 +1,6 @@
 use super::components;
 use super::material::BrickMaterialCache;
+use crate::common::core::performance::{GraphicsSettings, ViewDistance};
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
@@ -45,11 +46,10 @@ pub fn add_box_uvs(mesh: &mut Mesh, scale: Vec3) {
 }
 
 pub fn sphere_brick_mesh() -> Mesh {
-    sphere_mesh_for_scale(Vec3::ONE)
+    sphere_mesh_for_scale(Vec3::ONE, 16)
 }
 
-fn sphere_mesh_for_scale(scale: Vec3) -> Mesh {
-    const SEGMENTS: u32 = 16;
+fn sphere_mesh_for_scale(scale: Vec3, segments: u32) -> Mesh {
     const RADIUS: f32 = 0.28;
     let mut positions = Vec::new();
     let mut normals = Vec::new();
@@ -69,9 +69,9 @@ fn sphere_mesh_for_scale(scale: Vec3) -> Mesh {
             let size = Vec2::new(span(tangent), span(bitangent));
             let stud_count = (size / 0.28).round().max(Vec2::ONE);
             let first = positions.len() as u32;
-            for y in 0..=SEGMENTS {
-                for x in 0..=SEGMENTS {
-                    let uv = Vec2::new(x as f32, y as f32) / SEGMENTS as f32;
+            for y in 0..=segments {
+                for x in 0..=segments {
+                    let uv = Vec2::new(x as f32, y as f32) / segments as f32;
                     let angles = (uv - Vec2::splat(0.5)) * std::f32::consts::FRAC_PI_2;
                     let direction =
                         (normal + tangent * angles.x.tan() + bitangent * angles.y.tan())
@@ -80,9 +80,9 @@ fn sphere_mesh_for_scale(scale: Vec3) -> Mesh {
                     normals.push(direction.to_array());
                     surface_uvs.push((uv * size / BRICK_UV_WORLD_SIZE).to_array());
                     stud_uvs.push((uv * stud_count).to_array());
-                    if x < SEGMENTS && y < SEGMENTS {
-                        let a = first + y * (SEGMENTS + 1) + x;
-                        let b = a + SEGMENTS + 1;
+                    if x < segments && y < segments {
+                        let a = first + y * (segments + 1) + x;
+                        let b = a + segments + 1;
                         indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
                     }
                 }
@@ -422,8 +422,20 @@ pub fn brick_scale_key(scale: Vec3) -> [u32; 3] {
 }
 
 pub fn block_brick_mesh(scale: Vec3) -> Mesh {
+    block_mesh_for_scale(scale, BLOCK_EDGE_SEGMENTS)
+}
+
+fn block_mesh_for_scale(scale: Vec3, segments: usize) -> Mesh {
     let h = BLOCK_HALF_EXTENTS;
     let sanitized = sanitize_brick_scale(scale);
+    if segments == 0 {
+        let mut mesh = Mesh::from(Cuboid {
+            half_size: Vec3::from_array(h),
+        });
+        add_box_uvs(&mut mesh, sanitized);
+        return mesh;
+    }
+
     let s = [sanitized.x, sanitized.y, sanitized.z];
     let r = [
         (BLOCK_EDGE_RADIUS / s[0]).min(h[0]),
@@ -431,7 +443,6 @@ pub fn block_brick_mesh(scale: Vec3) -> Mesh {
         (BLOCK_EDGE_RADIUS / s[2]).min(h[2]),
     ];
     let inner = [h[0] - r[0], h[1] - r[1], h[2] - r[2]];
-    let segments = BLOCK_EDGE_SEGMENTS;
 
     let mut sin_t = [0.0f32; BLOCK_EDGE_SEGMENTS + 1];
     let mut cos_t = [0.0f32; BLOCK_EDGE_SEGMENTS + 1];
@@ -591,17 +602,57 @@ pub fn brick_mesh_for_scale(
     shape: components::BrickShape,
     scale: Vec3,
 ) -> Handle<Mesh> {
+    let key = brick_render_mesh_key(shape, scale, ViewDistance::High);
+    brick_render_mesh(cache, meshes, key, scale)
+}
+
+pub(crate) fn brick_render_mesh_key(
+    shape: components::BrickShape,
+    scale: Vec3,
+    detail: ViewDistance,
+) -> components::BrickMeshKey {
     use components::BrickShape;
 
-    let key = (shape, brick_mesh_scale_key(shape, scale));
+    components::BrickMeshKey {
+        shape,
+        scale_key: brick_mesh_scale_key(shape, scale),
+        detail: match shape {
+            BrickShape::Block | BrickShape::Sphere => detail,
+            _ => ViewDistance::High,
+        },
+    }
+}
+
+pub(crate) fn brick_render_mesh(
+    cache: &mut BrickMaterialCache,
+    meshes: &mut Assets<Mesh>,
+    key: components::BrickMeshKey,
+    scale: Vec3,
+) -> Handle<Mesh> {
+    use components::BrickShape;
+
     cache
         .brick_meshes
         .entry(key)
         .or_insert_with(|| {
             let scale = sanitize_brick_scale(scale);
-            meshes.add(match shape {
-                BrickShape::Block => block_brick_mesh(scale),
-                BrickShape::Sphere => sphere_mesh_for_scale(scale),
+            meshes.add(match key.shape {
+                BrickShape::Block => block_mesh_for_scale(
+                    scale,
+                    match key.detail {
+                        ViewDistance::Low => 0,
+                        ViewDistance::Medium => 1,
+                        ViewDistance::High => BLOCK_EDGE_SEGMENTS,
+                    },
+                ),
+                BrickShape::Sphere => sphere_mesh_for_scale(
+                    scale,
+                    match key.detail {
+                        ViewDistance::Low => 6,
+                        ViewDistance::Medium => 8,
+                        ViewDistance::High => 16,
+                    },
+                ),
                 BrickShape::Wedge => wedge_mesh_for_scale(scale),
                 BrickShape::CornerWedge => corner_wedge_mesh_for_scale(scale),
                 BrickShape::Cylinder => cylinder_brick_mesh(),
@@ -622,33 +673,42 @@ pub fn update_brick_meshes_on_shape_change(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cache: ResMut<BrickMaterialCache>,
+    settings: Option<Res<GraphicsSettings>>,
+    mut last_detail: Local<Option<ViewDistance>>,
+    all_bricks: Query<BrickMeshQuery, Without<crate::common::game::assets::meshes::AppliedMesh>>,
     bricks: Query<
+        BrickMeshQuery,
         (
-            Entity,
-            &components::BrickShapeComponent,
-            &Transform,
-            Option<&components::BrickMeshKey>,
+            Without<crate::common::game::assets::meshes::AppliedMesh>,
+            Or<(
+                Changed<components::BrickShapeComponent>,
+                Changed<Transform>,
+                Added<components::BrickMeshKey>,
+            )>,
         ),
-        Or<(
-            Changed<components::BrickShapeComponent>,
-            Changed<Transform>,
-            Added<components::BrickMeshKey>,
-        )>,
     >,
 ) {
-    for (entity, brick_shape_comp, transform, mesh_key) in &bricks {
-        let shape = brick_shape_comp.shape;
-        let scale_key = brick_mesh_scale_key(shape, transform.scale);
-        if mesh_key.is_some_and(|key| key.shape == shape && key.scale_key == scale_key) {
-            continue;
+    let detail = settings.as_ref().map_or(ViewDistance::High, |settings| settings.view_distance);
+    let mut update_mesh = |(entity, shape, transform, mesh_key): BrickMeshQueryItem| {
+        let key = brick_render_mesh_key(shape.shape, transform.scale, detail);
+        if mesh_key != Some(&key) {
+            let mesh = brick_render_mesh(&mut cache, &mut meshes, key, transform.scale);
+            commands.entity(entity).insert((Mesh3d(mesh), key));
         }
-        let mesh_handle = brick_mesh_for_scale(&mut cache, &mut meshes, shape, transform.scale);
-        commands.entity(entity).insert((
-            Mesh3d(mesh_handle),
-            components::BrickMeshKey {
-                shape,
-                scale_key,
-            },
-        ));
+    };
+
+    if *last_detail != Some(detail) {
+        *last_detail = Some(detail);
+        all_bricks.iter().for_each(&mut update_mesh);
+    } else {
+        bricks.iter().for_each(&mut update_mesh);
     }
 }
+
+type BrickMeshQuery = BrickMeshQueryItem<'static>;
+type BrickMeshQueryItem<'a> = (
+    Entity,
+    &'a components::BrickShapeComponent,
+    &'a Transform,
+    Option<&'a components::BrickMeshKey>,
+);

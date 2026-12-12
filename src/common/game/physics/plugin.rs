@@ -1,5 +1,5 @@
+use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::*;
-use bevy::ecs::system::{SystemParam, lifetimeless::Read};
 use bevy::prelude::*;
 use super::bricks::{
     detach_stale_mesh_colliders, handle_newly_spawned_bricks, handle_physics_simulation_actions,
@@ -8,28 +8,41 @@ use super::bricks::{
 use super::sanitize::{sanitize_physics_state, setup_physics};
 use super::state::{PhysicsSimulationAction, PhysicsSimulationState, SurfaceVelocity};
 
-#[derive(SystemParam)]
-struct SurfaceVelocityHooks<'w, 's> {
-    bodies: Query<'w, 's, (Read<RigidBody>, Option<Read<SurfaceVelocity>>)>,
-}
-
-impl CollisionHooks for SurfaceVelocityHooks<'_, '_> {
-    fn modify_contacts(&self, contacts: &mut ContactPair, _: &mut Commands) -> bool {
-        let Ok([(body1, velocity1), (body2, velocity2)]) = self.bodies.get_many([
-            contacts.body1.unwrap_or(contacts.collider1),
-            contacts.body2.unwrap_or(contacts.collider2),
-        ]) else {
-            return true;
-        };
-        let velocity = match (body1, velocity1, body2, velocity2) {
-            (RigidBody::Static, Some(velocity), RigidBody::Dynamic, _) => -velocity.0,
-            (RigidBody::Dynamic, _, RigidBody::Static, Some(velocity)) => velocity.0,
-            _ => return true,
-        };
-        for manifold in &mut contacts.manifolds {
-            manifold.tangent_velocity = velocity.reject_from_normalized(manifold.normal);
+fn apply_surface_velocities(
+    surfaces: Query<(Entity, &SurfaceVelocity, &RigidBody, &RigidBodyColliders)>,
+    bodies: Query<&RigidBody>,
+    mut contacts: ResMut<ContactGraph>,
+    mut updates: Local<Vec<(ContactId, Vec3)>>,
+) {
+    // Visit only contacts on active conveyors. Looking up current pairs also
+    // covers a surface that starts moving while its riders are already touching it.
+    for (surface, velocity, body, colliders) in &surfaces {
+        if !body.is_static() || velocity.0 == Vec3::ZERO {
+            continue;
         }
-        true
+        for collider in colliders.iter() {
+            for contact in contacts.contact_pairs_with(collider) {
+                if !contact.is_touching() || !contact.generates_constraints() {
+                    continue;
+                }
+                let (other, tangent_velocity) = if contact.body1 == Some(surface) {
+                    (contact.body2, -velocity.0)
+                } else {
+                    (contact.body1, velocity.0)
+                };
+                if other.is_some_and(|entity| bodies.get(entity).is_ok_and(RigidBody::is_dynamic)) {
+                    updates.push((contact.contact_id, tangent_velocity));
+                }
+            }
+        }
+    }
+
+    for (id, velocity) in updates.drain(..) {
+        if let Some((_, contact)) = contacts.get_mut_by_id(id) {
+            for manifold in &mut contact.manifolds {
+                manifold.tangent_velocity = velocity.reject_from_normalized(manifold.normal);
+            }
+        }
     }
 }
 
@@ -70,7 +83,7 @@ impl Plugin for PhysicsSimulationPlugin {
                 restitution_iterations: 2,
                 ..default()
             })
-            .add_plugins(PhysicsPlugins::default().with_collision_hooks::<SurfaceVelocityHooks>())
+            .add_plugins(PhysicsPlugins::default())
             .insert_resource(Gravity(Vec3::new(0.0, -186.9 * 0.28, 0.0)))
             .init_resource::<PhysicsSimulationState>()
             .add_message::<PhysicsSimulationAction>()
@@ -93,6 +106,9 @@ impl Plugin for PhysicsSimulationPlugin {
                     wake_bodies_on_moving_surfaces
                         .after(PhysicsStepSystems::First)
                         .before(PhysicsStepSystems::BroadPhase),
+                    apply_surface_velocities
+                        .after(PhysicsStepSystems::NarrowPhase)
+                        .before(PhysicsStepSystems::Solver),
                     sanitize_physics_state.in_set(PhysicsStepSystems::Finalize),
                 ),
             );

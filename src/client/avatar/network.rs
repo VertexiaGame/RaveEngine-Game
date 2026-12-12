@@ -8,9 +8,10 @@ use lightyear::prelude::*;
 use super::image::{decode_image, image_alpha_mode, load_accessory_mesh};
 use super::store::{AvatarTexture, ClientAvatarStore, TransferStage};
 use crate::common::net::avatar::{
-    AVATAR_MAX_ASSET_BYTES, AssetKey, AssetKind, AvatarAppearance, parse_key,
+    AVATAR_MAX_ASSET_BYTES, AssetKey, AssetKind, AvatarAppearance, ShopItem, parse_key,
 };
 use crate::common::net::messages::{AvatarAssetRequest, AvatarAssetUrl, GameChannel};
+use crate::common::net::tool_loadout::ToolLoadout;
 
 const DOWNLOAD_WORKERS: usize = 4;
 const MAX_ACTIVE_TRANSFERS: usize = 16;
@@ -18,6 +19,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn request_missing(
     people: Query<&AvatarAppearance>,
+    loadouts: Query<&ToolLoadout>,
     mut store: ResMut<ClientAvatarStore>,
     mut senders: Query<&mut MessageSender<AvatarAssetRequest>, With<Connected>>,
 ) {
@@ -25,6 +27,14 @@ pub fn request_missing(
         people
             .iter()
             .flat_map(AvatarAppearance::needed_assets)
+            // Stowed tools keep their assets ready for the next equip.
+            .chain(loadouts.iter().flat_map(|loadout| {
+                loadout.slots().iter().flatten().flat_map(|&id| {
+                    [ShopItem::Tool.mesh(id), ShopItem::Tool.texture(id)]
+                        .into_iter()
+                        .flatten()
+                })
+            }))
             .collect(),
     );
     let now = Instant::now();

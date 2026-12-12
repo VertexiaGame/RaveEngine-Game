@@ -225,8 +225,9 @@ impl Default for BrickStuds {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BrickMeshKey {
     pub shape: BrickShape,
     pub scale_key: [u32; 3],
+    pub detail: crate::common::core::performance::ViewDistance,
 }

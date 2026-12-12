@@ -81,6 +81,9 @@ impl Plugin for ServerPlugin {
                 player::handle_sound_requests
                     .after(player::life::handle_reset_character)
                     .after(crate::scripting::plugin::trigger_run_service_events),
+                player::tools::handle_tool_toggles
+                    .after(player::life::handle_reset_character)
+                    .after(crate::scripting::plugin::trigger_run_service_events),
                 avatar::handle_requests,
                 crate::common::game::assets::sounds::advance_sound_positions,
                 crate::common::game::assets::sounds::reset_sound_positions_on_change,

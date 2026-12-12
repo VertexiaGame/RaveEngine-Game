@@ -1,5 +1,6 @@
 use super::components;
 use super::mesh::brick_bounding_half_extents;
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -7,19 +8,10 @@ pub(crate) const LOD_CAMERA_MOVE_SQ: f32 = 16.0 * 16.0;
 
 pub fn optimize_brick_visibility(
     mut commands: Commands,
-    camera_query: Query<(&GlobalTransform, &Camera), With<Camera3d>>,
-    bricks_query: Query<
-        (
-            Entity,
-            &GlobalTransform,
-            &components::BrickShapeComponent,
-            Has<NotShadowCaster>,
-            Option<&Visibility>,
-        ),
-        With<components::Brick>,
-    >,
+    camera_query: Query<(&GlobalTransform, &Camera), (With<Camera3d>, Without<RenderLayers>)>,
+    bricks_query: Query<BrickVisibilityQuery, With<components::Brick>>,
     changed_bricks: Query<
-        Entity,
+        BrickVisibilityQuery,
         (
             With<components::Brick>,
             Or<(
@@ -33,7 +25,7 @@ pub fn optimize_brick_visibility(
     mut last_lod_distances: Local<Option<(f32, f32)>>,
     graphics_settings: Option<Res<crate::common::core::performance::GraphicsSettings>>,
 ) {
-    let Some((camera_transform, _)) = camera_query.iter().find(|(_, cam)| cam.is_active)
+    let Some((camera_transform, _)) = camera_query.iter().find(|(_, cam)| cam.is_active && cam.order == 0)
     else {
         return;
     };
@@ -55,13 +47,7 @@ pub fn optimize_brick_visibility(
     }
     let update_all_distances = moved || settings_changed;
 
-    let mut update_visibility = |(entity, transform, shape_comp, not_shadow_caster, visibility): (
-        Entity,
-        &GlobalTransform,
-        &components::BrickShapeComponent,
-        bool,
-        Option<&Visibility>,
-    )| {
+    let mut update_visibility = |(entity, transform, shape_comp, not_shadow_caster, visibility): BrickVisibilityItem| {
         let axes = transform.affine().matrix3;
         let half_extents = brick_bounding_half_extents(shape_comp.shape);
         let axis_lengths_squared = Vec3::new(
@@ -103,6 +89,21 @@ pub fn optimize_brick_visibility(
     if update_all_distances {
         bricks_query.iter().for_each(&mut update_visibility);
     } else {
-        bricks_query.iter_many(changed_bricks.iter()).for_each(&mut update_visibility);
+        changed_bricks.iter().for_each(&mut update_visibility);
     }
 }
+
+type BrickVisibilityQuery = (
+    Entity,
+    &'static GlobalTransform,
+    &'static components::BrickShapeComponent,
+    Has<NotShadowCaster>,
+    Option<&'static Visibility>,
+);
+type BrickVisibilityItem<'a> = (
+    Entity,
+    &'a GlobalTransform,
+    &'a components::BrickShapeComponent,
+    bool,
+    Option<&'a Visibility>,
+);

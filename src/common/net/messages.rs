@@ -22,6 +22,12 @@ pub struct ResetCharacterRequest {
     pub generation: u32,
 }
 
+#[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct ToggleToolRequest {
+    pub generation: u32,
+    pub slot: u8,
+}
+
 #[derive(Message, Serialize, Deserialize, Debug, Clone)]
 pub struct HelloMessage {
     pub ukey: String,

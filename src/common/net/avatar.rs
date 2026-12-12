@@ -402,13 +402,15 @@ pub fn fetch_bundle_with_trusted(
     allow_unauthenticated: bool,
     trusted: &crate::common::net::auth::PlaytestIdentity,
 ) -> Result<(crate::common::net::auth::ValidateResponse, AvatarAppearance), String> {
-    if allow_unauthenticated && (ukey == "studio_play_local_key" || ukey.starts_with("offline_")) {
-        return Ok(local_bundle());
-    }
-    if trusted.matches(ukey) {
-        match fetch_remote(ukey) {
-            Ok(bundle) => return Ok(bundle),
-            Err(_) => return Ok(trusted.bundle()),
+    if allow_unauthenticated {
+        if trusted.matches(ukey) {
+            return Ok(fetch_playtest_bundle(
+                trusted,
+                &crate::common::net::api::api_base(),
+            ));
+        }
+        if ukey == "studio_play_local_key" || ukey.starts_with("offline_") {
+            return Ok(local_bundle());
         }
     }
     match fetch_remote(ukey) {
@@ -420,6 +422,28 @@ pub fn fetch_bundle_with_trusted(
             Err(e)
         }
     }
+}
+
+fn fetch_playtest_bundle(
+    trusted: &crate::common::net::auth::PlaytestIdentity,
+    base: &str,
+) -> (crate::common::net::auth::ValidateResponse, AvatarAppearance) {
+    let (identity, default_avatar) = trusted.bundle();
+    let avatar = fetch_avatar_data(base, identity.uid).unwrap_or_else(|error| {
+        warn!("Studio playtest avatar for user {}: {error}", identity.uid);
+        default_avatar
+    });
+    (identity, avatar)
+}
+
+fn fetch_avatar_data(base: &str, uid: i32) -> Result<AvatarAppearance, String> {
+    let response = crate::common::net::api::shared_auth_client()?
+        .get(format!("{base}/api/v1/avatar/data/{uid}"))
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|error| error.to_string())?;
+    let data = response.json().map_err(|error| error.to_string())?;
+    Ok(from_json(uid, data))
 }
 
 fn fetch_remote(
@@ -467,6 +491,9 @@ pub fn asset_url(key: &str) -> Option<AssetUrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
 
     #[test]
     fn invalid_unicode_color_uses_fallback() {
@@ -589,23 +616,68 @@ mod tests {
         assert_eq!(person.uid, 1);
     }
 
-    #[test]
-    fn trusted_playtest_identity_survives_backend_outage() {
+    fn playtest_bundle_from_response(
+        status: &'static str,
+        body: &'static str,
+    ) -> (crate::common::net::auth::ValidateResponse, AvatarAppearance) {
         let trusted = crate::common::net::auth::PlaytestIdentity {
             ukey: "real_studio_ukey".to_string(),
             uid: 42,
             username: "RealUser".to_string(),
         };
-        assert!(trusted.matches("real_studio_ukey"));
-        assert!(!trusted.matches("someone_else"));
-        assert!(!crate::common::net::auth::PlaytestIdentity::default().matches("real_studio_ukey"));
-        let Ok((who, person)) = fetch_bundle_with_trusted("real_studio_ukey", true, &trusted)
-        else {
-            panic!("trusted playtest identity should resolve without backend");
-        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            assert_eq!(
+                lines.next().unwrap().unwrap(),
+                "GET /api/v1/avatar/data/42 HTTP/1.1"
+            );
+            for line in lines {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("x-gameserver-key:"));
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            )
+            .unwrap();
+        });
+        let bundle = fetch_playtest_bundle(&trusted, &base);
+        server.join().unwrap();
+        bundle
+    }
+
+    #[test]
+    fn trusted_playtest_loads_signed_in_avatar() {
+        let (who, person) = playtest_bundle_from_response(
+            "200 OK",
+            r##"{"head_color":"#123456","face_id":7,"shirt":12,"hat1":3,"tool":18}"##,
+        );
         assert_eq!(who.uid, 42);
         assert_eq!(who.username, "RealUser");
         assert_eq!(person.uid, 42);
+        assert_eq!(person.head_color, "123456");
+        assert_eq!(person.face, 7);
+        assert_eq!(person.shirt, 12);
+        assert_eq!(person.hat1, 3);
+        assert_eq!(person.tool, 18);
+    }
+
+    #[test]
+    fn trusted_playtest_identity_survives_backend_outage() {
+        let (who, person) = playtest_bundle_from_response("503 Service Unavailable", "{}");
+        assert_eq!(who.uid, 42);
+        assert_eq!(who.username, "RealUser");
+        assert_eq!(person, AvatarAppearance::for_uid(42));
     }
 
     #[test]

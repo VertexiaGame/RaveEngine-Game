@@ -56,6 +56,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<auth::StudioAuthFlow>()
             .init_resource::<discord::DiscordPresence>()
             .init_resource::<avatar_display::AvatarUi>()
+            .add_systems(FixedFirst, limit_preview_physics_catch_up)
             .add_systems(Startup, (auth::init_studio_auth, edit::init_edit_studio_target).chain())
             .add_systems(
                 Update,
@@ -178,6 +179,57 @@ impl Plugin for StudioPlugin {
             )
             .add_systems(EguiPrimaryContextPass, ui::studio_ui);
     }
+}
+
+fn limit_preview_physics_catch_up(
+    state: Res<crate::common::game::physics::PhysicsSimulationState>,
+    playtest: Option<Res<crate::client::PlaytestState>>,
+    mut time: ResMut<Time<Fixed>>,
+) {
+    use crate::common::game::physics::PhysicsSimulationState;
+
+    if *state != PhysicsSimulationState::Running || playtest.is_some_and(|state| state.active) {
+        return;
+    }
+
+    // This is the first of at most two full ticks in a local preview frame.
+    // Retain the fractional time so normal fixed stepping stays smooth.
+    let timestep = time.timestep();
+    let overstep = time.overstep();
+    let pending = overstep.as_nanos() / timestep.as_nanos();
+    if pending > 1 {
+        time.discard_overstep(timestep * (pending as u32 - 1));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn local_preview_limits_fixed_ticks_during_a_frame_stall() {
+    use crate::client::PlaytestState;
+    use crate::common::game::physics::PhysicsSimulationState;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[derive(Resource, Default)]
+    struct Ticks(u32);
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(PhysicsSimulationState::Running)
+        .init_resource::<PlaytestState>()
+        .init_resource::<Ticks>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+        .add_systems(FixedFirst, limit_preview_physics_catch_up)
+        .add_systems(FixedUpdate, |mut ticks: ResMut<Ticks>| ticks.0 += 1);
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Ticks>().0, 2);
+    assert_eq!(app.world().resource::<Time<Fixed>>().overstep(), Duration::from_micros(6250));
+
+    app.world_mut().resource_mut::<PlaytestState>().active = true;
+    app.world_mut().resource_mut::<Ticks>().0 = 0;
+    app.update();
+    assert_eq!(app.world().resource::<Ticks>().0, 6);
 }
 
 #[cfg(feature = "bench")]

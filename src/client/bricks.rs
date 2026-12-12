@@ -1,5 +1,7 @@
+use crate::common::core::performance::{GraphicsSettings, ViewDistance};
 use crate::common::game::bricks::components::{Brick, BrickMaterial, BrickShapeComponent, BrickStuds};
 use crate::common::game::bricks::material::SurfaceLibrary;
+use crate::common::game::bricks::mesh::{brick_render_mesh, brick_render_mesh_key};
 use crate::common::game::bricks::studs;
 use crate::common::game::bricks::studs::{StudsAssets, StudsExtension};
 use crate::common::net::components::NetworkTransform;
@@ -23,7 +25,10 @@ pub(crate) fn on_brick_added(
     studs_query: Query<&BrickStuds>,
     material_query: Query<&BrickMaterial>,
     library: Option<Res<SurfaceLibrary>>,
-    workspace_studs: Option<Res<crate::common::game::bricks::WorkspaceShowStuds>>,
+    (workspace_studs, graphics_settings): (
+        Option<Res<crate::common::game::bricks::WorkspaceShowStuds>>,
+        Option<Res<GraphicsSettings>>,
+    ),
     mut cache: ResMut<crate::common::game::bricks::BrickMaterialCache>,
 ) {
     let entity = trigger.entity;
@@ -47,8 +52,9 @@ pub(crate) fn on_brick_added(
         Vec3::ONE
     };
 
-    let mesh_handle =
-        crate::common::game::bricks::brick_mesh_for_scale(&mut cache, &mut meshes, shape, scale);
+    let detail = graphics_settings.as_ref().map_or(ViewDistance::High, |settings| settings.view_distance);
+    let mesh_key = brick_render_mesh_key(shape, scale, detail);
+    let mesh_handle = brick_render_mesh(&mut cache, &mut meshes, mesh_key, scale);
 
     let base_color = if let Ok(brick_color) = color_query.get(entity) {
         brick_color.color
@@ -67,13 +73,7 @@ pub(crate) fn on_brick_added(
 
     let surface = material_query.get(entity).copied().unwrap_or_default();
 
-    commands.entity(entity).insert(Mesh3d(mesh_handle));
-    commands
-        .entity(entity)
-        .insert(crate::common::game::bricks::components::BrickMeshKey {
-            shape,
-            scale_key: crate::common::game::bricks::brick_mesh_scale_key(shape, scale),
-        });
+    commands.entity(entity).insert((Mesh3d(mesh_handle), mesh_key));
     crate::common::game::bricks::swap_brick_material(
         &mut commands,
         entity,

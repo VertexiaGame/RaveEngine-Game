@@ -11,10 +11,7 @@ use bevy::shader::ShaderRef;
 #[derive(Resource)]
 pub struct StudsAssets {
     pub stud: Handle<Image>,
-    pub stud_ambient: Handle<Image>,
-    pub stud_height: Handle<Image>,
-    pub inlet_ambient: Handle<Image>,
-    pub inlet_height: Handle<Image>,
+    pub inlet: Handle<Image>,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -23,30 +20,17 @@ pub struct StudsExtension {
     pub stud_style: Vec4,
     #[texture(100)]
     #[sampler(101)]
-    pub stud_texture: Handle<Image>,
+    pub stud_detail: Handle<Image>,
     #[texture(102)]
-    #[sampler(103)]
-    pub stud_ambient_texture: Handle<Image>,
-    #[texture(104)]
-    #[sampler(105)]
-    pub stud_height_texture: Handle<Image>,
-    #[texture(106)]
-    #[sampler(107)]
-    pub inlet_ambient_texture: Handle<Image>,
-    #[texture(108)]
-    #[sampler(109)]
-    pub inlet_height_texture: Handle<Image>,
+    pub inlet_detail: Handle<Image>,
 }
 
 impl StudsExtension {
     pub fn from_assets(studs_assets: &StudsAssets, style: u8) -> Self {
         Self {
             stud_style: Vec4::new(style as f32, 0.0, 0.0, 0.0),
-            stud_texture: studs_assets.stud.clone(),
-            stud_ambient_texture: studs_assets.stud_ambient.clone(),
-            stud_height_texture: studs_assets.stud_height.clone(),
-            inlet_ambient_texture: studs_assets.inlet_ambient.clone(),
-            inlet_height_texture: studs_assets.inlet_height.clone(),
+            stud_detail: studs_assets.stud.clone(),
+            inlet_detail: studs_assets.inlet.clone(),
         }
     }
 }
@@ -103,37 +87,24 @@ impl MaterialExtension for ShadowOpacityExtension {
 }
 
 pub fn setup_studs(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let stud = asset_server.load("content/game/studs/stud_normal.png");
-    let stud_ambient = asset_server.load("content/game/studs/stud_ambient.png");
-    let stud_height = asset_server.load("content/game/studs/stud_heightmap.png");
-    let inlet_ambient = asset_server.load("content/game/studs/inlet_ambient2.png");
-    let inlet_height = asset_server.load("content/game/studs/inlet_height.png");
+    // The alpha of the stud normal map and red of the inlet map store the
+    // ambient multiplier with the source height mask already applied.
     commands.insert_resource(StudsAssets {
-        stud,
-        stud_ambient,
-        stud_height,
-        inlet_ambient,
-        inlet_height,
+        stud: asset_server.load("content/game/studs/stud_detail.png"),
+        inlet: asset_server.load("content/game/studs/inlet_detail.png"),
     });
 }
 
 pub fn configure_studs_samplers(
     stud_assets: Option<Res<StudsAssets>>,
     mut images: ResMut<Assets<Image>>,
-    mut configured: Local<bool>,
+    mut configured: Local<[bool; 2]>,
 ) {
-    if *configured {
-        return;
-    }
     let Some(assets) = stud_assets else { return };
-    let mut ready = true;
-    ready &= configure_studs_image(&assets.stud, &mut images);
-    ready &= configure_studs_image(&assets.stud_ambient, &mut images);
-    ready &= configure_studs_image(&assets.stud_height, &mut images);
-    ready &= configure_studs_image(&assets.inlet_ambient, &mut images);
-    ready &= configure_studs_image(&assets.inlet_height, &mut images);
-    if ready {
-        *configured = true;
+    for (ready, handle) in configured.iter_mut().zip([&assets.stud, &assets.inlet]) {
+        if !*ready {
+            *ready = configure_studs_image(handle, &mut images);
+        }
     }
 }
 
@@ -148,7 +119,7 @@ pub(crate) fn configure_studs_image(handle: &Handle<Image>, images: &mut Assets<
         mag_filter: bevy::image::ImageFilterMode::Linear,
         min_filter: bevy::image::ImageFilterMode::Linear,
         mipmap_filter: bevy::image::ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
+        anisotropy_clamp: 2,
         ..default()
     });
     generate_mipmaps(&mut image);

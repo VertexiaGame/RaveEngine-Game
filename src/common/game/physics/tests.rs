@@ -142,6 +142,32 @@ fn brick_collider_scale_matches_transform_scale() {
 }
 
 #[test]
+fn moving_a_brick_preserves_the_physics_managed_collider_scale() {
+    use crate::common::game::bricks::components::{Brick, BrickShapeComponent};
+
+    let mut app = server_physics_test_app();
+    let brick = app.world_mut().spawn((
+        Brick,
+        BrickShapeComponent::default(),
+        BrickPhysics { enabled: true, ..default() },
+        Transform::IDENTITY,
+    )).id();
+    app.update();
+
+    // Effective scale can differ from local scale when a collider has a parent.
+    let effective_scale = Vec3::splat(2.0);
+    app.world_mut().get_mut::<Collider>(brick).unwrap().set_scale(effective_scale, 10);
+    app.world_mut().get_mut::<Transform>(brick).unwrap().translation = Vec3::X;
+    app.world_mut().run_schedule(Update);
+    assert_eq!(app.world().get::<Collider>(brick).unwrap().scale(), effective_scale);
+
+    app.world_mut().get_mut::<Transform>(brick).unwrap().scale = Vec3::splat(3.0);
+    app.update();
+    app.update();
+    assert_eq!(app.world().get::<Collider>(brick).unwrap().scale(), Vec3::splat(3.0));
+}
+
+#[test]
 fn brick_with_render_mesh_still_gets_analytic_collider() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, PhysicsSimulationPlugin));

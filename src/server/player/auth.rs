@@ -6,6 +6,7 @@ use crate::common::game::movement::{
 use crate::common::net::components::{NetworkTransform, Player};
 use crate::common::net::messages::PlayerMoveMessage;
 use crate::common::net::player_life::PlayerLife;
+use crate::common::net::tool_loadout::ToolLoadout;
 use crate::server::ClientPlayerMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -178,6 +179,7 @@ pub fn handle_auth_results(
                 let username = response.username;
                 let mut avatar = avatar;
                 avatar.uid = response.uid;
+                let tool_loadout = ToolLoadout::from_avatar_tool(avatar.tool);
                 let spawn_position = spawn_locations.select(None);
                 let player_entity = commands
                     .spawn((
@@ -225,6 +227,7 @@ pub fn handle_auth_results(
                         super::life::PlayerLifeClock::default(),
                         super::life::HealthChanges::default(),
                         crate::common::game::movement::PlayerMovementPlan::default(),
+                        tool_loadout,
                         Replicate::default(),
                     ))
                     .id();

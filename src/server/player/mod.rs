@@ -7,6 +7,7 @@ pub mod service;
 pub mod sound;
 pub(crate) mod spawn;
 pub mod sync;
+pub(crate) mod tools;
 pub use auth::*;
 pub use chat::*;
 pub use components::*;

@@ -17,7 +17,7 @@ pub struct BrickMaterialCache {
         (components::BrickMaterial, [u8; 4]),
         Handle<ExtendedMaterial<StandardMaterial, studs::ShadowOpacityExtension>>,
     >,
-    pub brick_meshes: std::collections::HashMap<(components::BrickShape, [u32; 3]), Handle<Mesh>>,
+    pub brick_meshes: std::collections::HashMap<components::BrickMeshKey, Handle<Mesh>>,
 }
 
 pub struct SurfaceMaps {

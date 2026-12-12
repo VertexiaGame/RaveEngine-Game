@@ -36,10 +36,10 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
     fn studs_shader_preserves_base_color_when_faded() {
         let wgsl = include_str!("../../../../assets/shaders/studs.wgsl");
         assert!(wgsl.contains("fade > 0.0005"));
-        assert!(wgsl.contains("mix(in.world_normal"));
-        assert!(wgsl.contains("stud_mask"));
-        assert!(wgsl.contains("* fade"));
-        assert!(wgsl.contains("inlet_mask"));
+        assert!(wgsl.contains("pbr_input.N + detail.slope"));
+        assert!(wgsl.contains("fade * (1.0 - smoothstep"));
+        assert!(wgsl.contains("(sample.a - 1.0) * strength"));
+        assert!(wgsl.contains("(shade - 1.0) * strength"));
     }
 
     #[test]
@@ -53,8 +53,8 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
     #[test]
     fn studs_shader_softens_steep_normals() {
         let wgsl = include_str!("../../../../assets/shaders/studs.wgsl");
-        assert!(wgsl.contains("raw_normal_ts"));
-        assert!(wgsl.contains("* 0.55"));
+        assert!(wgsl.contains("sample.rg * 2.0 - 1.0"));
+        assert!(wgsl.contains("0.55 * strength"));
     }
 
     #[test]
@@ -148,6 +148,53 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
     }
 
     #[test]
+    fn graphics_quality_reuses_the_right_mesh_for_moving_bricks() {
+        use crate::common::core::performance::{GraphicsSettings, ViewDistance};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<BrickMaterialCache>()
+            .insert_resource(GraphicsSettings {
+                view_distance: ViewDistance::Low,
+                ..default()
+            })
+            .add_systems(Update, update_brick_meshes_on_shape_change);
+        let block = app.world_mut().spawn((
+            components::Brick,
+            components::BrickShapeComponent::default(),
+            Transform::IDENTITY,
+        )).id();
+        let sphere = app.world_mut().spawn((
+            components::Brick,
+            components::BrickShapeComponent { shape: components::BrickShape::Sphere },
+            Transform::IDENTITY,
+        )).id();
+        let mesh = |app: &App, entity| app.world().get::<Mesh3d>(entity).unwrap().0.id();
+        let triangles = |app: &App, entity| {
+            app.world().resource::<Assets<Mesh>>()
+                .get(mesh(app, entity)).unwrap().indices().unwrap().len() / 3
+        };
+
+        app.update();
+        let low_block = mesh(&app, block);
+        assert_eq!(triangles(&app, block), 12);
+        assert_eq!(triangles(&app, sphere), 432);
+
+        app.world_mut().get_mut::<Transform>(block).unwrap().translation = Vec3::X;
+        app.update();
+        assert_eq!(mesh(&app, block), low_block);
+
+        app.world_mut().resource_mut::<GraphicsSettings>().view_distance = ViewDistance::High;
+        app.update();
+        assert_eq!(triangles(&app, block), 108);
+        assert_eq!(triangles(&app, sphere), 3072);
+
+        app.world_mut().resource_mut::<GraphicsSettings>().view_distance = ViewDistance::Low;
+        app.update();
+        assert_eq!(mesh(&app, block), low_block);
+    }
+
+    #[test]
     fn distance_lod_updates_for_new_and_moving_bricks_and_settings() {
         use crate::common::core::performance::{GraphicsSettings, ViewDistance};
 
@@ -193,10 +240,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
             .insert_resource(WorkspaceShowStuds { enabled: false })
             .insert_resource(studs::StudsAssets {
                 stud: default(),
-                stud_ambient: default(),
-                stud_height: default(),
-                inlet_ambient: default(),
-                inlet_height: default(),
+                inlet: default(),
             })
             .add_systems(Update, sync_brick_materials);
         let brick = app.world_mut().spawn((components::Brick, components::BrickColor::default())).id();
@@ -842,10 +886,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
                 >| {
                     let studs_assets = StudsAssets {
                         stud: Handle::default(),
-                        stud_ambient: Handle::default(),
-                        stud_height: Handle::default(),
-                        inlet_ambient: Handle::default(),
-                        inlet_height: Handle::default(),
+                        inlet: Handle::default(),
                     };
                     let plastic = studs_material_for_color(
                         &mut cache,

@@ -276,6 +276,10 @@ use bevy::prelude::*;
             .and_then(|state| state.tool)
             .expect("tool instance should register");
         assert_eq!(world.get::<Name>(instance).unwrap().as_str(), "Tool1007");
+        assert_eq!(
+            world.get::<Transform>(instance).unwrap().translation,
+            Vec3::Z * crate::client::player::animation::TOOL_FORWARD_SHIFT,
+        );
         assert!(
             world
                 .get::<Children>(root)

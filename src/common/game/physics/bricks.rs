@@ -10,6 +10,9 @@ use super::state::{
 #[derive(Component)]
 pub(crate) struct AppliedMeshCollider(MeshComponent);
 
+#[derive(Component)]
+pub(crate) struct AppliedLocalColliderScale(Vec3);
+
 pub(crate) fn detach_stale_mesh_colliders(
     mut commands: Commands,
     colliders: Query<(Entity, &AppliedMeshCollider, Option<&MeshComponent>)>,
@@ -184,8 +187,8 @@ pub(crate) fn attach_brick_physics(
                 angular: 0.35,
             },
             layers,
-            ActiveCollisionHooks::MODIFY_CONTACTS,
             PhysicsAttached,
+            AppliedLocalColliderScale(scale),
         ));
     } else {
         commands.entity(entity).insert((
@@ -195,8 +198,8 @@ pub(crate) fn attach_brick_physics(
             Friction::new(friction),
             Restitution::new(0.0),
             layers,
-            ActiveCollisionHooks::MODIFY_CONTACTS,
             PhysicsAttached,
+            AppliedLocalColliderScale(scale),
         ));
     }
     if let Some(mesh) = mesh_comp_opt.filter(|_| !is_brick) {
@@ -220,8 +223,8 @@ pub(crate) fn detach_brick_physics(commands: &mut Commands, entity: Entity) {
         AngularDamping,
         SleepingDisabled,
         SleepThreshold,
-        ActiveCollisionHooks,
         PhysicsAttached,
+        AppliedLocalColliderScale,
     )>().remove::<AppliedMeshCollider>();
 }
 
@@ -437,7 +440,7 @@ pub(crate) fn sync_brick_physics_after_changes(
             >>,
             Option<&Mesh3d>,
             Option<&MeshComponent>,
-            &Collider,
+            &AppliedLocalColliderScale,
         ),
         (
             Or<(
@@ -445,6 +448,12 @@ pub(crate) fn sync_brick_physics_after_changes(
                 With<MeshComponent>,
             )>,
             With<PhysicsAttached>,
+            With<Collider>,
+            Or<(
+                Changed<Transform>,
+                Changed<crate::common::game::bricks::components::BrickShapeComponent>,
+                Changed<crate::common::game::bricks::components::BrickPhysics>,
+            )>,
         ),
     >,
 ) {
@@ -460,7 +469,7 @@ pub(crate) fn sync_brick_physics_after_changes(
         phys_ref_opt,
         mesh3d_opt,
         mesh_comp_opt,
-        collider,
+        applied_scale,
     ) in &query
     {
         let shape_opt = shape_ref_opt.as_ref().map(|r| &**r);
@@ -481,9 +490,11 @@ pub(crate) fn sync_brick_physics_after_changes(
             .as_ref()
             .map(|r| r.is_changed())
             .unwrap_or(false);
+        // Avian owns the effective collider scale, which can include a parent's
+        // scale. Compare local edits to the last local scale applied here.
         let needs_update = shape_changed
             || phys_changed
-            || (collider.scale() - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;
+            || (applied_scale.0 - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;
         if !needs_update {
             continue;
         }

@@ -125,9 +125,10 @@ impl CloudQuality {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum ViewDistance {
     Low,
+    #[default]
     Medium,
     High,
 }
