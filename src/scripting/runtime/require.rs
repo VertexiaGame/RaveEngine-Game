@@ -1,4 +1,10 @@
+use crate::scripting::ecs::ModuleScript;
 use crate::scripting::userdata::instance::Instance;
+use crate::scripting::vm::{
+    compiler::compile_script,
+    sandbox::{current_caller_frame, set_caller_frame},
+    server_vm::WorldRef,
+};
 use bevy::prelude::*;
 use mlua::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -11,117 +17,59 @@ pub struct ModuleCache {
 
 pub struct ModuleCacheRef(pub Arc<Mutex<ModuleCache>>);
 
-pub fn register_require(lua: &Lua) -> Result<(), mlua::Error> {
-    let require_fn = lua.create_function(|lua, value: LuaValue| {
-        let instance = match value {
-            LuaValue::UserData(ref ud) => ud.borrow::<Instance>().map_err(|_| {
-                mlua::Error::RuntimeError(
-                    "require expects an Instance representing a ModuleScript".to_string(),
-                )
-            })?,
-            _ => {
-                return Err(mlua::Error::RuntimeError(
-                    "require expects an Instance representing a ModuleScript".to_string(),
-                ));
-            }
+pub fn register_require(lua: &Lua) -> LuaResult<()> {
+    let require = lua.create_function(|lua, value: LuaValue| {
+        let expected = || LuaError::runtime("require expects a ModuleScript instance");
+        let LuaValue::UserData(value) = value else {
+            return Err(expected());
         };
+        let instance = *value.borrow::<Instance>().map_err(|_| expected())?;
 
         let world_ref = lua
-            .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()
-            .unwrap();
+            .app_data_ref::<WorldRef>()
+            .ok_or_else(|| LuaError::runtime("Instance world is unavailable"))?;
         let world = unsafe { &*world_ref.0 };
-
-        let module_comp = world
-            .get::<crate::scripting::ecs::ModuleScript>(instance.entity)
-            .ok_or_else(|| {
-                mlua::Error::RuntimeError("Provided Instance is not a ModuleScript".to_string())
-            })?;
-
-        let cache_ref = lua
-            .app_data_ref::<crate::scripting::runtime::require::ModuleCacheRef>()
-            .unwrap();
+        let module = world
+            .get::<ModuleScript>(instance.entity)
+            .ok_or_else(|| LuaError::runtime("Provided Instance is not a ModuleScript"))?;
+        let cache = lua.app_data_ref::<ModuleCacheRef>().unwrap();
         {
-            let mut cache = cache_ref.0.lock().unwrap();
-            if let Some(val) = cache.cached_results.get(&instance.entity) {
-                return Ok(val.clone());
+            let mut cache = cache.0.lock().unwrap();
+            if let Some(result) = cache.cached_results.get(&instance.entity) {
+                return Ok(result.clone());
             }
-            if cache.loading_modules.contains(&instance.entity) {
-                return Err(mlua::Error::RuntimeError(
-                    "Cyclic require dependency detected for ModuleScript".to_string(),
+            if !cache.loading_modules.insert(instance.entity) {
+                return Err(LuaError::runtime(
+                    "Cyclic require dependency detected for ModuleScript",
                 ));
             }
-            cache.loading_modules.insert(instance.entity);
         }
 
-        let code = module_comp.code.clone();
-        let func = match crate::scripting::vm::compiler::compile_code(
-            lua,
-            &code,
-            &format!("ModuleScript[{}]", instance.entity),
-        ) {
-            Ok(f) => f,
-            Err(e) => {
-                let mut cache = cache_ref.0.lock().unwrap();
-                cache.loading_modules.remove(&instance.entity);
-                return Err(e);
+        // Copy the source before running Luau, which can mutate or destroy the instance.
+        let code = module.code.clone();
+        let name = format!("ModuleScript[{}]", instance.entity);
+        let result = compile_script(lua, &code, &name, instance).and_then(|function| {
+            let (caller, line) = current_caller_frame(lua);
+            set_caller_frame(lua, name, None);
+            let result = function.call::<LuaMultiValue>(());
+            set_caller_frame(lua, caller, line);
+            let mut values = result?;
+            if values.len() != 1 {
+                return Err(LuaError::runtime(
+                    "ModuleScript must return exactly one value",
+                ));
             }
-        };
+            Ok(values.pop_front().unwrap())
+        });
 
-        let (meta, script_env) = match (lua.create_table(), lua.create_table()) {
-            (Ok(m), Ok(t)) => (m, t),
-            (Err(e), _) | (_, Err(e)) => {
-                let mut cache = cache_ref.0.lock().unwrap();
-                cache.loading_modules.remove(&instance.entity);
-                return Err(e);
-            }
-        };
-        if let Err(e) = meta
-            .set("__index", lua.globals())
-            .and_then(|_| script_env.set_metatable(Some(meta)))
-            .and_then(|_| {
-                script_env.set(
-                    "script",
-                    Instance {
-                        entity: instance.entity,
-                    },
-                )
-            })
-            .and_then(|_| func.set_environment(script_env))
-        {
-            let mut cache = cache_ref.0.lock().unwrap();
-            cache.loading_modules.remove(&instance.entity);
-            return Err(e);
+        let mut cache = cache.0.lock().unwrap();
+        cache.loading_modules.remove(&instance.entity);
+        if let Ok(value) = &result {
+            cache.cached_results.insert(instance.entity, value.clone());
         }
-
-        let res = {
-            crate::scripting::vm::sandbox::set_caller_frame(
-                lua,
-                format!("ModuleScript[{}]", instance.entity),
-                None,
-            );
-            match func.call::<LuaValue>(Instance {
-                entity: instance.entity,
-            }) {
-                Ok(v) => v,
-                Err(e) => {
-                    let mut cache = cache_ref.0.lock().unwrap();
-                    cache.loading_modules.remove(&instance.entity);
-                    return Err(e);
-                }
-            }
-        };
-
-        {
-            let mut cache = cache_ref.0.lock().unwrap();
-            cache.loading_modules.remove(&instance.entity);
-            cache.cached_results.insert(instance.entity, res.clone());
-        }
-
-        Ok(res)
+        result
     })?;
-
-    lua.globals().set("require", require_fn)?;
-    Ok(())
+    lua.globals().set("require", require)
 }
 
 #[cfg(test)]
@@ -172,13 +120,16 @@ mod tests {
     }
 
     #[test]
-    fn require_returns_first_return_value() {
+    fn require_enforces_a_single_return_value() {
         let mut world = test_world();
-        let module = spawn_module(&mut world, "M", "return 1, 2, 3");
+        let cases =
+            ["return", "return 1, 2", "return nil"].map(|code| spawn_module(&mut world, "M", code));
         let vm = test_vm(&mut world);
-
-        let res = require_of(&vm, module).unwrap();
-        assert_eq!(res, LuaValue::Integer(1));
+        for module in &cases[..2] {
+            let error = require_of(&vm, *module).unwrap_err();
+            assert!(error.to_string().contains("exactly one value"));
+        }
+        assert_eq!(require_of(&vm, cases[2]).unwrap(), LuaValue::Nil);
     }
 
     #[test]

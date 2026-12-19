@@ -1,6 +1,8 @@
 use crate::common::game::assets::components::{Image, Mesh, Sound};
-use crate::scripting::userdata::instance::Instance;
+use crate::scripting::userdata::instance::{Instance, hierarchy::detach};
+use crate::scripting::vm::{sandbox::try_spawn_entity, server_vm::WorldRef};
 use bevy::prelude::*;
+use lightyear::prelude::Replicate;
 use mlua::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -15,73 +17,63 @@ impl LuaUserData for AssetService {
         methods.add_meta_method(
             LuaMetaMethod::Index,
             |lua, _, key: mlua::LuaString| match key.to_str()?.as_ref() {
-                "ClassName" => Ok(LuaValue::String(lua.create_string("AssetService")?)),
-                "Name" => Ok(LuaValue::String(lua.create_string("AssetService")?)),
+                "ClassName" | "Name" => Ok(LuaValue::String(lua.create_string("AssetService")?)),
                 _ => Ok(LuaValue::Nil),
             },
         );
 
         methods.add_method("GetAsset", |lua, _, asset_id: u32| {
-            crate::scripting::vm::sandbox::try_spawn_entity(lua)?;
-            let world_ref = lua
-                .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()
-                .unwrap();
-            let world = unsafe { &mut *world_ref.0 };
-            let entity = world
-                .spawn((
-                    Name::new("Image"),
-                    Transform::default(),
-                    Image {
-                        asset_id,
-                        face: None,
-                    },
-                    lightyear::prelude::Replicate::default(),
-                ))
-                .id();
-            lua.create_userdata(Instance { entity })
-                .map(LuaValue::UserData)
+            create_asset(
+                lua,
+                "Image",
+                Image {
+                    asset_id,
+                    ..default()
+                },
+            )
         });
 
         methods.add_method("GetMesh", |lua, _, asset_id: u32| {
-            crate::scripting::vm::sandbox::try_spawn_entity(lua)?;
-            let world_ref = lua
-                .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()
-                .unwrap();
-            let world = unsafe { &mut *world_ref.0 };
-            let entity = world
-                .spawn((
-                    Name::new("Mesh"),
-                    Transform::default(),
-                    Mesh {
-                        asset_id,
-                        normalize: false,
-                    },
-                    lightyear::prelude::Replicate::default(),
-                ))
-                .id();
-            lua.create_userdata(Instance { entity })
-                .map(LuaValue::UserData)
+            create_asset(
+                lua,
+                "Mesh",
+                Mesh {
+                    asset_id,
+                    ..default()
+                },
+            )
         });
 
         methods.add_method("GetSound", |lua, _, asset_id: u32| {
-            crate::scripting::vm::sandbox::try_spawn_entity(lua)?;
-            let world_ref = lua
-                .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()
-                .unwrap();
-            let world = unsafe { &mut *world_ref.0 };
-            let entity = world
-                .spawn((
-                    Name::new("Sound"),
-                    Transform::default(),
-                    Sound {
-                        asset_id,
-                        ..Sound::default()
-                    },
-                    lightyear::prelude::Replicate::default(),
-                ))
-                .id();
-            lua.create_userdata(Instance { entity })
-                .map(LuaValue::UserData)
+            create_asset(
+                lua,
+                "Sound",
+                Sound {
+                    asset_id,
+                    ..default()
+                },
+            )
         });
     }
+}
+
+fn create_asset(lua: &Lua, name: &'static str, asset: impl Component) -> LuaResult<LuaAnyUserData> {
+    let world_ref = lua
+        .app_data_ref::<WorldRef>()
+        .ok_or_else(|| LuaError::runtime("Instance world is unavailable"))?;
+    try_spawn_entity(lua)?;
+    let world = unsafe { &mut *world_ref.0 };
+    let mut entity = world.spawn_empty();
+    let handle = match lua.create_userdata(Instance {
+        entity: entity.id(),
+    }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            entity.despawn();
+            return Err(error);
+        }
+    };
+    entity.insert((Name::new(name), Transform::default(), asset));
+    detach(entity, Some(Replicate::default()));
+    Ok(handle)
 }

@@ -2,7 +2,7 @@ use bevy::{
     prelude::*,
     render::{
         extract_resource::ExtractResource,
-        render_resource::{AsBindGroup, ShaderType, UniformBuffer},
+        render_resource::{ShaderType, UniformBuffer},
     },
 };
 
@@ -33,11 +33,10 @@ pub(crate) struct CloudsUniform {
     pub sun_dir: Vec4,
     pub sun_color: Vec4,
     pub camera_translation: Vec3,
-    pub time: f32,
+    pub frame_index: u32,
     pub reprojection_strength: f32,
     pub render_resolution: Vec2,
     pub inverse_camera_view: Mat4,
-    pub previous_inverse_camera_view: Mat4,
     pub inverse_camera_projection: Mat4,
     pub wind_displacement: Vec3,
     pub atlas_seed: f32,
@@ -72,11 +71,10 @@ impl Default for CloudsUniform {
             sun_dir: Vec4::ZERO,
             sun_color: Vec4::ZERO,
             camera_translation: Vec3::ZERO,
-            time: 0.0,
+            frame_index: 0,
             reprojection_strength: 0.95,
             render_resolution: Vec2::new(1920.0, 1080.0),
             inverse_camera_view: Mat4::IDENTITY,
-            previous_inverse_camera_view: Mat4::IDENTITY,
             inverse_camera_projection: Mat4::IDENTITY,
             wind_displacement: Vec3::new(-11.0, 0.0, 23.0),
             atlas_seed: 0.0,
@@ -91,20 +89,15 @@ pub(crate) struct CloudsUniformBuffer {
     pub buffer: UniformBuffer<CloudsUniform>,
 }
 
-#[derive(Resource, Clone, ExtractResource, AsBindGroup)]
+#[derive(Resource, Clone, ExtractResource, PartialEq, Eq)]
 pub(crate) struct CloudsImage {
-    #[storage_texture(0, image_format = Rgba16Float, access = ReadWrite)]
     pub cloud_render_image: Handle<Image>,
 
-    #[storage_texture(1, image_format = Rgba16Float, access = ReadOnly)]
     pub cloud_render_previous_image: Handle<Image>,
 
-    #[storage_texture(2, image_format = Rgba8Unorm, access = ReadWrite)]
     pub cloud_atlas_image: Handle<Image>,
 
-    #[storage_texture(3, image_format = Rgba8Unorm, access = ReadWrite, dimension = "3d")]
     pub cloud_worley_image: Handle<Image>,
 
-    #[storage_texture(4, image_format = Rgba16Float, access = WriteOnly)]
     pub sky_image: Handle<Image>,
 }

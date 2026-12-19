@@ -21,9 +21,9 @@ fn cache_app() -> App {
 #[test]
 fn discovers_service_entities() {
     let mut app = cache_app();
-    let workspace = app.world_mut().spawn(Name::new("Workspace")).id();
-    let players = app.world_mut().spawn(Name::new("Players")).id();
-    let lighting = app.world_mut().spawn(Name::new("Lighting")).id();
+    let workspace = app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
+    let players = app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer)).id();
+    let lighting = app.world_mut().spawn((Name::new("Lighting"), crate::common::net::components::LightingServiceContainer)).id();
 
     app.update();
 
@@ -34,19 +34,18 @@ fn discovers_service_entities() {
 }
 
 #[test]
-fn refreshes_renamed_and_recreated_services() {
+fn ignores_same_named_objects_and_refreshes_recreated_services() {
     let mut app = cache_app();
-    let old_workspace = app.world_mut().spawn(Name::new("Workspace")).id();
-    let old_players = app.world_mut().spawn(Name::new("Players")).id();
-    app.world_mut().spawn(Name::new("Lighting"));
+    let old_workspace = app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
+    let old_players = app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer)).id();
+    app.world_mut().spawn((Name::new("Lighting"), crate::common::net::components::LightingServiceContainer));
     app.update();
 
-    app.world_mut()
-        .entity_mut(old_workspace)
-        .insert(Name::new("Renamed"));
+    app.world_mut().despawn(old_workspace);
+    app.world_mut().spawn(Name::new("Workspace"));
     app.world_mut().despawn(old_players);
-    let workspace = app.world_mut().spawn(Name::new("Workspace")).id();
-    let players = app.world_mut().spawn(Name::new("Players")).id();
+    let workspace = app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
+    let players = app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer)).id();
     app.update();
 
     let cache = app.world().resource::<ServiceEntities>();
@@ -62,6 +61,42 @@ fn script_app() -> App {
     app.world_mut().insert_resource(ServerScriptVM::new());
     app.world_mut().insert_resource(ClientScriptVM::new());
     app
+}
+
+#[test]
+fn cloned_scripts_only_start_after_parenting_and_keep_their_enabled_state() {
+    let mut app = script_app();
+    let workspace = app.world_mut()
+        .spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot))
+        .id();
+    let template = app.world_mut().spawn((Name::new("Template"), ChildOf(workspace))).id();
+    for (enabled, code) in [
+        (true, "if script.Parent.Name == 'Copy' then _G.copy_ran = true end"),
+        (false, "if script.Parent.Name == 'Copy' then _G.disabled_ran = true end"),
+    ] {
+        app.world_mut().spawn((
+            Name::new("TemplateScript"),
+            ChildOf(template),
+            ServerScript { enabled, code: code.to_owned(), ..default() },
+        ));
+    }
+    app.world_mut().spawn(ServerScript {
+        code: r#"
+            _G.copy = workspace:FindFirstChild("Template"):Clone()
+            _G.copy.Name = "Copy"
+            task.defer(function()
+                assert(_G.copy_ran == nil)
+                _G.copy.Parent = workspace
+            end)
+        "#.to_owned(),
+        ..default()
+    });
+
+    app.update();
+    assert!(matches!(server_global::<LuaValue>(&app, "copy_ran"), LuaValue::Nil));
+    app.update();
+    assert!(server_global::<bool>(&app, "copy_ran"));
+    assert!(matches!(server_global::<LuaValue>(&app, "disabled_ran"), LuaValue::Nil));
 }
 
 fn server_global<T: FromLua>(app: &App, name: &str) -> T {
@@ -88,7 +123,7 @@ fn player_life_luau_damage_and_respawn_follow_humanoid_lifecycle() {
     use crate::server::player::life::HealthChanges;
 
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer));
     app.world_mut().spawn(ServerScript {
         code: r#"
@@ -178,7 +213,7 @@ fn player_life_local_scripts_observe_replicated_death_and_cannot_change_health()
     use crate::common::net::player_life::PlayerLife;
 
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((Name::new("Players"), PlayersServiceContainer));
     let player = app.world_mut().spawn((Player::default(), PlayerLife::default(), crate::client::LocalPlayer)).id();
     app.world_mut().spawn(LocalScript {
@@ -379,7 +414,7 @@ fn touched_fires_once_per_contact() {
 #[test]
 fn run_service_events_fire_every_frame() {
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((
         Name::new("Connector"),
         ServerScript {
@@ -388,8 +423,9 @@ fn run_service_events_fire_every_frame() {
                         _G.hb = (_G.hb or 0) + 1
                         _G.last_dt = dt
                     end)
-                    RunService.Stepped:Connect(function(dt)
+                    RunService.Stepped:Connect(function(time, dt)
                         _G.stepped = (_G.stepped or 0) + 1
+                        _G.step_delta = dt
                     end)
                 "#
             .to_string(),
@@ -402,6 +438,7 @@ fn run_service_events_fire_every_frame() {
     assert_eq!(server_global::<i32>(&app, "stepped"), 1);
     let dt: f64 = server_global(&app, "last_dt");
     assert!(dt >= 0.0, "Heartbeat must pass the frame delta");
+    assert_eq!(server_global::<f64>(&app, "step_delta"), dt);
 
     app.update();
     assert_eq!(server_global::<i32>(&app, "hb"), 2);

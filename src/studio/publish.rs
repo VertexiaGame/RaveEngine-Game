@@ -1,3 +1,4 @@
+use crate::studio::ui::{components, visuals as theme};
 use bevy::prelude::*;
 use bevy_egui::egui;
 use std::time::Duration;
@@ -83,7 +84,11 @@ impl PublishWindow {
         self.editing_game_id.is_some()
     }
     pub fn editing_base(&self) -> String {
-        let trimmed = self.editing_base_url.trim().trim_end_matches('/').to_string();
+        let trimmed = self
+            .editing_base_url
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
         if trimmed.is_empty() {
             crate::common::net::api::api_base()
         } else {
@@ -98,7 +103,13 @@ pub fn publish_game(
     description: &str,
     vrtx_bytes: Vec<u8>,
 ) -> Result<i32, String> {
-    publish_game_with_base(&crate::common::net::api::api_base(), ukey, title, description, vrtx_bytes)
+    publish_game_with_base(
+        &crate::common::net::api::api_base(),
+        ukey,
+        title,
+        description,
+        vrtx_bytes,
+    )
 }
 pub fn publish_game_with_base(
     base: &str,
@@ -152,7 +163,12 @@ pub fn publish_game_with_base(
 }
 
 pub fn publish_game_update(ukey: &str, game_id: i32, vrtx_bytes: Vec<u8>) -> Result<i32, String> {
-    publish_game_update_with_base(&crate::common::net::api::api_base(), ukey, game_id, vrtx_bytes)
+    publish_game_update_with_base(
+        &crate::common::net::api::api_base(),
+        ukey,
+        game_id,
+        vrtx_bytes,
+    )
 }
 pub fn publish_game_update_with_base(
     base: &str,
@@ -228,7 +244,9 @@ fn fetch_publish_games(base: &str, ukey: &str) -> Result<Vec<StudioGameEntry>, S
         .send()
         .map_err(|e| format!("games request failed: {e}"))?;
     let status = resp.status();
-    let body = resp.text().map_err(|e| format!("read games response: {e}"))?;
+    let body = resp
+        .text()
+        .map_err(|e| format!("read games response: {e}"))?;
     if !status.is_success() {
         return Err(format!("games failed {status}: {body}"));
     }
@@ -290,7 +308,11 @@ fn ensure_publish_games(window: &mut PublishWindow, base: &str, ukey: &str) {
         window.games_receiver = None;
         window.games_fetched_for = Some(fingerprint);
     }
-    if !window.games_loading && window.games_receiver.is_none() && window.games_error.is_none() && window.games.is_empty() {
+    if !window.games_loading
+        && window.games_receiver.is_none()
+        && window.games_error.is_none()
+        && window.games.is_empty()
+    {
         window.games_loading = true;
         let (tx, rx) = crossbeam_channel::unbounded();
         window.games_receiver = Some(rx);
@@ -325,26 +347,46 @@ pub fn draw_publish_window(
     let mut select_game: Option<StudioGameEntry> = None;
     let mut goto_create = false;
     let mut goto_picker = false;
+    let size = (ctx.content_rect().size() - egui::vec2(30.0, 30.0)).max(egui::vec2(140.0, 120.0));
     egui::Window::new("Publish to VERTEXIA")
+        .default_size(egui::vec2(380.0, 300.0).min(size))
+        .max_size(size)
+        .frame(components::raised_frame(&ctx.global_style()))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.set_min_width(360.0);
-            if window.editing_game_id.is_some() {
-                draw_update_view(ui, window, &mut request, &mut cancelled, &mut goto_picker);
-            } else if window.show_create_form {
-                draw_create_view(ui, window, &mut request, &mut cancelled, &mut goto_picker);
-            } else {
-                draw_picker_view(
-                    ui,
-                    window,
-                    &games_snapshot,
-                    &mut select_game,
-                    &mut goto_create,
-                    &mut cancelled,
-                );
-            }
+            ui.set_width(size.x.min(380.0));
+            egui::ScrollArea::vertical()
+                .max_height((size.y - 44.0).max(72.0))
+                .show(ui, |ui| {
+                    if window.editing_game_id.is_some() {
+                        draw_update_view(
+                            ui,
+                            window,
+                            &mut request,
+                            &mut cancelled,
+                            &mut goto_picker,
+                        );
+                    } else if window.show_create_form {
+                        draw_create_view(
+                            ui,
+                            window,
+                            &mut request,
+                            &mut cancelled,
+                            &mut goto_picker,
+                        );
+                    } else {
+                        draw_picker_view(
+                            ui,
+                            window,
+                            &games_snapshot,
+                            &mut select_game,
+                            &mut goto_create,
+                            &mut cancelled,
+                        );
+                    }
+                });
         });
     if let Some(game) = select_game {
         let fallback = format!("Game #{}", game.id);
@@ -377,9 +419,9 @@ fn draw_status(ui: &mut egui::Ui, window: &PublishWindow) {
     if let Some(status) = window.status.clone() {
         let is_success = window.published_game_id.is_some();
         ui.label(egui::RichText::new(status).size(12.0).color(if is_success {
-            egui::Color32::from_rgb(30, 120, 40)
+            theme::SUCCESS
         } else {
-            egui::Color32::from_rgb(200, 40, 40)
+            theme::ERROR
         }));
         ui.add_space(4.0);
     }
@@ -393,15 +435,13 @@ fn draw_update_view(
     goto_picker: &mut bool,
 ) {
     let game_id = window.editing_game_id.unwrap_or(0);
-    ui.label(
-        egui::RichText::new("Update your game")
-            .size(18.0)
-            .strong(),
-    );
+    ui.label(egui::RichText::new("Update your game").size(18.0).strong());
     ui.add_space(4.0);
     ui.label(
-        egui::RichText::new(format!("This will replace what is live for game #{game_id}"))
-            .size(12.0),
+        egui::RichText::new(format!(
+            "This will replace what is live for game #{game_id}"
+        ))
+        .size(12.0),
     );
     ui.add_space(12.0);
     ui.label(egui::RichText::new("Title").size(11.0).strong());
@@ -422,16 +462,11 @@ fn draw_update_view(
             .desired_rows(3)
             .desired_width(f32::INFINITY),
     );
-    ui.label(
-        egui::RichText::new("Change the name and description on the website").size(11.0),
-    );
+    ui.label(egui::RichText::new("Change the name and description on the website").size(11.0));
     ui.add_space(8.0);
     draw_status(ui, window);
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!window.publishing, egui::Button::new("Update"))
-            .clicked()
-        {
+    ui.horizontal_wrapped(|ui| {
+        if components::action(ui, "Update", !window.publishing, theme::ACCENT).clicked() {
             *request = Some(PublishCreateRequest {
                 title: window.title.trim().to_string(),
                 description: window.description.trim().to_string(),
@@ -484,13 +519,14 @@ fn draw_create_view(
     );
     ui.add_space(8.0);
     draw_status(ui, window);
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                !window.publishing && !window.title.trim().is_empty(),
-                egui::Button::new("Publish"),
-            )
-            .clicked()
+    ui.horizontal_wrapped(|ui| {
+        if components::action(
+            ui,
+            "Publish",
+            !window.publishing && !window.title.trim().is_empty(),
+            theme::ACCENT,
+        )
+        .clicked()
         {
             *request = Some(PublishCreateRequest {
                 title: window.title.trim().to_string(),
@@ -519,13 +555,9 @@ fn draw_picker_view(
     goto_create: &mut bool,
     cancelled: &mut bool,
 ) {
-    ui.label(
-        egui::RichText::new("Your games")
-            .size(18.0)
-            .strong(),
-    );
+    ui.label(egui::RichText::new("Your games").size(18.0).strong());
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("Pick a game to update").size(12.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("Refresh").clicked() {
@@ -538,14 +570,14 @@ fn draw_picker_view(
     });
     ui.add_space(8.0);
     if window.games_loading && games.is_empty() && window.games_error.is_none() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::Spinner::new().size(16.0));
             ui.label(egui::RichText::new("Loading your games").size(12.0));
         });
         ui.add_space(8.0);
     }
     if let Some(err) = window.games_error.clone() {
-        ui.label(egui::RichText::new(err).size(12.0).color(egui::Color32::from_rgb(200, 40, 40)));
+        ui.label(egui::RichText::new(err).size(12.0).color(theme::ERROR));
         ui.add_space(4.0);
         if ui.button("Retry").clicked() {
             window.games_error = None;
@@ -561,7 +593,7 @@ fn draw_picker_view(
     }
     if !games.is_empty() {
         egui::ScrollArea::vertical()
-            .max_height(320.0)
+            .max_height((ui.ctx().content_rect().height() * 0.45).min(280.0))
             .show(ui, |ui| {
                 for game in games {
                     let mut display = game.name.trim().to_string();
@@ -571,7 +603,10 @@ fn draw_picker_view(
                         display = display.chars().take(32).collect::<String>();
                     }
                     if ui
-                        .add_sized(egui::vec2(ui.available_width(), 56.0), egui::Button::new(display))
+                        .add_sized(
+                            egui::vec2(ui.available_width(), 56.0),
+                            egui::Button::new(display),
+                        )
                         .on_hover_text(format!("Update game #{}", game.id))
                         .clicked()
                     {

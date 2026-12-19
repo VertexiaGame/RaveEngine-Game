@@ -1,4 +1,5 @@
 use bevy::camera_controller::free_camera::FreeCamera;
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::ScreenSpaceAmbientOcclusion;
@@ -18,7 +19,10 @@ pub fn setup_studio(
 
     let mut camera = commands.spawn((
         Camera3d::default(),
-        Camera::default(),
+        Camera {
+            is_active: false,
+            ..default()
+        },
         Projection::Perspective(PerspectiveProjection {
             far: 3000.0,
             fov: 80.0f32.to_radians(),
@@ -65,17 +69,30 @@ pub fn setup_studio(
         Camera3d::default(),
         Camera {
             order: 1,
+            is_active: false,
             clear_color: ClearColorConfig::None,
             ..default()
         },
         Tonemapping::None,
         editor_msaa,
-        bevy::camera::visibility::RenderLayers::layer(1),
-        bevy_egui::PrimaryEguiContext,
+        RenderLayers::layer(1),
         GizmoCamera,
     ));
 
-    commands.spawn((Name::new("Workspace"),));
+    // The Studio chrome and popups use the full window, independently of the scene cameras.
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 2,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        Tonemapping::None,
+        RenderLayers::none(),
+        bevy_egui::PrimaryEguiContext,
+    ));
+
+    commands.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
 
     commands.spawn((
         Name::new("Players"),
@@ -111,6 +128,7 @@ pub fn disable_camera_on_ui_interaction(
     mut picking_settings: ResMut<bevy::picking::PickingSettings>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     hover_state: Res<crate::studio::tools::HoverState>,
+    viewport: Res<crate::studio::ui::EditorViewport>,
     onboarding_state: Res<State<crate::studio::tools::OnboardingState>>,
     playtest: Option<Res<crate::client::PlaytestState>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
@@ -122,6 +140,7 @@ pub fn disable_camera_on_ui_interaction(
     let playtesting_active = playtest.map_or(false, |p| p.active);
 
     let right_mouse_held = mouse_buttons.pressed(MouseButton::Right);
+    let right_mouse_released = mouse_buttons.just_released(MouseButton::Right);
     let movement_keys_held = keys.any_pressed([
         KeyCode::KeyW,
         KeyCode::KeyA,
@@ -141,9 +160,11 @@ pub fn disable_camera_on_ui_interaction(
         KeyCode::Digit1,
         KeyCode::Digit2,
         KeyCode::Digit3,
+        KeyCode::Digit4,
         KeyCode::Numpad1,
         KeyCode::Numpad2,
         KeyCode::Numpad3,
+        KeyCode::Numpad4,
         KeyCode::KeyF,
     ]);
     let shortcuts_active = ctrl_held || shortcut_keys_held;
@@ -171,7 +192,7 @@ pub fn disable_camera_on_ui_interaction(
     ]);
 
     if let Ok(ctx) = contexts.ctx_mut() {
-        let wants_input = ctx.egui_wants_pointer_input()
+        let wants_input = !viewport.allows_pointer(ctx)
             || ctx.egui_wants_keyboard_input()
             || hover_state.is_hovering_ui
             || onboarding_active
@@ -179,8 +200,10 @@ pub fn disable_camera_on_ui_interaction(
         for mut state in &mut camera_query {
             state.enabled = !wants_input && (right_mouse_held || !shortcuts_active);
         }
-        picking_settings.is_enabled =
-            !wants_input && !camera_moving && (cursor_moved || mouse_pressed);
+        picking_settings.is_enabled = !wants_input
+            && (right_mouse_held
+                || right_mouse_released
+                || (!camera_moving && (cursor_moved || mouse_pressed)));
     }
 }
 
@@ -208,19 +231,25 @@ pub fn sync_gizmo_camera(
     }
 }
 
-pub fn toggle_editor_camera_active(
+pub(crate) fn sync_editor_viewport(
+    viewport: Res<crate::studio::ui::EditorViewport>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     playtest: Option<Res<crate::client::PlaytestState>>,
-    mut camera_query: Query<
-        &mut Camera,
-        (
-            With<bevy::camera_controller::free_camera::FreeCamera>,
-            Without<crate::client::player::PlayerCamera>,
-        ),
-    >,
+    mut cameras: Query<(&mut Camera, Has<GizmoCamera>), Or<(With<FreeCamera>, With<GizmoCamera>)>>,
 ) {
-    let playtesting_active = playtest.map_or(false, |p| p.active);
-    for mut camera in &mut camera_query {
-        camera.is_active = !playtesting_active;
+    let window_size = windows.single().map_or(UVec2::ZERO, Window::physical_size);
+    let playtesting = playtest.is_some_and(|state| state.active);
+    let bounds = (!playtesting).then(|| viewport.physical_bounds(window_size)).flatten();
+    for (mut camera, gizmo) in &mut cameras {
+        let active = bounds.is_some() || (gizmo && playtesting && window_size.min_element() > 0);
+        if camera.is_active != active {
+            camera.is_active = active;
+        }
+        let previous = camera.viewport.as_ref().map(|view| (view.physical_position, view.physical_size));
+        let next = bounds.as_ref().map(|view| (view.physical_position, view.physical_size));
+        if previous != next {
+            camera.viewport = bounds.clone();
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::prelude::*;
+use bevy_egui::{EguiContexts, EguiTextureHandle, egui::TextureId};
 
 #[derive(Resource)]
 pub struct StudioUiAssets {
@@ -28,31 +29,31 @@ pub struct StudioUiAssets {
 
 #[derive(Resource, Default)]
 pub struct StudioUiTextureIds {
-    pub move_tex: Option<bevy_egui::egui::TextureId>,
-    pub rotate_tex: Option<bevy_egui::egui::TextureId>,
-    pub scale_tex: Option<bevy_egui::egui::TextureId>,
-    pub add_tex: Option<bevy_egui::egui::TextureId>,
-    pub workspace_tex: Option<bevy_egui::egui::TextureId>,
-    pub brick_tex: Option<bevy_egui::egui::TextureId>,
-    pub players_tex: Option<bevy_egui::egui::TextureId>,
-    pub lighting_tex: Option<bevy_egui::egui::TextureId>,
-    pub thumb_empty_tex: Option<bevy_egui::egui::TextureId>,
-    pub thumb_baseplate_tex: Option<bevy_egui::egui::TextureId>,
-    pub play_tex: Option<bevy_egui::egui::TextureId>,
-    pub playc_tex: Option<bevy_egui::egui::TextureId>,
-    pub stopp_tex: Option<bevy_egui::egui::TextureId>,
-    pub script_tex: Option<bevy_egui::egui::TextureId>,
-    pub localscript_tex: Option<bevy_egui::egui::TextureId>,
-    pub modulescript_tex: Option<bevy_egui::egui::TextureId>,
-    pub image_tex: Option<bevy_egui::egui::TextureId>,
-    pub mesh_tex: Option<bevy_egui::egui::TextureId>,
-    pub texture_tex: Option<bevy_egui::egui::TextureId>,
-    pub sound_tex: Option<bevy_egui::egui::TextureId>,
+    pub move_tex: Option<TextureId>,
+    pub rotate_tex: Option<TextureId>,
+    pub scale_tex: Option<TextureId>,
+    pub add_tex: Option<TextureId>,
+    pub workspace_tex: Option<TextureId>,
+    pub brick_tex: Option<TextureId>,
+    pub players_tex: Option<TextureId>,
+    pub lighting_tex: Option<TextureId>,
+    pub thumb_empty_tex: Option<TextureId>,
+    pub thumb_baseplate_tex: Option<TextureId>,
+    pub play_tex: Option<TextureId>,
+    pub playc_tex: Option<TextureId>,
+    pub stopp_tex: Option<TextureId>,
+    pub script_tex: Option<TextureId>,
+    pub localscript_tex: Option<TextureId>,
+    pub modulescript_tex: Option<TextureId>,
+    pub image_tex: Option<TextureId>,
+    pub mesh_tex: Option<TextureId>,
+    pub texture_tex: Option<TextureId>,
+    pub sound_tex: Option<TextureId>,
 }
 
 fn load_icon_image(path: &str, images: &mut Assets<Image>) -> Handle<Image> {
-    let bytes = std::fs::read(crate::common::core::assets::resolve_asset_path(path))
-        .unwrap_or_default();
+    let bytes =
+        std::fs::read(crate::common::core::assets::resolve_asset_path(path)).unwrap_or_default();
     if bytes.is_empty() {
         return Handle::default();
     }
@@ -164,4 +165,62 @@ pub fn setup_ui_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>
         texture_icon,
         sound_icon,
     });
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StudioTextures {
+    pub thumb_empty_tex: TextureId,
+    pub thumb_baseplate_tex: TextureId,
+    pub move_tex: TextureId,
+    pub rotate_tex: TextureId,
+    pub scale_tex: TextureId,
+    pub add_tex: TextureId,
+    pub workspace_tex: TextureId,
+    pub brick_tex: TextureId,
+    pub players_tex: TextureId,
+    pub lighting_tex: TextureId,
+    pub play_tex: TextureId,
+    pub playc_tex: TextureId,
+    pub stopp_tex: TextureId,
+    pub script_tex: TextureId,
+    pub localscript_tex: TextureId,
+    pub modulescript_tex: TextureId,
+    pub image_tex: TextureId,
+    pub mesh_tex: TextureId,
+    pub texture_tex: TextureId,
+    pub sound_tex: TextureId,
+}
+
+impl StudioUiTextureIds {
+    pub(super) fn register(
+        &mut self,
+        contexts: &mut EguiContexts,
+        assets: &StudioUiAssets,
+    ) -> StudioTextures {
+        let mut texture = |id: &mut Option<TextureId>, handle: &Handle<Image>| {
+            *id.get_or_insert_with(|| contexts.add_image(EguiTextureHandle::Strong(handle.clone())))
+        };
+        StudioTextures {
+            thumb_empty_tex: texture(&mut self.thumb_empty_tex, &assets.thumb_empty),
+            thumb_baseplate_tex: texture(&mut self.thumb_baseplate_tex, &assets.thumb_baseplate),
+            move_tex: texture(&mut self.move_tex, &assets.move_icon),
+            rotate_tex: texture(&mut self.rotate_tex, &assets.rotate_icon),
+            scale_tex: texture(&mut self.scale_tex, &assets.scale_icon),
+            add_tex: texture(&mut self.add_tex, &assets.add_icon),
+            workspace_tex: texture(&mut self.workspace_tex, &assets.workspace_icon),
+            brick_tex: texture(&mut self.brick_tex, &assets.brick_icon),
+            players_tex: texture(&mut self.players_tex, &assets.players_icon),
+            lighting_tex: texture(&mut self.lighting_tex, &assets.lighting_icon),
+            play_tex: texture(&mut self.play_tex, &assets.play_icon),
+            playc_tex: texture(&mut self.playc_tex, &assets.playc_icon),
+            stopp_tex: texture(&mut self.stopp_tex, &assets.stopp_icon),
+            script_tex: texture(&mut self.script_tex, &assets.script_icon),
+            localscript_tex: texture(&mut self.localscript_tex, &assets.localscript_icon),
+            modulescript_tex: texture(&mut self.modulescript_tex, &assets.modulescript_icon),
+            image_tex: texture(&mut self.image_tex, &assets.image_icon),
+            mesh_tex: texture(&mut self.mesh_tex, &assets.mesh_icon),
+            texture_tex: texture(&mut self.texture_tex, &assets.texture_icon),
+            sound_tex: texture(&mut self.sound_tex, &assets.sound_icon),
+        }
+    }
 }

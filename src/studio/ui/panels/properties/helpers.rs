@@ -1,9 +1,7 @@
-use crate::common::game::bricks::components::Brick;
-use avian3d::prelude::{CollisionLayers, Friction, GravityScale, Mass, Restitution, RigidBody};
+use crate::studio::ui::visuals as theme;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
-
 
 pub(crate) fn current_brick_color(
     entity: Entity,
@@ -17,8 +15,19 @@ pub(crate) fn current_brick_color(
     studs_materials: &Assets<
         ExtendedMaterial<StandardMaterial, crate::common::game::bricks::studs::StudsExtension>,
     >,
-    mat_opt: Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, crate::common::game::bricks::studs::ShadowOpacityExtension>>>,
-    studs_mat_opt: Option<&MeshMaterial3d<ExtendedMaterial<StandardMaterial, crate::common::game::bricks::studs::StudsExtension>>>,
+    mat_opt: Option<
+        &MeshMaterial3d<
+            ExtendedMaterial<
+                StandardMaterial,
+                crate::common::game::bricks::studs::ShadowOpacityExtension,
+            >,
+        >,
+    >,
+    studs_mat_opt: Option<
+        &MeshMaterial3d<
+            ExtendedMaterial<StandardMaterial, crate::common::game::bricks::studs::StudsExtension>,
+        >,
+    >,
 ) -> Color {
     if let Ok(bc) = brick_colors.get(entity) {
         bc.color
@@ -67,9 +76,7 @@ pub(crate) fn write_brick_material(
     entity: Entity,
     material: crate::common::game::bricks::components::BrickMaterial,
 ) {
-    commands
-        .entity(entity)
-        .insert(material);
+    commands.entity(entity).insert(material);
 }
 
 pub(crate) fn draw_coord_edit(
@@ -131,27 +138,25 @@ pub(crate) fn asset_status_notice(
                 Some((
                     "This asset is pending, but because you are the creator, you are able to see it."
                         .to_string(),
-                    egui::Color32::from_rgb(160, 110, 0),
+                    theme::WARNING,
                     11.0,
                 ))
             } else {
                 Some((
                     "The asset is pending and has not been approved yet.".to_string(),
-                    egui::Color32::from_rgb(160, 110, 0),
+                    theme::WARNING,
                     12.0,
                 ))
             }
         }
         Some(crate::common::game::assets::status::AssetStatus::Rejected) => Some((
             "The asset has been declined and cannot be used.".to_string(),
-            egui::Color32::from_rgb(180, 60, 60),
+            theme::ERROR,
             12.0,
         )),
-        Some(crate::common::game::assets::status::AssetStatus::NotFound) => Some((
-            format!("{kind} not found."),
-            egui::Color32::from_rgb(180, 60, 60),
-            12.0,
-        )),
+        Some(crate::common::game::assets::status::AssetStatus::NotFound) => {
+            Some((format!("{kind} not found."), theme::ERROR, 12.0))
+        }
         _ => None,
     }
 }
@@ -163,10 +168,18 @@ pub(crate) fn draw_asset_status_row(
     current_uid: Option<i32>,
     kind: &str,
 ) {
-    if let Some((text, color, size)) = asset_status_notice(asset_id, asset_status, current_uid, kind)
+    if let Some((text, color, size)) =
+        asset_status_notice(asset_id, asset_status, current_uid, kind)
     {
         ui.label("");
         ui.label(egui::RichText::new(text).color(color).size(size));
         ui.end_row();
     }
+}
+
+pub(super) fn property_grid(id: &'static str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(76.0)
+        .spacing([7.0, 3.0])
 }

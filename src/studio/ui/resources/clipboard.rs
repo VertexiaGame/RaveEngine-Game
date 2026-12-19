@@ -1,37 +1,44 @@
+use crate::common::game::bricks::data::BrickData;
+use crate::studio::tools::{Selection, UndoCommand, UndoRedoHistory, spawn_tracked};
 use bevy::prelude::*;
+use std::collections::HashSet;
+
 #[derive(Resource, Default)]
-pub struct CopiedEntityBuffer {
-    pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
-    pub transform: Option<Transform>,
-    pub mesh: Option<Mesh3d>,
-    pub mesh_asset: Option<crate::common::game::assets::components::Mesh>,
-    pub sound_asset: Option<crate::common::game::assets::components::Sound>,
-    pub texture_children: Vec<crate::common::game::bricks::data::TextureChildData>,
-    pub texture: Option<crate::common::game::assets::components::Texture>,
-    pub material: Option<
-        MeshMaterial3d<
-            bevy::pbr::ExtendedMaterial<
-                StandardMaterial,
-                crate::common::game::bricks::studs::ShadowOpacityExtension,
-            >,
-        >,
-    >,
-    pub studs_material: Option<
-        MeshMaterial3d<
-            bevy::pbr::ExtendedMaterial<
-                StandardMaterial,
-                crate::common::game::bricks::studs::StudsExtension,
-            >,
-        >,
-    >,
-    pub name: Option<String>,
-    pub is_brick: bool,
-    pub shape: crate::common::game::bricks::components::BrickShape,
-    pub physics: Option<crate::common::game::bricks::components::BrickPhysics>,
-    pub show_studs: bool,
-    pub color: Option<Color>,
-    pub brick_material: crate::common::game::bricks::components::BrickMaterial,
+pub struct CopiedEntityBuffer(pub(crate) Option<BrickData>);
+
+impl CopiedEntityBuffer {
+    pub(crate) fn paste(
+        &self,
+        commands: &mut Commands,
+        history: &mut UndoRedoHistory,
+        selection: &mut Selection,
+        offset: f32,
+        mut names: HashSet<String>,
+    ) {
+        let Some(mut data) = self.0.clone() else {
+            return;
+        };
+        if data.texture.is_some() || (data.image.is_some() && data.parent.is_some()) {
+            let Some(parent) = data.parent else { return };
+            if commands.get_entity(parent).is_err() {
+                return;
+            }
+        } else {
+            if data.parent.take().is_some() {
+                if let Some(global) = data.global_transform {
+                    data.transform = global.compute_transform();
+                }
+            }
+            data.transform.translation += Vec3::new(offset, 0.0, offset);
+        }
+        data.global_transform = None;
+        data.name = crate::studio::tools::copy_name(&data.name, &mut names);
+        let (entity, _) = spawn_tracked(commands, &mut data);
+        history.push_command(UndoCommand::Spawn { entity, data });
+        selection.replace_entities(vec![entity]);
+    }
 }
+
 #[derive(Resource, Default)]
 pub struct HierarchyDraggedEntity {
     pub entity: Option<Entity>,

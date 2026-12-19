@@ -2,6 +2,7 @@ use crate::common::game::bricks::components::{BrickShapeComponent, SpawnLocation
 use crate::common::game::movement::PLAYER_HALF_HEIGHT;
 use crate::common::net::player_life::PLAYER_SPAWN_POSITION;
 use crate::common::net::player_life::PlayerLife;
+use crate::scripting::ecs::WorkspaceRoot;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::RngExt;
@@ -31,7 +32,7 @@ pub(crate) struct SpawnLocations<'w, 's> {
     >,
     transforms: Query<'w, 's, &'static Transform, Without<PlayerLife>>,
     parents: Query<'w, 's, &'static ChildOf>,
-    names: Query<'w, 's, &'static Name>,
+    workspace: Query<'w, 's, (), With<WorkspaceRoot>>,
 }
 
 pub(crate) fn is_in_workspace(
@@ -63,11 +64,7 @@ impl SpawnLocations<'_, '_> {
             entity,
             map_root,
             |entity| self.parents.get(entity).ok().map(ChildOf::parent),
-            |entity| {
-                self.names
-                    .get(entity)
-                    .is_ok_and(|name| name.as_str() == "Workspace")
-            },
+            |entity| self.workspace.contains(entity),
         )
     }
 
@@ -91,11 +88,7 @@ impl SpawnLocations<'_, '_> {
                 if let Ok(transform) = self.transforms.get(ancestor) {
                     affine = transform.compute_affine() * affine;
                 }
-                if self
-                    .names
-                    .get(ancestor)
-                    .is_ok_and(|name| name.as_str() == "Workspace")
-                {
+                if self.workspace.contains(ancestor) {
                     break;
                 }
             }

@@ -1,12 +1,31 @@
-use crate::scripting::vm::sandbox::{MAX_PENDING_TASKS, current_caller_frame, set_caller_frame};
+use crate::scripting::vm::sandbox::{MAX_PENDING_TASKS, current_caller_frame, current_script_owner};
 use crate::scripting::vm::scheduler::{LuaTask, SchedulerRef, duration_to_wake, yielded_to_wake};
 use bevy::prelude::*;
 use mlua::prelude::*;
+use std::time::Instant;
+
 pub fn register_task(lua: &Lua) -> mlua::Result<()> {
     let task_table = lua.create_table()?;
+    let origin = Instant::now();
+    let clock = lua.create_function(move |_, ()| Ok(origin.elapsed().as_secs_f64()))?;
     let wait_fn: LuaFunction = lua
-        .load("function(seconds) return coroutine.yield(seconds or 0) end")
-        .eval()?;
+        .load(
+            r#"function(clock, yield)
+            return function(seconds)
+                assert(seconds == nil or type(seconds) == "number", "task.wait expects a duration")
+                local start = clock()
+                yield(seconds or 0)
+                return clock() - start
+            end
+        end"#,
+        )
+        .eval::<LuaFunction>()?
+        .call((
+            clock,
+            lua.globals()
+                .get::<LuaTable>("coroutine")?
+                .get::<LuaFunction>("yield")?,
+        ))?;
     task_table.set("wait", wait_fn.clone())?;
     let spawn_fn = lua.create_function(|lua, (val, args): (LuaValue, LuaMultiValue)| {
         let thread = match val {
@@ -18,29 +37,28 @@ pub fn register_task(lua: &Lua) -> mlua::Result<()> {
                 ));
             }
         };
-        let (source, line) = current_caller_frame(lua);
+        let (source, _) = current_caller_frame(lua);
+        let owner = current_script_owner(lua);
+        let scheduler_ref = lua.app_data_ref::<SchedulerRef>().unwrap();
         {
-            let scheduler_ref = lua.app_data_ref::<SchedulerRef>().unwrap();
-            let scheduler = scheduler_ref.0.lock().unwrap();
-            if scheduler.tasks.len() + scheduler.deferred.len() >= MAX_PENDING_TASKS {
-                return Err(mlua::Error::RuntimeError(format!(
-                    "too many pending tasks (limit {MAX_PENDING_TASKS})"
-                )));
-            }
+            let mut scheduler = scheduler_ref.0.lock().unwrap();
+            check_capacity(&scheduler)?;
+            scheduler.in_flight += 1;
         }
-        crate::scripting::vm::sandbox::reset_tick_budgets(lua);
-        set_caller_frame(lua, source.clone(), line);
-        match thread.resume::<LuaValue>(args) {
+        // Nested resumes share the caller's execution and entity budgets.
+        let result = thread.resume::<LuaValue>(args);
+        let mut scheduler = scheduler_ref.0.lock().unwrap();
+        scheduler.in_flight -= 1;
+        match result {
             Ok(yielded) => {
                 if thread.status() == LuaThreadStatus::Resumable {
-                    let scheduler_ref = lua.app_data_ref::<SchedulerRef>().unwrap();
-                    let mut scheduler = scheduler_ref.0.lock().unwrap();
-                    let key = lua.create_registry_value(thread)?;
+                    let key = lua.create_registry_value(thread.clone())?;
                     scheduler.tasks.push(LuaTask {
                         thread_key: key,
                         wake_time: yielded_to_wake(yielded, std::time::Instant::now()),
                         callback_key: None,
                         source,
+                        owner,
                     });
                 }
             }
@@ -49,22 +67,24 @@ pub fn register_task(lua: &Lua) -> mlua::Result<()> {
                 crate::scripting::output::push_error("task.spawn", e.to_string());
             }
         }
-        Ok(())
+        Ok(thread)
     })?;
     task_table.set("spawn", spawn_fn.clone())?;
     let defer_fn = lua.create_function(|lua, f: LuaFunction| {
         let (source, _) = current_caller_frame(lua);
         let scheduler_ref = lua.app_data_ref::<SchedulerRef>().unwrap();
         let mut scheduler = scheduler_ref.0.lock().unwrap();
-        if scheduler.tasks.len() + scheduler.deferred.len() >= MAX_PENDING_TASKS {
-            return Err(mlua::Error::RuntimeError(format!(
-                "too many pending tasks (limit {MAX_PENDING_TASKS})"
-            )));
-        }
+        check_capacity(&scheduler)?;
         let thread = lua.create_thread(f)?;
-        let key = lua.create_registry_value(thread)?;
-        scheduler.deferred.push_back((key, source));
-        Ok(())
+        let key = lua.create_registry_value(thread.clone())?;
+        scheduler.deferred.push_back(LuaTask {
+            thread_key: key,
+            wake_time: None,
+            callback_key: None,
+            source,
+            owner: current_script_owner(lua),
+        });
+        Ok(thread)
     })?;
     let wrap_defer: LuaFunction = lua
         .load(
@@ -87,20 +107,17 @@ pub fn register_task(lua: &Lua) -> mlua::Result<()> {
         let (source, _) = current_caller_frame(lua);
         let scheduler_ref = lua.app_data_ref::<SchedulerRef>().unwrap();
         let mut scheduler = scheduler_ref.0.lock().unwrap();
-        if scheduler.tasks.len() + scheduler.deferred.len() >= MAX_PENDING_TASKS {
-            return Err(mlua::Error::RuntimeError(format!(
-                "too many pending tasks (limit {MAX_PENDING_TASKS})"
-            )));
-        }
+        check_capacity(&scheduler)?;
         let thread = lua.create_thread(f)?;
-        let key = lua.create_registry_value(thread)?;
+        let key = lua.create_registry_value(thread.clone())?;
         scheduler.tasks.push(LuaTask {
             thread_key: key,
             wake_time: Some(wake_time),
             callback_key: None,
             source,
+            owner: current_script_owner(lua),
         });
-        Ok(())
+        Ok(thread)
     })?;
     let wrap_delay: LuaFunction = lua
         .load(
@@ -122,4 +139,13 @@ pub fn register_task(lua: &Lua) -> mlua::Result<()> {
         .eval()?;
     lua.globals().set("delay", delay_global)?;
     Ok(())
+}
+
+fn check_capacity(scheduler: &crate::scripting::vm::scheduler::LuaScheduler) -> LuaResult<()> {
+    if scheduler.has_capacity() {
+        return Ok(());
+    }
+    Err(LuaError::runtime(format!(
+        "too many pending tasks (limit {MAX_PENDING_TASKS})"
+    )))
 }

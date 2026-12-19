@@ -12,6 +12,7 @@ use bevy::prelude::*;
         app.init_resource::<MarqueeState>();
         app.init_resource::<Selection>();
         app.init_resource::<ButtonInput<MouseButton>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<bevy_egui::EguiUserTextures>();
         let window = app
             .world_mut()
@@ -149,3 +150,86 @@ use bevy::prelude::*;
         assert!(active);
         assert_eq!(current, Some(Vec2::new(120.0, 120.0)));
     }
+
+#[test]
+fn escape_restores_transforms_for_both_drag_types() {
+    for gizmo_drag in [true, false] {
+        let mut app = App::new();
+        app.add_message::<Pointer<DragEnd>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<DragState>()
+            .init_resource::<PartDragState>()
+            .init_resource::<UndoRedoHistory>()
+            .add_systems(Update, (handle_drag_end, handle_part_drag_end).chain());
+
+        let original = Transform::from_xyz(1.0, 2.0, 3.0);
+        let entity = app.world_mut().spawn(Transform::from_scale(Vec3::splat(2.0))).id();
+        let starts = vec![DragStartData {
+            entity,
+            local_transform: original,
+            world_translation: original.translation,
+            world_rotation: original.rotation,
+            world_scale: original.scale,
+            world_half_extents: Vec3::ONE,
+            base_extents: Vec3::ONE,
+            parent_global: None,
+            sound_volume: None,
+        }];
+        if gizmo_drag {
+            *app.world_mut().resource_mut::<DragState>() = DragState {
+                active: true,
+                start_entities: starts,
+                ..default()
+            };
+        } else {
+            *app.world_mut().resource_mut::<PartDragState>() = PartDragState {
+                active: true,
+                start_entities: starts,
+                ..default()
+            };
+        }
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        app.update();
+
+        assert_eq!(app.world().get::<Transform>(entity), Some(&original));
+        assert!(!app.world().resource::<DragState>().active);
+        assert!(!app.world().resource::<PartDragState>().active);
+        assert!(app.world().resource::<UndoRedoHistory>().undo_stack.is_empty());
+    }
+}
+
+#[test]
+fn build_edit_actions_share_clipboard_and_exclude_editor_entities_from_select_all() {
+    use crate::common::game::bricks::components::Brick;
+    use crate::common::game::physics::PhysicsSimulationState;
+    use crate::studio::ui::CopiedEntityBuffer;
+
+    let mut app = App::new();
+    app.add_message::<StudioEditAction>()
+        .init_resource::<Selection>()
+        .init_resource::<UndoRedoHistory>()
+        .init_resource::<CopiedEntityBuffer>()
+        .init_resource::<PhysicsSimulationState>()
+        .init_resource::<DragState>()
+        .init_resource::<PartDragState>()
+        .add_systems(Update, handle_studio_edit_actions);
+    let source = app.world_mut().spawn((Name::new("Part"), Transform::IDENTITY, Brick)).id();
+    app.world_mut().spawn((Name::new("Studio helper"), Transform::IDENTITY));
+
+    app.world_mut().write_message(StudioEditAction::SelectAll);
+    app.update();
+    assert_eq!(app.world().resource::<Selection>().entities, vec![source]);
+
+    app.world_mut().write_message(StudioEditAction::Copy);
+    app.world_mut().write_message(StudioEditAction::Paste);
+    app.update();
+    let pasted = app.world().resource::<Selection>().entity.unwrap();
+    assert_ne!(pasted, source);
+    assert_eq!(app.world().get::<Name>(pasted).unwrap().as_str(), "Part - Copy");
+    assert_eq!(app.world().resource::<UndoRedoHistory>().undo_stack.len(), 1);
+}

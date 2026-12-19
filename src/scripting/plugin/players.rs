@@ -43,7 +43,7 @@ pub fn detect_player_added_events(world: &mut World) {
                                 crate::scripting::userdata::instance::Instance { entity },
                             ) {
                                 callbacks.push((
-                                    key.clone(),
+                                    Arc::downgrade(key),
                                     func.clone(),
                                     LuaValue::UserData(inst),
                                 ));
@@ -85,7 +85,7 @@ pub fn detect_player_added_events(world: &mut World) {
                                 crate::scripting::userdata::instance::Instance { entity },
                             ) {
                                 callbacks.push((
-                                    key.clone(),
+                                    Arc::downgrade(key),
                                     func.clone(),
                                     LuaValue::UserData(inst),
                                 ));

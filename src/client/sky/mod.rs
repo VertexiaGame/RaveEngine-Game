@@ -10,4 +10,3 @@ pub use clouds::{CloudsConfig, CloudsPlugin};
 pub use components::{FillLightEntity, MoonLightEntity, SkyCameraConfigured, SunLightEntity};
 pub use config::LightingConfig;
 pub use plugin::SkyPlugin;
-pub(crate) use lighting::{apply_cloud_quality_settings, sync_lighting_system};

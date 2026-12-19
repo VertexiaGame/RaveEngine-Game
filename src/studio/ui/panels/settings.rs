@@ -3,6 +3,7 @@ use crate::common::core::performance::{
     VsyncMode,
 };
 use crate::studio::ui::resources::{SettingsWindow, StudioSettings, VrtxSaveSettings};
+use crate::studio::ui::{components, visuals as theme};
 use bevy_egui::egui;
 
 #[derive(PartialEq, Clone, Copy, Default)]
@@ -99,7 +100,7 @@ impl GraphicsPreset {
 fn muted(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text.into())
         .size(11.0)
-        .color(egui::Color32::from_rgb(110, 110, 110))
+        .color(theme::MUTED)
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str) {
@@ -168,7 +169,7 @@ fn setting_combo<T: PartialEq + Copy>(
 ) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(to_label(*value))
-        .width(140.0)
+        .width(132.0)
         .show_ui(ui, |ui| {
             for &opt in options {
                 ui.selectable_value(value, opt, to_label(opt));
@@ -177,7 +178,7 @@ fn setting_combo<T: PartialEq + Copy>(
 }
 
 fn tab_button(ui: &mut egui::Ui, selected: &mut SettingsTab, tab: SettingsTab, label: &str) {
-    let response = ui.selectable_label(*selected == tab, label);
+    let response = ui.add(components::tab(label, *selected == tab));
     if response.clicked() {
         *selected = tab;
     }
@@ -193,7 +194,10 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
     ui.horizontal(|ui| {
         for preset in &QUALITY_PRESETS {
             if ui
-                .button(preset.name)
+                .add(components::tab(
+                    preset.name,
+                    active_preset_name == Some(preset.name),
+                ))
                 .on_hover_text(preset.tooltip)
                 .clicked()
             {
@@ -209,7 +213,7 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
     section_title(ui, "Display");
     egui::Grid::new("settings_display_grid")
         .num_columns(2)
-        .spacing([12.0, 8.0])
+        .spacing([10.0, 5.0])
         .show(ui, |ui| {
             ui.label("V-Sync");
             setting_combo(
@@ -225,7 +229,7 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
     section_title(ui, "Anti-Aliasing");
     egui::Grid::new("settings_aa_grid")
         .num_columns(2)
-        .spacing([12.0, 8.0])
+        .spacing([10.0, 5.0])
         .show(ui, |ui| {
             ui.label("MSAA");
             setting_combo(
@@ -250,12 +254,14 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         ui.label(muted(
             "Note: MSAA is automatically disabled while TAA is on (they are mutually exclusive).",
         ));
+    } else if graphics_settings.ssao && graphics_settings.msaa != MsaaQuality::Off {
+        ui.label(muted("SSAO uses FXAA and disables MSAA."));
     }
 
     section_title(ui, "Shadows");
     egui::Grid::new("settings_shadow_grid")
         .num_columns(2)
-        .spacing([12.0, 8.0])
+        .spacing([10.0, 5.0])
         .show(ui, |ui| {
             ui.label("Quality");
             setting_combo(
@@ -295,7 +301,7 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
     section_title(ui, "World Detail");
     egui::Grid::new("settings_world_grid")
         .num_columns(2)
-        .spacing([12.0, 8.0])
+        .spacing([10.0, 5.0])
         .show(ui, |ui| {
             ui.label("View Distance");
             setting_combo(
@@ -365,9 +371,7 @@ fn draw_studio_tab(ui: &mut egui::Ui, studio_settings: &mut StudioSettings) {
             .text("Mouse Sensitivity")
             .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
     );
-    ui.add(
-        egui::Slider::new(&mut studio_settings.camera_speed, 0.5..=50.0).text("Camera Speed"),
-    );
+    ui.add(egui::Slider::new(&mut studio_settings.camera_speed, 0.5..=50.0).text("Camera Speed"));
     ui.add(
         egui::Slider::new(&mut studio_settings.fov, 10.0..=120.0)
             .text("Field of View")
@@ -382,9 +386,12 @@ fn draw_account_tab(
 ) {
     if let Some(creds) = auth_store.credentials.clone() {
         ui.label(
-            egui::RichText::new(format!("Logged in as {} (ID {})", creds.username, creds.uid))
-                .strong()
-                .size(13.0),
+            egui::RichText::new(format!(
+                "Logged in as {} (ID {})",
+                creds.username, creds.uid
+            ))
+            .strong()
+            .size(13.0),
         );
         ui.add_space(4.0);
         if ui.button("Logout").clicked() {
@@ -404,20 +411,18 @@ fn draw_account_tab(
         }
     } else {
         ui.label(egui::RichText::new("VERTEXIA Account").strong().size(13.0));
-        ui.label(muted("Login to save your game and publish it to the website."));
+        ui.label(muted(
+            "Login to save your game and publish it to the website.",
+        ));
         ui.add_space(4.0);
-        if ui.button("Login to VERTEXIA").clicked() {
+        if components::action(ui, "Login to VERTEXIA", true, theme::ACCENT).clicked() {
             if let Err(e) = crate::studio::auth::start_studio_auth_flow(auth_flow) {
                 auth_flow.error = Some(e);
             }
         }
         if let Some(err) = auth_flow.error.clone() {
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(err)
-                    .size(11.0)
-                    .color(egui::Color32::from_rgb(200, 40, 40)),
-            );
+            ui.label(egui::RichText::new(err).size(11.0).color(theme::ERROR));
         }
     }
 }
@@ -431,26 +436,28 @@ pub fn draw_settings_window(
     auth_flow: &mut crate::studio::auth::StudioAuthFlow,
     auth_store: &mut crate::studio::auth::StudioAuthStore,
 ) {
+    let size = (ctx.content_rect().size() - egui::vec2(28.0, 28.0)).max(egui::vec2(120.0, 120.0));
     egui::Window::new("Settings")
         .open(&mut window.open)
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
-        .default_size(egui::vec2(420.0, 520.0))
+        .default_size(egui::vec2(400.0, 460.0).min(size))
+        .max_size(size)
+        .frame(components::raised_frame(&ctx.global_style()))
         .resizable(true)
         .collapsible(false)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 tab_button(ui, &mut window.tab, SettingsTab::Graphics, "Graphics");
                 tab_button(ui, &mut window.tab, SettingsTab::Vrtx, "VRTX Save");
                 tab_button(ui, &mut window.tab, SettingsTab::Studio, "Studio");
                 tab_button(ui, &mut window.tab, SettingsTab::Account, "Account");
             });
-            ui.separator();
-            ui.add_space(4.0);
+            components::divider(ui);
 
             egui::ScrollArea::vertical()
                 .id_salt("settings_content_scroll")
-                .max_height(ui.available_height() - 36.0)
+                .max_height((ui.available_height() - 36.0).max(42.0))
                 .show(ui, |ui| match window.tab {
                     SettingsTab::Graphics => draw_graphics_tab(ui, graphics_settings),
                     SettingsTab::Vrtx => draw_vrtx_tab(ui, vrtx_save_settings),
@@ -458,7 +465,7 @@ pub fn draw_settings_window(
                     SettingsTab::Account => draw_account_tab(ui, auth_flow, auth_store),
                 });
 
-            ui.separator();
+            components::divider(ui);
             if ui
                 .button("Reset to Defaults")
                 .on_hover_text("Restore this page's settings to their defaults.")

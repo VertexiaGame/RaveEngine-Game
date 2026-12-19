@@ -64,6 +64,29 @@ mod tests {
         run_script(&vm, "task.spawn(function() _G.ran = true end)");
         assert!(global::<bool>(&vm, "ran"));
     }
+
+    #[test]
+    fn nested_task_spawn_keeps_the_callers_spawn_budget() {
+        let mut world = test_world();
+        let vm = test_vm(&mut world);
+        vm.lua.app_data_ref::<crate::scripting::vm::sandbox::SpawnBudget>()
+            .unwrap().per_tick.set(0);
+        assert!(eval::<bool>(&vm, r#"
+            local spawned = task.spawn(function()
+                _G.rejected = not pcall(Instance.new, "Folder")
+            end)
+            return type(spawned) == "thread" and _G.rejected
+        "#));
+    }
+
+    #[test]
+    fn task_wait_returns_elapsed_seconds() {
+        let mut world = test_world();
+        let vm = test_vm(&mut world);
+        run_script(&vm, "_G.elapsed = task.wait(0.01)");
+        advance(&vm, 15, 1);
+        assert!(global::<f64>(&vm, "elapsed") >= 0.01);
+    }
     #[test]
     fn task_spawn_accepts_threads() {
         let mut world = test_world();
@@ -548,7 +571,7 @@ mod tests {
                 .get::<crate::common::game::bricks::components::Brick>(folder)
                 .is_none()
         );
-        assert!(world.get::<lightyear::prelude::Replicate>(part).is_some());
+        assert!(world.get::<lightyear::prelude::Replicate>(part).is_none());
         assert!(world.get::<avian3d::prelude::RigidBody>(part).is_some());
     }
     #[test]

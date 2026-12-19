@@ -1,3 +1,4 @@
+use bevy::prelude::Entity;
 use mlua::VmState;
 use mlua::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -21,6 +22,27 @@ pub struct SpawnBudget {
 pub struct PrintBudget(pub Cell<u32>);
 
 pub struct CallerFrame(pub RefCell<Option<(String, Option<u32>)>>);
+
+struct ScriptOwner(Cell<Option<Entity>>);
+
+pub(crate) fn current_script_owner(lua: &Lua) -> Option<Entity> {
+    lua.app_data_ref::<ScriptOwner>().and_then(|owner| owner.0.get())
+}
+
+pub(crate) fn resume_owned_thread(
+    lua: &Lua,
+    thread: &LuaThread,
+    args: impl mlua::IntoLuaMulti,
+    script: Option<Entity>,
+) -> LuaResult<LuaValue> {
+    let owner = lua.app_data_ref::<ScriptOwner>();
+    let previous = owner.as_ref().and_then(|owner| owner.0.replace(script));
+    let result = thread.resume(args);
+    if let Some(owner) = owner {
+        owner.0.set(previous);
+    }
+    result
+}
 
 pub fn reset_tick_budgets(lua: &Lua) {
     if let Some(budget) = lua.app_data_ref::<ExecutionBudget>() {
@@ -52,21 +74,25 @@ pub fn current_caller_frame(lua: &Lua) -> (String, Option<u32>) {
 }
 
 pub fn try_spawn_entity(lua: &Lua) -> Result<(), mlua::Error> {
+    try_spawn_entities(lua, 1)
+}
+
+pub fn try_spawn_entities(lua: &Lua, count: u32) -> LuaResult<()> {
     let budget = lua
         .app_data_ref::<SpawnBudget>()
         .ok_or_else(|| mlua::Error::RuntimeError("spawn budget unavailable".to_string()))?;
-    if budget.per_tick.get() == 0 {
+    if count > budget.per_tick.get() {
         return Err(mlua::Error::RuntimeError(
             "entity spawn limit exceeded for this tick".to_string(),
         ));
     }
-    if budget.total.get() >= MAX_ENTITY_SPAWNS_TOTAL {
+    if u64::from(count) > MAX_ENTITY_SPAWNS_TOTAL.saturating_sub(budget.total.get()) {
         return Err(mlua::Error::RuntimeError(
             "entity spawn limit exceeded for this session".to_string(),
         ));
     }
-    budget.per_tick.set(budget.per_tick.get() - 1);
-    budget.total.set(budget.total.get() + 1);
+    budget.per_tick.set(budget.per_tick.get() - count);
+    budget.total.set(budget.total.get() + u64::from(count));
     Ok(())
 }
 
@@ -88,6 +114,7 @@ pub fn setup_sandbox(lua: &Lua) {
     });
     lua.set_app_data(PrintBudget(Cell::new(MAX_PRINT_PER_TICK)));
     lua.set_app_data(CallerFrame(RefCell::new(None)));
+    lua.set_app_data(ScriptOwner(Cell::new(None)));
 
     lua.set_interrupt(|lua| {
         let budget = match lua.app_data_ref::<ExecutionBudget>() {

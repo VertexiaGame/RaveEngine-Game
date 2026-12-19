@@ -1,4 +1,7 @@
 use crate::client::avatar::*;
+use crate::client::player::animation::{
+    AvatarLimbKind, AvatarRig, TOOL_ARM_POSE, TOOL_ARM_POSE_OFFSET,
+};
 use crate::common::core::assets::resolve_asset_path;
 use crate::common::net::avatar::{AvatarAppearance, ShopItem};
 use bevy::asset::RenderAssetUsages;
@@ -237,7 +240,7 @@ use bevy::prelude::*;
         }
     }
 
-    fn run_sync_tool(world: &mut World, root: Entity) {
+    fn run_sync_tool(world: &mut World, arm: Entity) {
         world
             .run_system_once(
                 move |mut commands: Commands,
@@ -245,14 +248,20 @@ use bevy::prelude::*;
                  mut mats: ResMut<Assets<StandardMaterial>>,
                  mut holders: Query<(&AvatarAppearance, &mut AvatarVisualState)>| {
                     let (person, mut state) = holders.single_mut().unwrap();
-                    sync_tool(person, root, &mut state, &store, &mut mats, &mut commands);
+                    let rig = AvatarRig {
+                        limbs: AvatarLimbKind::ALL.map(|kind| match kind {
+                            AvatarLimbKind::LeftArm => arm,
+                            _ => Entity::PLACEHOLDER,
+                        }),
+                    };
+                    sync_tool(person, &rig, &mut state, &store, &mut mats, &mut commands);
                 },
             )
             .expect("sync_tool should run");
     }
 
     #[test]
-    fn tool_instance_registers_inside_avatar_with_shop_mesh() {
+    fn tool_instance_follows_the_left_arm_with_shop_mesh() {
         let mut world = World::new();
         world.insert_resource(Assets::<StandardMaterial>::default());
         world.insert_resource(ClientAvatarStore::default());
@@ -264,27 +273,30 @@ use bevy::prelude::*;
             .resource_mut::<ClientAvatarStore>()
             .meshes
             .insert(ShopItem::Tool.mesh(1007).unwrap(), gear);
-        let root = world.spawn_empty().id();
+        let arm = world.spawn_empty().id();
         let mut person = AvatarAppearance::for_uid(1);
         person.tool = 1007;
         let holder = world.spawn((person.clone(), AvatarVisualState::default())).id();
 
-        run_sync_tool(&mut world, root);
+        run_sync_tool(&mut world, arm);
 
         let instance = world
             .get::<AvatarVisualState>(holder)
             .and_then(|state| state.tool)
             .expect("tool instance should register");
         assert_eq!(world.get::<Name>(instance).unwrap().as_str(), "Tool1007");
-        assert_eq!(
-            world.get::<Transform>(instance).unwrap().translation,
-            Vec3::Z * crate::client::player::animation::TOOL_FORWARD_SHIFT,
-        );
+        let grip = *world.get::<Transform>(instance).unwrap();
+        let held_position = AvatarLimbKind::LeftArm.pivot() + TOOL_ARM_POSE_OFFSET;
+        let held = Transform::from_translation(held_position)
+            .with_rotation(Quat::from_rotation_x(TOOL_ARM_POSE.x))
+            .mul_transform(grip);
+        assert!(held.translation.distance(Vec3::Z * 0.102) < 0.001);
+        assert!((held.rotation * Vec3::Y).distance(Vec3::Y) < 0.001);
         assert!(
             world
-                .get::<Children>(root)
+                .get::<Children>(arm)
                 .is_some_and(|kids| kids.iter().any(|kid| kid == instance)),
-            "tool instance should be parented to the avatar"
+            "tool instance should be parented to the animated arm"
         );
         let mesh_child = world
             .get::<Children>(instance)
@@ -300,7 +312,7 @@ use bevy::prelude::*;
             ShopItem::Tool.texture(1007).unwrap(),
             AvatarTexture { image: texture.clone(), alpha_mode: AlphaMode::Blend },
         );
-        run_sync_tool(&mut world, root);
+        run_sync_tool(&mut world, arm);
         assert_eq!(world.get::<AvatarVisualState>(holder).unwrap().tool, Some(instance));
         let material = world.get::<MeshMaterial3d<StandardMaterial>>(mesh_child).unwrap();
         let material = world.resource::<Assets<StandardMaterial>>().get(&material.0).unwrap();
@@ -309,7 +321,7 @@ use bevy::prelude::*;
 
         world.get_mut::<AvatarVisualState>(holder).unwrap().applied = Some(person);
         world.get_mut::<AvatarAppearance>(holder).unwrap().tool = 0;
-        run_sync_tool(&mut world, root);
+        run_sync_tool(&mut world, arm);
 
         assert!(
             world

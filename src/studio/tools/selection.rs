@@ -1,13 +1,11 @@
 use super::history::*;
-use super::services::*;
 use super::state::*;
 use crate::common::game::bricks::components::Brick;
-use crate::common::game::bricks::data::{BrickData, spawn_from_data};
 use crate::studio::gizmos::ToolGizmo;
-use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
+use bevy::camera::primitives::Aabb;
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, SystemCursorIcon};
-use std::sync::RwLock;
 
 pub fn select_brick(
     mut clicks: MessageReader<Pointer<Click>>,
@@ -24,67 +22,86 @@ pub fn select_brick(
     billboards: Query<&ChildOf, With<crate::studio::sound_icons::SpatialSoundBillboard>>,
     gizmos: Query<Entity, With<ToolGizmo>>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mouse_motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    mut right_drag_distance: Local<f32>,
     mut selection: ResMut<Selection>,
     mut context_menu: ResMut<CanvasContextMenu>,
     mut contexts: bevy_egui::EguiContexts,
+    viewport: Res<crate::studio::ui::EditorViewport>,
     drag_state: Res<DragState>,
     part_drag_state: Res<PartDragState>,
 ) {
-    if drag_state.active || part_drag_state.active {
-        return;
-    }
-    if let Ok(ctx) = contexts.ctx_mut() {
-        if ctx.egui_wants_pointer_input() || ctx.egui_wants_keyboard_input() {
-            return;
-        }
+    if mouse_buttons.just_pressed(MouseButton::Right) {
+        *right_drag_distance = 0.0;
+    } else if mouse_buttons.pressed(MouseButton::Right)
+        || mouse_buttons.just_released(MouseButton::Right)
+    {
+        *right_drag_distance += mouse_motion.delta.length();
     }
 
+    if drag_state.active || part_drag_state.active {
+        clicks.clear();
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    if !viewport.allows_pointer(ctx) || ctx.egui_wants_keyboard_input() {
+        clicks.clear();
+        return;
+    }
+
+    let extend = selection_modifier(&keys);
     for click in clicks.read() {
         let clicked = click.event_target();
         let target = billboards
             .get(clicked)
             .map(|co| co.parent())
             .unwrap_or(clicked);
-        if click.button == PointerButton::Primary {
+        if click.button == PointerButton::Secondary {
+            if *right_drag_distance <= 5.0
+                && bricks.contains(target)
+                && let Some(pos) = ctx.pointer_interact_pos()
+            {
+                context_menu.entity = Some(target);
+                context_menu.position = Some(Vec2::new(pos.x, pos.y));
+                break;
+            }
+        } else if click.button == PointerButton::Primary {
             if let Ok(sound) = sounds.get(target) {
                 if !sound.spatial {
-                    selection.entity = None;
-                    selection.entities.clear();
-                    selection.workspace_selected = false;
-                    selection.players_selected = false;
+                    if !extend {
+                        *selection = Selection::default();
+                    }
                     context_menu.entity = None;
                     context_menu.position = None;
                     continue;
                 }
             }
             if bricks.get(target).is_ok() {
-                let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-                if shift {
+                if extend {
                     if selection.entities.contains(&target) {
                         selection.entities.retain(|e| *e != target);
+                        if selection.entity == Some(target) {
+                            selection.entity = selection.entities.first().copied();
+                        }
                     } else {
                         selection.entities.push(target);
+                        selection.entity = Some(target);
                     }
-                    selection.entity = if selection.entities.is_empty() {
-                        None
-                    } else {
-                        Some(selection.entities[0])
-                    };
                 } else if !selection.entities.contains(&target) {
-                    selection.entity = Some(target);
-                    selection.entities = vec![target];
+                    selection.replace_entities(vec![target]);
                 } else {
                     selection.entity = Some(target);
                 }
                 selection.workspace_selected = false;
                 selection.players_selected = false;
+                selection.lighting_selected = false;
                 context_menu.entity = None;
                 context_menu.position = None;
-            } else if gizmos.get(target).is_err() {
-                selection.entity = None;
-                selection.entities.clear();
-                selection.workspace_selected = false;
-                selection.players_selected = false;
+            } else if gizmos.get(target).is_err() && !extend {
+                *selection = Selection::default();
                 context_menu.entity = None;
                 context_menu.position = None;
             }
@@ -92,207 +109,126 @@ pub fn select_brick(
     }
 }
 
+pub(crate) fn selection_modifier(keys: &ButtonInput<KeyCode>) -> bool {
+    keys.any_pressed([
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+    ])
+}
+
+pub(crate) fn copy_name(name: &str, names: &mut std::collections::HashSet<String>) -> String {
+    let base = format!("{name} - Copy");
+    let mut candidate = base.clone();
+    let mut index = 2;
+    while !names.insert(candidate.clone()) {
+        candidate = format!("{base} {index}");
+        index += 1;
+    }
+    candidate
+}
+
 pub(crate) fn duplicate_selection(
     commands: &mut Commands,
     selection: &mut Selection,
     history: &mut UndoRedoHistory,
-    entities_query: &Query<
-        (
-            Entity,
-            &mut Transform,
-            &Name,
-            Option<&ChildOf>,
-            Option<&Children>,
-            Option<&Brick>,
-            Option<&mut crate::common::game::bricks::components::BrickShapeComponent>,
-            &GlobalTransform,
-            Option<&Mesh3d>,
-            Option<
-                &MeshMaterial3d<
-                    bevy::pbr::ExtendedMaterial<
-                        StandardMaterial,
-                        crate::common::game::bricks::studs::ShadowOpacityExtension,
-                    >,
-                >,
-            >,
-            Option<
-                &MeshMaterial3d<
-                    bevy::pbr::ExtendedMaterial<
-                        StandardMaterial,
-                        crate::common::game::bricks::studs::StudsExtension,
-                    >,
-                >,
-            >,
-            Option<&mut crate::common::game::bricks::components::BrickPhysics>,
-        ),
-        Without<Camera3d>,
-    >,
-    studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
-    brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
-    brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
-    mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
-    sound_assets: &Query<&crate::common::game::assets::components::Sound>,
-    texture_assets: &Query<&crate::common::game::assets::components::Texture>,
-    spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
+    targets: Vec<Entity>,
+    capture: impl Fn(Entity) -> Option<crate::common::game::bricks::data::BrickData>,
+    mut names: std::collections::HashSet<String>,
 ) {
-    let to_duplicate: Vec<Entity> = selection.entities.clone();
-    if to_duplicate.is_empty() {
-        return;
-    }
-    let mut new_entities = Vec::new();
-    let mut undo_commands = Vec::new();
-    for entity in to_duplicate {
-        if let Some(mut data) = crate::common::game::bricks::data::capture_brick_data(
-            entity,
-            entities_query,
-            studs_query,
-            brick_colors,
-            brick_materials,
-            mesh_assets,
-            sound_assets,
-            texture_assets,
-            spawn_locations,
-        ) {
-            let new_entity = crate::common::game::bricks::data::spawn_from_data(commands, &data);
-            undo_commands.push(UndoCommand::Spawn {
-                entity: new_entity,
-                data,
-            });
-            new_entities.push(new_entity);
+    let originals: Vec<_> = targets
+        .into_iter()
+        .filter_map(|entity| Some((entity, capture(entity)?)))
+        .collect();
+    let included_children: bevy::ecs::entity::EntityHashSet = originals
+        .iter()
+        .flat_map(|(_, data)| data.visual_children.iter().map(|child| child.entity))
+        .collect();
+    let mut copied_entities = bevy::ecs::entity::EntityHashMap::default();
+    let mut copies = Vec::new();
+    for (original, mut data) in originals {
+        if included_children.contains(&original) {
+            continue;
         }
+        data.name = copy_name(&data.name, &mut names);
+        let parent = data.parent.take();
+        let (entity, _) = spawn_tracked(commands, &mut data);
+        data.parent = parent;
+        copied_entities.insert(original, entity);
+        copies.push((entity, data));
+    }
+    let mut new_entities = Vec::with_capacity(copies.len());
+    let mut undo_commands = Vec::with_capacity(copies.len());
+    for (entity, mut data) in copies {
+        if let Some(parent) = &mut data.parent {
+            *parent = copied_entities.get(parent).copied().unwrap_or(*parent);
+            if let Ok(mut parent_commands) = commands.get_entity(*parent) {
+                parent_commands.add_child(entity);
+            }
+        }
+        undo_commands.push(UndoCommand::Spawn { entity, data });
+        new_entities.push(entity);
     }
     history.push_commands(undo_commands);
     if !new_entities.is_empty() {
-        selection.entities = new_entities.clone();
-        selection.entity = Some(new_entities[0]);
-        selection.workspace_selected = false;
-        selection.players_selected = false;
-        selection.lighting_selected = false;
+        selection.replace_entities(new_entities);
     }
 }
 
 pub(crate) fn focus_camera_on_selection(
     selection: &Selection,
-    bricks: &Query<&GlobalTransform, With<Brick>>,
+    targets: &Query<(&GlobalTransform, Option<&Aabb>), Without<FreeCamera>>,
     camera_query: &mut Query<
-        (
-            &mut Transform,
-            &mut bevy::camera_controller::free_camera::FreeCameraState,
-        ),
+        (&Camera, &Projection, &mut Transform, &mut FreeCameraState),
         With<Camera3d>,
     >,
 ) {
-    let mut min = Vec3::splat(f32::MAX);
-    let mut max = Vec3::splat(f32::MIN);
-    let mut count = 0usize;
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
     for &entity in &selection.entities {
-        if let Ok(gt) = bricks.get(entity) {
-            let t = gt.translation();
-            min = min.min(t);
-            max = max.max(t);
-            count += 1;
+        let Ok((global, aabb)) = targets.get(entity) else { continue };
+        if let Some(aabb) = aabb {
+            let center = Vec3::from(aabb.center);
+            let half = Vec3::from(aabb.half_extents);
+            for x in [-half.x, half.x] {
+                for y in [-half.y, half.y] {
+                    for z in [-half.z, half.z] {
+                        let corner = global.transform_point(center + Vec3::new(x, y, z));
+                        min = min.min(corner);
+                        max = max.max(corner);
+                    }
+                }
+            }
+        } else {
+            min = min.min(global.translation());
+            max = max.max(global.translation());
         }
     }
-    if count == 0 {
+    if !min.is_finite() || !max.is_finite() {
         return;
     }
     let center = (min + max) * 0.5;
-    let radius = (max - min).length().max(2.0);
-    for (mut transform, mut state) in camera_query.iter_mut() {
-        let dir = transform.forward();
-        transform.translation = center - dir * (radius * 2.5 + 8.0);
-        transform.look_at(center, Vec3::Y);
-        let (yaw, pitch, _roll) = transform.rotation.to_euler(bevy::math::EulerRot::YXZ);
-        state.pitch = pitch;
-        state.yaw = yaw;
-    }
-}
-
-pub fn handle_delete_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut selection: ResMut<Selection>,
-    mut commands: Commands,
-    mut history: ResMut<UndoRedoHistory>,
-    mut contexts: bevy_egui::EguiContexts,
-    physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
-    playtest: Option<Res<crate::client::PlaytestState>>,
-    entities_query: Query<
-        (
-            Entity,
-            &mut Transform,
-            &Name,
-            Option<&ChildOf>,
-            Option<&Children>,
-            Option<&Brick>,
-            Option<&mut crate::common::game::bricks::components::BrickShapeComponent>,
-            &GlobalTransform,
-            Option<&Mesh3d>,
-            Option<
-                &MeshMaterial3d<
-                    bevy::pbr::ExtendedMaterial<
-                        StandardMaterial,
-                        crate::common::game::bricks::studs::ShadowOpacityExtension,
-                    >,
-                >,
-            >,
-            Option<
-                &MeshMaterial3d<
-                    bevy::pbr::ExtendedMaterial<
-                        StandardMaterial,
-                        crate::common::game::bricks::studs::StudsExtension,
-                    >,
-                >,
-            >,
-            Option<&mut crate::common::game::bricks::components::BrickPhysics>,
-        ),
-        Without<Camera3d>,
-    >,
-    studs_query: Query<&crate::common::game::bricks::components::BrickStuds>,
-    brick_colors: Query<&mut crate::common::game::bricks::components::BrickColor>,
-    brick_materials: Query<&crate::common::game::bricks::components::BrickMaterial>,
-    mesh_assets: Query<&crate::common::game::assets::components::Mesh>,
-    sound_assets: Query<&crate::common::game::assets::components::Sound>,
-    texture_assets: Query<&crate::common::game::assets::components::Texture>,
-    spawn_locations: Query<&crate::common::game::bricks::components::SpawnLocation>,
-) {
-    if !keys.just_pressed(KeyCode::Delete) && !keys.just_pressed(KeyCode::Backspace) {
-        return;
-    }
-    if *physics_state == crate::common::game::physics::PhysicsSimulationState::Running {
-        return;
-    }
-    if playtest.map_or(false, |p| p.active) {
-        return;
-    }
-    if let Ok(ctx) = contexts.ctx_mut() {
-        if ctx.egui_wants_keyboard_input() {
-            return;
+    let radius = ((max - min).length() * 0.5).max(0.5);
+    for (camera, projection, mut transform, mut state) in camera_query.iter_mut() {
+        let Projection::Perspective(perspective) = projection else { continue };
+        if !camera.is_active {
+            continue;
         }
+        let half_vertical = perspective.fov * 0.5;
+        let aspect_ratio = camera.logical_viewport_size()
+            .filter(|size| size.x > 0.0 && size.y > 0.0)
+            .map_or(perspective.aspect_ratio, |size| size.x / size.y);
+        let half_horizontal = (half_vertical.tan() * aspect_ratio).atan();
+        let half_angle = half_vertical.min(half_horizontal);
+        let distance = (radius * 1.15 / half_angle.sin()).max(radius + perspective.near);
+        transform.translation = center - transform.forward() * distance;
+        let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        state.yaw = yaw;
+        state.pitch = pitch;
+        state.velocity = Vec3::ZERO;
+        state.rotation_curve = None;
     }
-    if selection.entities.is_empty() {
-        return;
-    }
-
-    let undo = crate::studio::tools::delete_with_texture_children(
-        &mut commands,
-        selection.entities.drain(..),
-        |entity| crate::common::game::bricks::data::capture_brick_data(
-            entity,
-            &entities_query,
-            &studs_query,
-            &brick_colors,
-            &brick_materials,
-            &mesh_assets,
-            &sound_assets,
-            &texture_assets,
-            &spawn_locations,
-        ),
-    );
-    history.push_commands(undo);
-    selection.entity = None;
-    selection.workspace_selected = false;
-    selection.players_selected = false;
-    selection.lighting_selected = false;
 }
 
 pub fn handle_hover(
@@ -347,15 +283,22 @@ pub fn update_cursor(
 pub fn handle_marquee_selection(
     mut presses: MessageReader<Pointer<Press>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     hover_state: Res<HoverState>,
     drag_state: Res<DragState>,
     part_drag_state: Res<PartDragState>,
     mut marquee_state: ResMut<MarqueeState>,
     mut selection: ResMut<Selection>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    bricks_query: Query<(Entity, &GlobalTransform), With<Brick>>,
-    sounds_query: Query<(Entity, &GlobalTransform, &crate::common::game::assets::components::Sound), (With<crate::common::game::assets::components::Sound>, Without<Brick>)>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<FreeCamera>>,
+    parts_query: Query<
+        (Entity, &GlobalTransform),
+        Or<(With<Brick>, With<crate::common::game::assets::components::Mesh>)>,
+    >,
+    sounds_query: Query<
+        (Entity, &GlobalTransform, &crate::common::game::assets::components::Sound),
+        (Without<Brick>, Without<crate::common::game::assets::components::Mesh>),
+    >,
     gizmos_query: Query<Entity, With<ToolGizmo>>,
     pickable_parts: Query<
         Entity,
@@ -368,7 +311,12 @@ pub fn handle_marquee_selection(
         )>,
     >,
     mut contexts: bevy_egui::EguiContexts,
+    viewport: Res<crate::studio::ui::EditorViewport>,
 ) {
+    if keys.just_pressed(KeyCode::Escape) {
+        *marquee_state = MarqueeState::default();
+        return;
+    }
     let pressed_on_object = presses.read().any(|press| {
         press.button == PointerButton::Primary
             && (pickable_parts.contains(press.event_target())
@@ -390,13 +338,13 @@ pub fn handle_marquee_selection(
 
     let Ok(window) = windows.single() else { return };
 
-    let pointer_over_egui = contexts
+    let pointer_in_viewport = contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.is_pointer_over_egui());
+        .is_ok_and(|ctx| viewport.allows_pointer(ctx));
 
     if mouse_buttons.just_pressed(MouseButton::Left)
         && !hover_state.is_hovering_ui
-        && !pointer_over_egui
+        && pointer_in_viewport
         && !drag_state.active
         && !part_drag_state.active
     {
@@ -432,17 +380,21 @@ pub fn handle_marquee_selection(
     } else if mouse_buttons.just_released(MouseButton::Left) {
         if marquee_state.active {
             if let (Some(start), Some(end)) = (marquee_state.start_pos, marquee_state.current_pos) {
-                let min_x = start.x.min(end.x);
-                let max_x = start.x.max(end.x);
-                let min_y = start.y.min(end.y);
-                let max_y = start.y.max(end.y);
-
-                let Some((camera, camera_transform)) = camera_query.iter().next() else {
+                let Ok((camera, camera_transform)) = camera_query.single() else {
+                    *marquee_state = MarqueeState::default();
                     return;
                 };
+                let Some(bounds) = camera.logical_viewport_rect() else {
+                    *marquee_state = MarqueeState::default();
+                    return;
+                };
+                let min_x = start.x.min(end.x).max(bounds.min.x);
+                let max_x = start.x.max(end.x).min(bounds.max.x);
+                let min_y = start.y.min(end.y).max(bounds.min.y);
+                let max_y = start.y.max(end.y).min(bounds.max.y);
 
                 let mut selected_entities = Vec::new();
-                for (entity, global_transform) in &bricks_query {
+                for (entity, global_transform) in &parts_query {
                     let world_pos = global_transform.translation();
                     if let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) {
                         if screen_pos.x >= min_x
@@ -470,15 +422,17 @@ pub fn handle_marquee_selection(
                     }
                 }
 
-                if !selected_entities.is_empty() {
-                    selection.entities = selected_entities.clone();
-                    selection.entity = Some(selected_entities[0]);
-                    selection.workspace_selected = false;
-                    selection.players_selected = false;
-                    selection.lighting_selected = false;
+                if selection_modifier(&keys) {
+                    let mut merged = selection.entities.clone();
+                    let existing: bevy::ecs::entity::EntityHashSet = merged.iter().copied().collect();
+                    merged.extend(selected_entities.into_iter().filter(|entity| !existing.contains(entity)));
+                    if merged != selection.entities {
+                        let primary = selection.entity.or_else(|| merged.first().copied());
+                        selection.replace_entities(merged);
+                        selection.entity = primary;
+                    }
                 } else {
-                    selection.entities.clear();
-                    selection.entity = None;
+                    selection.replace_entities(selected_entities);
                 }
             }
         }

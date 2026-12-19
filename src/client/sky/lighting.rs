@@ -5,20 +5,6 @@ use super::components::{FillLightEntity, MoonLightEntity, SunLightEntity};
 use super::config::{FOG_EXTINCTION, LightingConfig};
 use super::solar::{smoothstep, solar_direction, srgb_to_linear_vec, sun_light_color};
 
-pub(crate) fn apply_cloud_quality_settings(
-    settings: Res<crate::common::core::performance::GraphicsSettings>,
-    mut lighting_config: ResMut<LightingConfig>,
-) {
-    if !settings.is_changed() {
-        return;
-    }
-    let (enabled, render_scale, raymarch_steps, shadow_steps) = settings.cloud_quality.preset();
-    lighting_config.volumetric_clouds = enabled;
-    lighting_config.cloud_render_scale = render_scale;
-    lighting_config.cloud_raymarch_steps = raymarch_steps;
-    lighting_config.cloud_shadow_steps = shadow_steps;
-}
-
 pub(crate) fn sync_lighting_system(
     config: Res<LightingConfig>,
     mut sun_query: Query<
@@ -50,7 +36,8 @@ pub(crate) fn sync_lighting_system(
     mut fog_query: Query<&mut DistanceFog>,
     graphics_settings: Option<Res<crate::common::core::performance::GraphicsSettings>>,
 ) {
-    if !config.is_changed() {
+    let graphics_settings = graphics_settings.as_ref();
+    if !config.is_changed() && !graphics_settings.is_some_and(|settings| settings.is_changed()) {
         return;
     }
     let global_shadows_enabled = graphics_settings
@@ -196,10 +183,18 @@ pub(crate) fn sync_lighting_system(
             + sunset_weight * sunset_ambient_bottom
             + night_weight * night_ambient_bottom;
 
-        clouds_config.enabled = config.volumetric_clouds;
-        clouds_config.render_scale = config.cloud_render_scale;
-        clouds_config.clouds_raymarch_steps_count = config.cloud_raymarch_steps;
-        clouds_config.clouds_shadow_raymarch_steps_count = config.cloud_shadow_steps;
+        let (enabled, render_scale, raymarch_steps, shadow_steps) = graphics_settings
+            .map(|settings| settings.cloud_quality.preset())
+            .unwrap_or((
+                true,
+                config.cloud_render_scale,
+                config.cloud_raymarch_steps,
+                config.cloud_shadow_steps,
+            ));
+        clouds_config.enabled = config.volumetric_clouds && enabled;
+        clouds_config.render_scale = config.cloud_render_scale.min(render_scale);
+        clouds_config.clouds_raymarch_steps_count = config.cloud_raymarch_steps.min(raymarch_steps);
+        clouds_config.clouds_shadow_raymarch_steps_count = config.cloud_shadow_steps.min(shadow_steps);
         clouds_config.planet_radius = config.planet_radius;
         clouds_config.clouds_bottom_height = config.cloud_bottom_height;
         clouds_config.clouds_top_height = config.cloud_top_height;

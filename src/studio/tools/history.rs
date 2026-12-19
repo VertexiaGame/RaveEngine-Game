@@ -1,6 +1,6 @@
 use super::state::*;
 use crate::common::game::bricks::components::Brick;
-use crate::common::game::bricks::data::{BrickData, spawn_from_data};
+use crate::common::game::bricks::data::{BrickData, spawn_from_data_with_children};
 use crate::studio::gizmos::ToolGizmo;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
@@ -143,7 +143,21 @@ impl UndoRedoHistory {
     }
 }
 
-pub(crate) fn delete_with_texture_children(
+pub(crate) fn spawn_tracked(
+    commands: &mut Commands,
+    data: &mut BrickData,
+) -> (Entity, Vec<(Entity, Entity)>) {
+    let mut child_remaps = Vec::with_capacity(data.visual_children.len());
+    let entity = spawn_from_data_with_children(commands, data, |old, new| {
+        child_remaps.push((old, new));
+    });
+    for (child, &(_, new)) in data.visual_children.iter_mut().zip(&child_remaps) {
+        child.entity = new;
+    }
+    (entity, child_remaps)
+}
+
+pub(crate) fn delete_with_visual_children(
     commands: &mut Commands,
     entities: impl IntoIterator<Item = Entity>,
     mut capture: impl FnMut(Entity) -> Option<BrickData>,
@@ -156,7 +170,7 @@ pub(crate) fn delete_with_texture_children(
             continue;
         }
         if let Some(mut data) = capture(entity) {
-            targets.extend(data.texture_children.drain(..).map(|child| child.entity));
+            targets.extend(data.visual_children.drain(..).map(|child| child.entity));
             undo.push(UndoCommand::Delete { entity, data });
         }
         commands.entity(entity).try_despawn();
@@ -216,9 +230,10 @@ fn apply_command(
                         _ => unreachable!(),
                     };
                     let parent = data.parent.take();
-                    let new = spawn_from_data(commands, &data);
+                    let (new, child_remaps) = spawn_tracked(commands, &mut data);
                     data.parent = parent;
                     remaps.push((old, new));
+                    remaps.extend(child_remaps);
                     restored.push((new, data));
                 }
                 for &(old, new) in &remaps {
@@ -262,10 +277,13 @@ fn apply_command(
                 new_transform,
             }
         }
-        UndoCommand::Spawn { entity, data } => {
+        UndoCommand::Spawn { entity, mut data } => {
             if redo {
-                let new_entity = spawn_from_data(commands, &data);
+                let (new_entity, child_remaps) = spawn_tracked(commands, &mut data);
                 history.remap_entity(entity, new_entity);
+                for (old, new) in child_remaps {
+                    history.remap_entity(old, new);
+                }
                 if selection.entity == Some(entity) {
                     selection.entity = Some(new_entity);
                     selection.entities = vec![new_entity];
@@ -283,7 +301,7 @@ fn apply_command(
                 UndoCommand::Spawn { entity, data }
             }
         }
-        UndoCommand::Delete { entity, data } => {
+        UndoCommand::Delete { entity, mut data } => {
             if redo {
                 commands.entity(entity).try_despawn();
                 if selection.entity == Some(entity) {
@@ -292,8 +310,11 @@ fn apply_command(
                 }
                 UndoCommand::Delete { entity, data }
             } else {
-                let new_entity = spawn_from_data(commands, &data);
+                let (new_entity, child_remaps) = spawn_tracked(commands, &mut data);
                 history.remap_entity(entity, new_entity);
+                for (old, new) in child_remaps {
+                    history.remap_entity(old, new);
+                }
                 if selection.entity == Some(entity) {
                     selection.entity = Some(new_entity);
                     selection.entities = vec![new_entity];
@@ -346,7 +367,8 @@ mod group_tests {
             global_transform: None,
             spawn_location: None,
             texture: None,
-            texture_children: Vec::new(),
+            image: None,
+            visual_children: Vec::new(),
             transform: Transform::default(),
             name: name.to_string(),
             is_brick: true,

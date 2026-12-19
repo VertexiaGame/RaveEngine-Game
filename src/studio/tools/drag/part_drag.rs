@@ -3,10 +3,13 @@ use bevy::prelude::*;
 use crate::common::game::bricks::components::Brick;
 use crate::studio::gizmos::ToolGizmo;
 use crate::studio::tools::history::*;
+use crate::studio::tools::selection::selection_modifier;
 use crate::studio::tools::state::*;
+use super::finish_transform_drag;
 use super::math::*;
 pub fn handle_part_drag_start(
     mut drags: MessageReader<Pointer<DragStart>>,
+    keys: Res<ButtonInput<KeyCode>>,
     bricks: Query<
         (
             &Transform,
@@ -32,7 +35,7 @@ pub fn handle_part_drag_start(
     mut part_drag_state: ResMut<PartDragState>,
 ) {
     for drag in drags.read() {
-        if drag.button != PointerButton::Primary {
+        if drag.button != PointerButton::Primary || selection_modifier(&keys) {
             continue;
         }
         let clicked = drag.event_target();
@@ -54,12 +57,9 @@ pub fn handle_part_drag_start(
             continue;
         }
         if !selection.entities.contains(&target) {
-            selection.entity = Some(target);
-            selection.entities = vec![target];
-            selection.workspace_selected = false;
-            selection.players_selected = false;
-            continue;
+            selection.replace_entities(vec![target]);
         }
+        selection.entity = Some(target);
         part_drag_state.active = true;
         part_drag_state.dragged_entity = Some(target);
         part_drag_state.press_cursor = Some(drag.pointer_location.position);
@@ -89,7 +89,7 @@ pub fn handle_part_drag(
     >,
     parent_query: Query<&ChildOf>,
     name_query: Query<&Name>,
-    camera_query: Query<(&Camera, &GlobalTransform)>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<bevy::camera_controller::free_camera::FreeCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut raycast: MeshRayCast,
     snap_config: Res<SnapConfig>,
@@ -107,13 +107,19 @@ pub fn handle_part_drag(
     let Some(dragged_entity) = part_drag_state.dragged_entity else {
         return;
     };
-    let Some((camera, camera_transform)) = camera_query.iter().next() else {
+    let Ok((camera, camera_transform)) = camera_query.single() else {
         return;
     };
     let Ok(window) = windows.single() else { return };
     let Some(cursor_pos) = window.cursor_position() else {
         return;
     };
+    if !camera
+        .logical_viewport_rect()
+        .is_some_and(|bounds| bounds.contains(cursor_pos))
+    {
+        return;
+    }
     if part_drag_state
         .press_cursor
         .is_some_and(|press| cursor_pos.distance(press) < PART_DRAG_THRESHOLD_PX)
@@ -248,45 +254,16 @@ pub fn handle_part_drag_end(
     mut drags: MessageReader<Pointer<DragEnd>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    bricks: Query<
-        &Transform,
-        Or<(
-            With<Brick>,
-            With<crate::common::game::assets::components::Image>,
-            With<crate::common::game::assets::components::Mesh>,
-            With<crate::common::game::assets::components::Sound>,
-        )>,
-    >,
+    mut transforms: Query<&mut Transform>,
     mut part_drag_state: ResMut<PartDragState>,
     mut history: ResMut<UndoRedoHistory>,
 ) {
-    let mut should_end = false;
-    for _ in drags.read() {
-        should_end = true;
+    let pointer_ended = drags.read().fold(false, |ended, drag| {
+        ended || drag.button == PointerButton::Primary
+    });
+    let cancel = keys.just_pressed(KeyCode::Escape);
+    if part_drag_state.active && (cancel || pointer_ended || mouse_buttons.just_released(MouseButton::Left)) {
+        finish_transform_drag(&part_drag_state.start_entities, &mut transforms, &mut history, cancel);
+        *part_drag_state = PartDragState::default();
     }
-    if part_drag_state.active
-        && (mouse_buttons.just_released(MouseButton::Left) || keys.just_pressed(KeyCode::Escape))
-    {
-        should_end = true;
-    }
-    if !should_end {
-        return;
-    }
-    let mut change_commands = Vec::new();
-    for start in &part_drag_state.start_entities {
-        if let Ok(final_transform) = bricks.get(start.entity) {
-            if start.local_transform != *final_transform {
-                change_commands.push(UndoCommand::TransformChange {
-                    entity: start.entity,
-                    old_transform: start.local_transform,
-                    new_transform: *final_transform,
-                });
-            }
-        }
-    }
-    history.push_commands(change_commands);
-    part_drag_state.active = false;
-    part_drag_state.dragged_entity = None;
-    part_drag_state.press_cursor = None;
-    part_drag_state.start_entities.clear();
 }

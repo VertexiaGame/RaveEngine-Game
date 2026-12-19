@@ -9,7 +9,7 @@ use mlua::prelude::*;
 
 fn service_world() -> World {
     let mut world = test_world();
-    world.spawn(Name::new("Workspace"));
+    world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     world.spawn((Name::new("Players"), PlayersServiceContainer));
     world.spawn((Name::new("Lighting"), LightingServiceContainer));
     world.insert_resource(avian3d::prelude::Gravity(Vec3::NEG_Y * 196.2));
@@ -228,7 +228,7 @@ fn part_velocity_reads_zero_without_physics() {
 #[test]
 fn yielding_heartbeat_callback_does_not_accumulate_threads() {
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((
         Name::new("Connector"),
         ServerScript {
@@ -285,7 +285,7 @@ fn yielding_heartbeat_callback_does_not_accumulate_threads() {
 #[test]
 fn heartbeat_and_stepped_fire_with_delta_and_disconnect_stops_one() {
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((
         Name::new("Connector"),
         ServerScript {
@@ -318,6 +318,59 @@ fn heartbeat_and_stepped_fire_with_delta_and_disconnect_stops_one() {
         1,
         "disconnected callback must not fire"
     );
+}
+
+#[test]
+fn disconnect_drops_a_handler_already_queued_for_the_same_event() {
+    let mut app = script_app();
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
+    app.world_mut().spawn(ServerScript {
+        code: r#"
+            local second
+            RunService.Heartbeat:Connect(function()
+                second:Disconnect()
+                _G.first_ran = true
+            end)
+            second = RunService.Heartbeat:Connect(function()
+                _G.second_ran = true
+            end)
+        "#.to_owned(),
+        ..default()
+    });
+
+    app.update();
+
+    assert!(app_global::<bool>(&app, "first_ran"));
+    assert_eq!(app_global::<LuaValue>(&app, "second_ran"), LuaValue::Nil);
+}
+
+#[test]
+fn destroying_a_scripts_ancestor_releases_its_scheduled_work() {
+    let mut app = script_app();
+    let folder = app.world_mut().spawn(Name::new("ScriptFolder")).id();
+    app.world_mut().spawn((
+        ChildOf(folder),
+        ServerScript {
+            code: r#"
+                task.spawn(function() task.wait(3600) end)
+                task.defer(function() task.wait(3600) end)
+                task.delay(3600, function() _G.delay_ran = true end)
+                task.wait(3600)
+            "#.to_owned(),
+            ..default()
+        },
+    ));
+
+    fn pending(app: &App) -> usize {
+        app.world().resource::<ServerScriptVM>().scheduler.lock().unwrap().tasks.len()
+    }
+
+    app.update();
+    assert_eq!(pending(&app), 4);
+    app.world_mut().despawn(folder);
+    app.update();
+    assert_eq!(pending(&app), 0);
+    assert_eq!(app_global::<LuaValue>(&app, "delay_ran"), LuaValue::Nil);
 }
 
 #[test]
@@ -518,7 +571,7 @@ fn destroy_removes_instance_from_workspace_children() {
     run_script(
         &vm,
         r#"
-        _G.p = Instance.new("Part")
+        _G.p = Instance.new("Part", workspace)
         _G.before = #workspace:GetChildren()
         _G.p:Destroy()
         _G.after = #workspace:GetChildren()
@@ -532,7 +585,7 @@ fn destroy_removes_instance_from_workspace_children() {
 #[test]
 fn world_reflection_finds_players_by_class_across_services() {
     let mut world = test_world();
-    let workspace = world.spawn(Name::new("Workspace")).id();
+    let workspace = world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
     let alice = world
         .spawn((
             Name::new("Alice"),

@@ -144,7 +144,7 @@ fn setup_server(mut commands: Commands, settings: Res<ServerSettings>) {
 
     commands.insert_resource(crate::scripting::vm::server_vm::ServerScriptVM::new());
 
-    commands.spawn((Name::new("Workspace"),));
+    commands.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
 
     commands.spawn((
         Name::new("Players"),

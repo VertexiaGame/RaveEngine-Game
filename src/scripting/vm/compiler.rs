@@ -1,4 +1,5 @@
 use crate::scripting::vm::sandbox::MAX_SCRIPT_CODE_BYTES;
+use crate::scripting::userdata::instance::Instance;
 use mlua::prelude::*;
 
 pub fn compile_code(lua: &Lua, code: &str, name: &str) -> Result<LuaFunction, mlua::Error> {
@@ -8,6 +9,17 @@ pub fn compile_code(lua: &Lua, code: &str, name: &str) -> Result<LuaFunction, ml
         )));
     }
     lua.load(code).set_name(name).into_function()
+}
+
+pub(crate) fn compile_script(lua: &Lua, code: &str, name: &str, script: Instance) -> LuaResult<LuaFunction> {
+    let function = compile_code(lua, code, name)?;
+    let environment = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.set("__index", lua.globals())?;
+    environment.set_metatable(Some(meta))?;
+    environment.set("script", script)?;
+    function.set_environment(environment)?;
+    Ok(function)
 }
 
 #[cfg(test)]

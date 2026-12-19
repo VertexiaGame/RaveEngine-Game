@@ -24,10 +24,37 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var stud_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var inlet_detail: texture_2d<f32>;
 
-
 struct StudDetail {
     slope: vec3<f32>,
     shade: f32,
+}
+
+fn surface_height(uv: vec2<f32>, mip: f32, inlet: bool) -> f32 {
+    if (inlet) {
+        return textureSampleLevel(inlet_detail, stud_sampler, uv, mip).g;
+    }
+    return textureSampleLevel(stud_detail, stud_sampler, uv, mip).b;
+}
+
+fn parallax_uv(uv: vec2<f32>, shift: vec2<f32>, mip: f32, inlet: bool) -> vec2<f32> {
+    // Raised studs start above the brick face. Recessed inlets start at the face.
+    let front = uv + select(shift, vec2<f32>(0.0), inlet);
+    let step = shift / 3.0;
+    var previous_gap = 1.0 - surface_height(front, mip, inlet);
+    if (previous_gap <= 0.0) {
+        return front;
+    }
+
+    // Interpolate at the first intersection to avoid visible jumps between layers.
+    for (var layer = 1u; layer <= 3u; layer += 1u) {
+        let current = front - f32(layer) * step;
+        let gap = (1.0 - f32(layer) / 3.0) - surface_height(current, mip, inlet);
+        if (gap <= 0.0) {
+            return current + step * (-gap / (previous_gap - gap));
+        }
+        previous_gap = gap;
+    }
+    return front - shift;
 }
 
 fn sample_stud_plane(
@@ -38,6 +65,8 @@ fn sample_stud_plane(
     fade: f32,
     tangent: vec3<f32>,
     bitangent: vec3<f32>,
+    normal: vec3<f32>,
+    to_eye: vec3<f32>,
 ) -> StudDetail {
     // At grazing angles a stud can cover less than a few pixels even nearby.
     let footprint = max(dot(dx, dx), dot(dy, dy));
@@ -45,13 +74,26 @@ fn sample_stud_plane(
     if (strength <= 0.0005) {
         return StudDetail(vec3<f32>(0.0), 0.0);
     }
+
+    let projected_eye = vec2<f32>(dot(to_eye, tangent), dot(to_eye, bitangent));
+    let angle = max(max(abs(dot(to_eye, normal)), length(projected_eye)), 0.0001);
+    let shift = projected_eye * ((0.12 * strength * strength) / angle);
+    var sample_uv = uv;
+    // Spend height samples only when the projected displacement can affect a pixel.
+    if (dot(shift, shift) > max(0.000025, 0.0625 * footprint)) {
+        // Use a single filtered mip for the search. Detail uses the full gradients.
+        let texels = f32(textureDimensions(stud_detail).x);
+        let mip = log2(max(1.0, 0.5 * texels * sqrt(footprint)));
+        sample_uv = parallax_uv(uv, shift, mip, inlet);
+    }
+
     if (inlet) {
-        let shade = textureSampleGrad(inlet_detail, stud_sampler, uv, dx, dy).r;
+        let shade = textureSampleGrad(inlet_detail, stud_sampler, sample_uv, dx, dy).r;
         return StudDetail(vec3<f32>(0.0), (shade - 1.0) * strength);
     }
 
-    // RGB stores the normal and A stores ambient shading with the height mask baked in.
-    let sample = textureSampleGrad(stud_detail, stud_sampler, uv, dx, dy);
+    // RG stores the normal slopes, B the original height, and A the ambient shading.
+    let sample = textureSampleGrad(stud_detail, stud_sampler, sample_uv, dx, dy);
     let slope = sample.rg * 2.0 - 1.0;
     return StudDetail(
         (tangent * slope.x + bitangent * slope.y) * (0.55 * strength),
@@ -65,6 +107,7 @@ fn apply_stud_detail(
     dy_world: vec3<f32>,
     dx_uv_b: vec2<f32>,
     dy_uv_b: vec2<f32>,
+    to_eye: vec3<f32>,
     input: pbr_types::PbrInput,
     fade: f32,
 ) -> pbr_types::PbrInput {
@@ -74,9 +117,12 @@ fn apply_stud_detail(
     if (stud_style.x == 1.0) {
 #ifdef VERTEX_UVS_B
 #ifdef VERTEX_TANGENTS
+        let normal = normalize(in.world_normal);
         let tangent = normalize(in.world_tangent.xyz);
-        let bitangent = in.world_tangent.w * cross(normalize(in.world_normal), tangent);
-        detail = sample_stud_plane(in.uv_b, dx_uv_b, dy_uv_b, false, fade, tangent, bitangent);
+        let bitangent = in.world_tangent.w * cross(normal, tangent);
+        detail = sample_stud_plane(
+            in.uv_b, dx_uv_b, dy_uv_b, false, fade, tangent, bitangent, normal, to_eye
+        );
 #endif
 #endif
     } else {
@@ -107,25 +153,27 @@ fn apply_stud_detail(
             let center = vec2<f32>(0.5);
             if (weights.x > 0.0) {
                 let x = sample_stud_plane(
-                    coord.zy + center, dx.zy, dy.zy, local_normal.x < 0.0, fade, r2, r1
+                    coord.zy + center, dx.zy, dy.zy, local_normal.x < 0.0, fade, r2, r1, r0, to_eye
                 );
                 detail = StudDetail(x.slope * weights.x, x.shade * weights.x);
             }
             if (weights.y > 0.0) {
                 let y = sample_stud_plane(
-                    coord.xz + center, dx.xz, dy.xz, local_y < 0.0, fade, r0, r2
+                    coord.xz + center, dx.xz, dy.xz, local_y < 0.0, fade, r0, r2, r1, to_eye
                 );
                 detail.slope += y.slope * weights.y;
                 detail.shade += y.shade * weights.y;
             }
             if (weights.z > 0.0) {
-                let z = sample_stud_plane(coord.xy + center, dx.xy, dy.xy, false, fade, r0, r1);
+                let z = sample_stud_plane(
+                    coord.xy + center, dx.xy, dy.xy, false, fade, r0, r1, r2, to_eye
+                );
                 detail.slope += z.slope * weights.z;
                 detail.shade += z.shade * weights.z;
             }
         } else {
             let uv = coord.xz + scale_xz * vec2<f32>(2.0, 1.0);
-            detail = sample_stud_plane(uv, dx.xz, dy.xz, local_y < 0.0, fade, r0, r2);
+            detail = sample_stud_plane(uv, dx.xz, dy.xz, local_y < 0.0, fade, r0, r2, r1, to_eye);
         }
     }
 
@@ -157,10 +205,13 @@ fn fragment(
     dy_uv_b = dpdy(in.uv_b);
 #endif
 #endif
-    let dist = distance(in.world_position.xyz, view.world_position);
+    let to_eye = view.world_position - in.world_position.xyz;
+    let dist = length(to_eye);
     let fade = clamp((16.0 - dist) / 12.0, 0.0, 1.0);
     if (fade > 0.0005) {
-        pbr_input = apply_stud_detail(in, dx_world, dy_world, dx_uv_b, dy_uv_b, pbr_input, fade);
+        pbr_input = apply_stud_detail(
+            in, dx_world, dy_world, dx_uv_b, dy_uv_b, to_eye, pbr_input, fade
+        );
     }
 
     #ifdef PREPASS_PIPELINE

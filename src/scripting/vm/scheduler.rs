@@ -1,3 +1,4 @@
+use crate::scripting::vm::{sandbox::resume_owned_thread, server_vm::WorldRef};
 use bevy::log::*;
 use bevy::prelude::{Entity, Resource, World};
 use mlua::prelude::*;
@@ -21,12 +22,14 @@ pub struct LuaTask {
     pub wake_time: Option<Instant>,
     pub callback_key: Option<Arc<mlua::RegistryKey>>,
     pub source: String,
+    pub(crate) owner: Option<Entity>,
 }
 
 pub struct LuaScheduler {
     pub tasks: Vec<LuaTask>,
-    pub deferred: VecDeque<(mlua::RegistryKey, String)>,
+    pub deferred: VecDeque<LuaTask>,
     pub active_callbacks: HashSet<Arc<mlua::RegistryKey>>,
+    pub(crate) in_flight: usize,
 }
 
 pub struct SchedulerRef(pub Arc<Mutex<LuaScheduler>>);
@@ -58,26 +61,26 @@ impl LuaScheduler {
             tasks: Vec::new(),
             deferred: VecDeque::new(),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         }
     }
 
-    pub fn collect_ready(&mut self, now: Instant, out: &mut Vec<LuaTask>) {
-        let mut i = 0;
-        while i < self.tasks.len() {
-            if self.tasks[i].wake_time.map_or(true, |wake| now >= wake) {
-                out.push(self.tasks.swap_remove(i));
-            } else {
-                i += 1;
-            }
-        }
-        while let Some((key, source)) = self.deferred.pop_front() {
-            out.push(LuaTask {
-                thread_key: key,
-                wake_time: None,
-                callback_key: None,
-                source,
-            });
-        }
+    fn collect_ready(
+        &mut self,
+        now: Instant,
+        out: &mut Vec<LuaTask>,
+        owner_exists: impl Fn(Entity) -> bool,
+    ) {
+        out.extend(self.tasks.extract_if(.., |task| {
+            task.wake_time.is_none_or(|wake| now >= wake)
+                || task.owner.is_some_and(|owner| !owner_exists(owner))
+        }));
+        out.extend(self.deferred.drain(..));
+    }
+
+    pub(crate) fn has_capacity(&self) -> bool {
+        self.tasks.len() + self.deferred.len() + self.in_flight
+            < crate::scripting::vm::sandbox::MAX_PENDING_TASKS
     }
 }
 
@@ -88,28 +91,37 @@ pub fn scheduler_has_work(scheduler: &Arc<Mutex<LuaScheduler>>) -> bool {
 
 pub fn run_scheduler_tick(scheduler: &Arc<Mutex<LuaScheduler>>, lua: &Lua) {
     let now = Instant::now();
+    let world = lua.app_data_ref::<WorldRef>().map(|world| world.0);
+    let owner_exists =
+        |owner| world.is_some_and(|world| unsafe { (&*world).get_entity(owner).is_ok() });
     let mut ready = Vec::new();
     {
         let mut sched = scheduler.lock().unwrap();
         if sched.tasks.is_empty() && sched.deferred.is_empty() {
             return;
         }
-        sched.collect_ready(now, &mut ready);
+        sched.collect_ready(now, &mut ready, owner_exists);
+        sched.in_flight += ready.len();
     }
 
-    let mut requeue = Vec::new();
     for task in ready {
+        // A task earlier in this batch may have just destroyed this script.
+        if task.owner.is_some_and(|owner| !owner_exists(owner)) {
+            finish_callback_task(scheduler, &task);
+            let _ = lua.remove_registry_value(task.thread_key);
+            continue;
+        }
         crate::scripting::vm::sandbox::reset_tick_budgets(lua);
         crate::scripting::vm::sandbox::set_caller_frame(lua, task.source.clone(), None);
         match lua.registry_value::<LuaThread>(&task.thread_key) {
-            Ok(thread) => match thread.resume::<LuaValue>(()) {
+            Ok(thread) => match resume_owned_thread(lua, &thread, (), task.owner) {
                 Ok(yielded) => {
                     if thread.status() == LuaThreadStatus::Resumable {
-                        requeue.push(LuaTask {
-                            thread_key: task.thread_key,
+                        let mut sched = scheduler.lock().unwrap();
+                        sched.in_flight -= 1;
+                        sched.tasks.push(LuaTask {
                             wake_time: yielded_to_wake(yielded, Instant::now()),
-                            callback_key: task.callback_key,
-                            source: task.source,
+                            ..task
                         });
                     } else {
                         finish_callback_task(scheduler, &task);
@@ -129,16 +141,12 @@ pub fn run_scheduler_tick(scheduler: &Arc<Mutex<LuaScheduler>>, lua: &Lua) {
             }
         }
     }
-
-    if !requeue.is_empty() {
-        let mut sched = scheduler.lock().unwrap();
-        sched.tasks.append(&mut requeue);
-    }
 }
 
 fn finish_callback_task(scheduler: &Arc<Mutex<LuaScheduler>>, task: &LuaTask) {
+    let mut sched = scheduler.lock().unwrap();
+    sched.in_flight -= 1;
     if let Some(callback_key) = &task.callback_key {
-        let mut sched = scheduler.lock().unwrap();
         sched.active_callbacks.remove(callback_key);
     }
 }
@@ -180,6 +188,7 @@ mod tests {
             wake_time: wake,
             callback_key: None,
             source: "test".to_string(),
+            owner: None,
         }
     }
 
@@ -224,12 +233,13 @@ mod tests {
                 task(past_key, Some(now - Duration::from_secs(1))),
                 task(future_key, Some(now + Duration::from_secs(60))),
             ],
-            deferred: VecDeque::from([(deferred_key, "test".to_string())]),
+            deferred: VecDeque::from([task(deferred_key, None)]),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         };
 
         let mut out = Vec::new();
-        sched.collect_ready(now, &mut out);
+        sched.collect_ready(now, &mut out, |_| true);
 
         assert_eq!(out.len(), 3);
         assert_eq!(sched.tasks.len(), 1);
@@ -247,6 +257,7 @@ mod tests {
             tasks: vec![task(key, None)],
             deferred: VecDeque::new(),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         }));
 
         run_scheduler_tick(&scheduler, &lua);
@@ -269,6 +280,7 @@ mod tests {
             tasks: vec![task(key, None)],
             deferred: VecDeque::new(),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         }));
 
         run_scheduler_tick(&scheduler, &lua);
@@ -301,6 +313,7 @@ mod tests {
             tasks: vec![task(bad_key, None), task(good_key, None)],
             deferred: VecDeque::new(),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         }));
 
         run_scheduler_tick(&scheduler, &lua);
@@ -323,9 +336,11 @@ mod tests {
                 wake_time: None,
                 callback_key: Some(callback_key.clone()),
                 source: "test".to_string(),
+                owner: None,
             }],
             deferred: VecDeque::new(),
             active_callbacks: HashSet::from([callback_key]),
+            in_flight: 0,
         }));
 
         run_scheduler_tick(&scheduler, &lua);
@@ -343,8 +358,9 @@ mod tests {
 
         let scheduler = Arc::new(Mutex::new(LuaScheduler {
             tasks: Vec::new(),
-            deferred: VecDeque::from([(key, "test".to_string())]),
+            deferred: VecDeque::from([task(key, None)]),
             active_callbacks: HashSet::new(),
+            in_flight: 0,
         }));
 
         run_scheduler_tick(&scheduler, &lua);

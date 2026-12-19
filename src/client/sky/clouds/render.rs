@@ -12,14 +12,6 @@ pub(crate) struct CloudsMaterial {
     #[sampler(101, visibility(vertex, fragment))]
     pub cloud_render_image: Handle<Image>,
 
-    #[texture(102, visibility(vertex, fragment))]
-    #[sampler(103, visibility(vertex, fragment))]
-    pub cloud_atlas_image: Handle<Image>,
-
-    #[texture(104, visibility(vertex, fragment), dimension = "3d")]
-    #[sampler(105, visibility(vertex, fragment))]
-    pub cloud_worley_image: Handle<Image>,
-
     #[texture(106, visibility(vertex, fragment))]
     #[sampler(107, visibility(vertex, fragment))]
     pub sky_image: Handle<Image>,

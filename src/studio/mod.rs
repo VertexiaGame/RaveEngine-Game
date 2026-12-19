@@ -59,6 +59,12 @@ impl Plugin for StudioPlugin {
             .add_systems(FixedFirst, limit_preview_physics_catch_up)
             .add_systems(Startup, (auth::init_studio_auth, edit::init_edit_studio_target).chain())
             .add_systems(
+                PreUpdate,
+                crate::studio::camera::disable_camera_on_ui_interaction
+                    .after(bevy_egui::EguiPreUpdateSet::BeginPass)
+                    .before(bevy::picking::PickingSystems::ProcessInput),
+            )
+            .add_systems(
                 Update,
                 (
                     auth::poll_studio_auth_flow,
@@ -87,6 +93,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<tools::CanvasContextMenu>()
             .init_resource::<tools::MarqueeState>()
             .init_resource::<ui::StudioUiTextureIds>()
+            .init_resource::<ui::EditorViewport>()
             .init_resource::<ui::CameraSpeedIndicator>()
             .init_resource::<ui::FovIndicator>()
             .init_resource::<ui::CopiedEntityBuffer>()
@@ -107,6 +114,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<ui::panels::onboarding::OnboardingData>()
             .init_resource::<publish::PublishWindow>()
             .add_message::<tools::UndoRedoAction>()
+            .add_message::<tools::StudioEditAction>()
             .insert_resource(bevy::picking::mesh_picking::MeshPickingSettings {
                 require_markers: false,
                 ray_cast_visibility:
@@ -120,7 +128,6 @@ impl Plugin for StudioPlugin {
                     crate::studio::camera::setup_studio
                         .after(crate::common::game::bricks::studs::setup_studs),
                     ui::setup_ui_assets,
-                    ui::configure_visuals,
                 ),
             )
             .add_systems(
@@ -129,19 +136,21 @@ impl Plugin for StudioPlugin {
                     gizmos::update_gizmos,
                     gizmos::sync_gizmos,
                     gizmos::draw_selection_outline,
-                    tools::select_brick,
-                    tools::handle_drag_start,
-                    tools::handle_drag,
-                    tools::handle_drag_end,
-                    tools::handle_part_drag_start,
-                    tools::handle_part_drag,
-                    tools::handle_part_drag_end,
+                    (
+                        tools::select_brick,
+                        tools::handle_drag_start,
+                        tools::handle_part_drag_start,
+                        tools::handle_keyboard_shortcuts,
+                        tools::handle_drag,
+                        tools::handle_part_drag,
+                        tools::handle_drag_end,
+                        tools::handle_part_drag_end,
+                        tools::handle_marquee_selection,
+                        tools::handle_studio_edit_actions,
+                        tools::handle_undo_redo_action,
+                    ).chain(),
                     tools::handle_hover,
                     tools::update_cursor,
-                    tools::handle_keyboard_shortcuts,
-                    tools::handle_delete_keys,
-                    tools::handle_undo_redo_action,
-                    tools::handle_marquee_selection,
                     sound_icons::ensure_spatial_sound_icons,
                     sound_icons::update_spatial_sound_billboards,
                     sound_icons::update_spatial_sound_visibility,
@@ -155,21 +164,24 @@ impl Plugin for StudioPlugin {
                     ui::updatecameraspeedindicator,
                     ui::update_camera_fov
                         .before(bevy::camera_controller::free_camera::run_freecamera_controller),
-                    crate::studio::camera::disable_camera_on_ui_interaction
-                        .before(bevy::camera_controller::free_camera::run_freecamera_controller),
                 ),
             )
             .add_systems(
                 Update,
                 (
                     crate::studio::camera::sync_gizmo_camera,
-                    crate::studio::camera::toggle_editor_camera_active,
                     crate::studio::camera::disable_cameras_on_minimization,
                     crate::studio::camera::apply_studio_camera_settings,
                     ui::resources::handle_file_dialog_results,
                 ),
             )
             .add_systems(Update, ui::resources::cleanup_play_processes_on_exit)
+            .add_systems(
+                PostUpdate,
+                camera::sync_editor_viewport
+                    .after(bevy_egui::EguiPostUpdateSet::EndPass)
+                    .before(bevy::camera::CameraUpdateSystems),
+            )
             .add_systems(
                 PostUpdate,
                 tools::correct_child_transforms

@@ -82,6 +82,50 @@ fn sky_cameras_use_saturation_preserving_tonemapping() {
 }
 
 #[test]
+fn graphics_cloud_quality_survives_scene_lighting_changes() {
+    use super::CloudsConfig;
+    use crate::common::core::performance::{CloudQuality, GraphicsSettings};
+
+    let mut app = App::new();
+    app.insert_resource(LightingConfig {
+        volumetric_clouds: true,
+        ..default()
+    })
+    .insert_resource(GraphicsSettings {
+        cloud_quality: CloudQuality::Off,
+        ..default()
+    })
+    .insert_resource(GlobalAmbientLight::NONE)
+    .init_resource::<CloudsConfig>()
+    .add_systems(Update, sync_lighting_system);
+
+    app.update();
+    assert!(!app.world().resource::<CloudsConfig>().enabled);
+
+    app.insert_resource(LightingConfig {
+        volumetric_clouds: true,
+        cloud_render_scale: 1.0,
+        ..default()
+    });
+    app.update();
+    assert!(!app.world().resource::<CloudsConfig>().enabled);
+
+    app.world_mut().resource_mut::<GraphicsSettings>().cloud_quality = CloudQuality::Low;
+    app.update();
+    let clouds = app.world().resource::<CloudsConfig>();
+    assert!(clouds.enabled);
+    assert_eq!(clouds.render_scale, 0.5);
+    assert_eq!(
+        app.world().resource::<LightingConfig>().cloud_render_scale,
+        1.0
+    );
+
+    app.world_mut().resource_mut::<LightingConfig>().cloud_render_scale = 0.25;
+    app.update();
+    assert_eq!(app.world().resource::<CloudsConfig>().render_scale, 0.25);
+}
+
+#[test]
 fn midday_fill_light_lifts_shadowed_sides() {
     let mut app = App::new();
     app.insert_resource(LightingConfig::default());

@@ -105,6 +105,19 @@ fn damp(current: f32, target: f32, rate: f32, delta_secs: f32) -> f32 {
     current + (target - current) * (1.0 - (-rate * delta_secs).exp())
 }
 
+fn tool_arm_shoulder_offset(offset: Vec3) -> Vec3 {
+    let held = TOOL_ARM_POSE_OFFSET;
+    let shoulder = Vec3::new(
+        0.0,
+        (held.y + held.z) * 0.5,
+        (held.z - held.y) * 0.5,
+    );
+    let progress = offset.z / held.z;
+    let rotation = Quat::from_rotation_x(TOOL_ARM_POSE.x * progress);
+    let locomotion_offset = offset - held * progress;
+    locomotion_offset + shoulder - rotation * shoulder
+}
+
 fn limb_pose_target(kind: AvatarLimbKind, locomotion: AvatarLocomotion, phase: f32, t: f32) -> Vec2 {
     match locomotion {
         AvatarLocomotion::Idle => {
@@ -277,7 +290,11 @@ pub fn pose_avatar_limbs(
             limb.offset.x = damp(limb.offset.x, offset_target.x, tween_rate, delta_secs);
             limb.offset.y = damp(limb.offset.y, offset_target.y, tween_rate, delta_secs);
             limb.offset.z = damp(limb.offset.z, offset_target.z, tween_rate, delta_secs);
-            limb_transform.translation = kind.pivot() + limb.offset;
+            let offset = match kind {
+                AvatarLimbKind::LeftArm => tool_arm_shoulder_offset(limb.offset),
+                _ => limb.offset,
+            };
+            limb_transform.translation = kind.pivot() + offset;
             limb_transform.rotation =
                 Quat::from_euler(EulerRot::XYZ, limb.current.x, 0.0, limb.current.y);
         }
@@ -287,8 +304,12 @@ pub fn pose_avatar_limbs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::PlayerVisualChild;
     use crate::client::player::loader::AvatarBodyAssets;
+    use crate::common::net::avatar::AvatarAppearance;
     use bevy::camera::primitives::{Aabb, MeshAabb};
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
 
     fn body_bounds() -> impl Fn(&str) -> Aabb {
         let mut meshes = Assets::<Mesh>::default();
@@ -420,19 +441,70 @@ mod tests {
     }
 
     #[test]
-    fn tool_arm_lines_up_with_back_of_torso() {
-        let bounds = body_bounds();
+    fn tool_swing_keeps_the_shoulder_centered_and_hand_above_rest() {
         let kind = AvatarLimbKind::LeftArm;
-        let (pose, offset, _) = limb_pose(kind, AvatarLocomotion::Idle, 0.0, 0.0, true);
-        let rotation = Quat::from_euler(EulerRot::XYZ, pose.x, 0.0, pose.y);
         let pivot = kind.pivot();
-        let shoulder = Vec3::from(bounds(kind.part_name()).max());
-        let arm_back = (pivot + offset + rotation * (shoulder - pivot)).z;
-        let torso_back = bounds("Torso").min().z;
-        assert!(
-            (arm_back - torso_back).abs() < 0.001,
-            "arm {arm_back}, torso {torso_back}"
-        );
+        let bounds = body_bounds();
+        let torso = bounds("Torso");
+        let sleeve = bounds(kind.part_name());
+        let shoulder = Vec3::new(pivot.x, sleeve.max().y - sleeve.half_extents.z, sleeve.center.z);
+        let hand = Vec3::new(pivot.x, sleeve.min().y, sleeve.center.z);
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        let player = world.spawn(AvatarAppearance::for_uid(1)).id();
+        let arm = world
+            .spawn((
+                Transform::from_translation(pivot),
+                AvatarLimb {
+                    kind,
+                    current: Vec2::ZERO,
+                    offset: Vec3::ZERO,
+                },
+            ))
+            .id();
+        world.spawn((
+            AvatarRig {
+                limbs: AvatarLimbKind::ALL.map(|limb| {
+                    if limb == kind {
+                        arm
+                    } else {
+                        Entity::PLACEHOLDER
+                    }
+                }),
+            },
+            AvatarAnimState::default(),
+            PlayerVisualChild { parent: player },
+            Transform::IDENTITY,
+        ));
+
+        for (tool, frames) in [(1007, 3), (0, 2), (1007, 60), (0, 60)] {
+            world.get_mut::<AvatarAppearance>(player).unwrap().tool = tool;
+            for frame in 0..frames {
+                world
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_secs_f32(1.0 / 60.0));
+                world.run_system_once(pose_avatar_limbs).unwrap();
+                let transform = world.get::<Transform>(arm).unwrap();
+                let center = transform.transform_point(shoulder - pivot);
+                let wrist = transform.transform_point(hand - pivot);
+                assert!(
+                    center.abs_diff_eq(shoulder, 0.025),
+                    "tool {tool}, frame {frame}, shoulder {center}"
+                );
+                assert!(
+                    wrist.y >= hand.y - 0.002,
+                    "tool {tool}, frame {frame}, hand {wrist}"
+                );
+            }
+            if tool != 0 && frames == 60 {
+                let transform = world.get::<Transform>(arm).unwrap();
+                let corner = transform.transform_point(Vec3::from(sleeve.max()) - pivot);
+                assert!((corner.x - torso.min().x).abs() < 0.001);
+                assert!((corner.y - torso.max().y).abs() < 0.005);
+                assert!((corner.z - torso.min().z).abs() < 0.001);
+            }
+        }
     }
 
     #[test]

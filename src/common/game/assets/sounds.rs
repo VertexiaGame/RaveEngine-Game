@@ -116,10 +116,10 @@ pub fn fetch_missing_sounds(
     }
 }
 
-pub fn advance_sound_positions(
+pub(crate) fn advance_sound_positions(
     time: Res<Time>,
     mut accumulator: Local<f32>,
-    mut sounds: Query<&mut Sound>,
+    mut sounds: Query<&mut Sound, Without<crate::scripting::ecs::DetachedInstance>>,
 ) {
     let dt = time.delta_secs().min(0.25);
     if dt > 0.0 {
@@ -180,7 +180,7 @@ fn sound_playback_settings(sound: &Sound, start_offset: Option<f32>) -> Playback
         ))
 }
 
-pub fn update_sound_playback(
+pub(crate) fn update_sound_playback(
     mut commands: Commands,
     cache: Res<SoundAssetCache>,
     mut sounds: Query<(
@@ -188,15 +188,16 @@ pub fn update_sound_playback(
         &Sound,
         Option<&AudioPlayer>,
         Option<&SoundVoice>,
+        Has<crate::scripting::ecs::DetachedInstance>,
     )>,
 ) {
-    for (entity, sound, player_opt, voice_opt) in &mut sounds {
+    for (entity, sound, player_opt, voice_opt, detached) in &mut sounds {
         let handle_opt = if sound.asset_id != 0 {
             cache.sounds.get(&sound.asset_id).cloned()
         } else {
             None
         };
-        let should_play = sound.playing && handle_opt.is_some();
+        let should_play = !detached && sound.playing && handle_opt.is_some();
         if !should_play {
             if player_opt.is_some() || voice_opt.is_some() {
                 commands.entity(entity).remove::<(

@@ -3,7 +3,7 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 
 #[test]
-fn clouds_shaders_parse_and_validate() {
+fn clouds_compute_shader_parses_and_validates() {
     let common = include_str!("../src/client/sky/clouds/shaders/common.wgsl")
         .trim_start_matches('\u{FEFF}')
         .lines()
@@ -16,6 +16,24 @@ fn clouds_shaders_parse_and_validate() {
         .replace("common::", "");
 
     let module = parse_str(&main).expect("WGSL parse failed");
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .expect("WGSL validation failed");
+}
+
+#[test]
+fn clouds_composite_shader_parses_and_validates() {
+    let stubs = r#"
+struct ViewUniform { viewport: vec4f }
+@group(0) @binding(0) var<uniform> view: ViewUniform;
+struct VertexOutput { @builtin(position) position: vec4f }
+fn coords_to_viewport_uv(position: vec2f, viewport: vec4f) -> vec2f {
+    return (position - viewport.xy) / viewport.zw;
+}
+"#;
+    let source = include_str!("../src/client/sky/clouds/shaders/clouds.wgsl");
+    let source = source.split_once("@group(").unwrap().1;
+    let module = parse_str(&format!("{stubs}\n@group({source}")).expect("WGSL parse failed");
     Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
         .expect("WGSL validation failed");

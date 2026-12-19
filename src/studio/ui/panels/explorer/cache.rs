@@ -1,10 +1,10 @@
+use super::filter::is_managed_entity;
 use crate::common::game::bricks::components::Brick;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use std::collections::HashSet;
-use super::filter::is_managed_entity;
 
-pub(crate) const EXPLORER_ROW_HEIGHT: f32 = 20.0;
+pub(crate) const EXPLORER_ROW_HEIGHT: f32 = 22.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum RowIcon {
@@ -178,8 +178,20 @@ pub(crate) fn push_node_recursive(
     expanded: &HashSet<Entity>,
     ctx: &egui::Context,
 ) {
-    let Ok((_, _, _, children_opt, _, s_opt, l_opt, m_opt, image_opt, texture_opt, mesh_opt, sound_opt)) =
-        explorer_query.get(entity)
+    let Ok((
+        _,
+        _,
+        _,
+        children_opt,
+        _,
+        s_opt,
+        l_opt,
+        m_opt,
+        image_opt,
+        texture_opt,
+        mesh_opt,
+        sound_opt,
+    )) = explorer_query.get(entity)
     else {
         return;
     };

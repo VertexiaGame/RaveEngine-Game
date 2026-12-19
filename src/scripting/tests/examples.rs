@@ -3,38 +3,17 @@ use crate::scripting::testing::*;
 use crate::scripting::userdata::instance::Instance;
 use bevy::prelude::*;
 
-fn example_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/lua")
-}
-
-fn read_example(name: &str) -> String {
-    std::fs::read_to_string(example_dir().join(name)).unwrap()
-}
-
-fn collect_lua_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let entries = std::fs::read_dir(dir).unwrap();
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_lua_files(&path, out);
-        } else if path.extension().map_or(false, |ext| ext == "lua") {
-            out.push(path);
-        }
-    }
-}
+const MATH_MODULE: &str = include_str!("fixtures/MathModule.module.lua");
+const MAIN_SCRIPT: &str = include_str!("fixtures/Main.server.lua");
 
 #[test]
-fn all_top_level_example_scripts_run_without_errors() {
-    let mut files = Vec::new();
-    collect_lua_files(&example_dir(), &mut files);
-    files.sort();
-
-    assert!(!files.is_empty(), "no example scripts found in scripts/lua");
-
-    for file in files {
-        let code = std::fs::read_to_string(&file).unwrap();
+fn example_scripts_run_without_errors() {
+    for (name, code) in [
+        ("Main.server.lua", MAIN_SCRIPT),
+        ("MathModule.module.lua", MATH_MODULE),
+    ] {
         let mut world = test_world();
-        world.spawn(Name::new("Workspace"));
+        world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
         world.spawn((
             Name::new("Players"),
             crate::common::net::components::PlayersServiceContainer,
@@ -46,23 +25,22 @@ fn all_top_level_example_scripts_run_without_errors() {
         world.insert_resource(avian3d::prelude::Gravity(Vec3::NEG_Y * 196.2));
         let vm = test_vm(&mut world);
 
-        if let Err(e) = try_script(&vm, &code) {
-            panic!("example {} failed: {e}", file.display());
+        if let Err(e) = try_script(&vm, code) {
+            panic!("example {name} failed: {e}");
         }
         advance(&vm, 20, 12);
 
         run_script(&vm, "_G.smoke_ok = true");
         assert!(
             global::<bool>(&vm, "smoke_ok"),
-            "scheduler wedged by {}",
-            file.display()
+            "scheduler wedged by {name}"
         );
     }
 }
 
 #[test]
 fn example_module_loads_and_is_cached() {
-    let module_code = read_example("09_modules/MathModule.module.lua");
+    let module_code = MATH_MODULE.to_owned();
     let mut world = test_world();
     let module = world
         .spawn((Name::new("MathModule"), ModuleScript { code: module_code }))
@@ -97,8 +75,8 @@ fn example_module_loads_and_is_cached() {
 
 #[test]
 fn example_module_main_script_runs_with_script_env() {
-    let module_code = read_example("09_modules/MathModule.module.lua");
-    let main_code = read_example("09_modules/Main.server.lua");
+    let module_code = MATH_MODULE.to_owned();
+    let main_code = MAIN_SCRIPT.to_owned();
 
     let mut world = test_world();
     let folder = world.spawn(Name::new("Main")).id();

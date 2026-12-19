@@ -201,10 +201,7 @@ fn has_force_field(world: &World, humanoid: Entity) -> bool {
         }) {
             return true;
         }
-        if world
-            .get::<Name>(entity)
-            .is_some_and(|name| name.as_str() == "Workspace")
-        {
+        if super::hierarchy::is_workspace(world, entity) {
             break;
         }
         parent = world.get::<ChildOf>(entity).map(ChildOf::parent);

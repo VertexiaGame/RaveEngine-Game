@@ -52,8 +52,6 @@ fn clouds_setup(
 
     let material = materials.add(CloudsMaterial {
         cloud_render_image: cloud_render_image.clone(),
-        cloud_atlas_image: cloud_atlas_image.clone(),
-        cloud_worley_image: cloud_worley_image.clone(),
         sky_image: sky_image.clone(),
     });
     commands.insert_resource(CloudsMaterialHandle(material.clone()));

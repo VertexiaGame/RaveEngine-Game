@@ -14,4 +14,4 @@ pub use properties::{
     draw_lighting_properties, draw_players_properties, draw_properties, draw_workspace_properties,
 };
 pub use settings::draw_settings_window;
-pub use top_bar::draw_top_bar;
+pub(super) use top_bar::draw_top_bar;

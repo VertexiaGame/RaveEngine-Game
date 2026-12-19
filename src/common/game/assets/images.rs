@@ -346,7 +346,7 @@ pub(crate) fn update_image_visuals(
         Option<&ChildOf>,
         &mut Transform,
         Option<&mut Visibility>,
-    )>,
+    ), Without<crate::scripting::ecs::DetachedInstance>>,
     parents: Query<&BrickShapeComponent, (With<Brick>, Without<super::components::Image>)>,
 ) {
     for (image, child_of, mut transform, mut visibility) in &mut images {
@@ -373,8 +373,8 @@ pub(crate) fn update_image_visuals(
         let (half_extent, width, height) = if normal.x != 0.0 {
             (
                 BLOCK_MESH_HALF_EXTENTS.x,
-                BLOCK_MESH_HALF_EXTENTS.y * 2.0,
                 BLOCK_MESH_HALF_EXTENTS.z * 2.0,
+                BLOCK_MESH_HALF_EXTENTS.y * 2.0,
             )
         } else if normal.y != 0.0 {
             (
@@ -405,5 +405,40 @@ pub(crate) fn update_image_visuals(
         if transform.scale != want_scale {
             transform.scale = want_scale;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::game::assets::components::Image as ImageAsset;
+    use crate::common::game::bricks::data::{BrickData, spawn_from_data};
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn decals_snap_back_to_the_selected_face_and_free_images_keep_their_transform() {
+        let mut app = App::new();
+        app.add_systems(Update, update_image_visuals);
+        let world = app.world_mut();
+        let block = world
+            .spawn((Brick, BrickShapeComponent::default(), Transform::default()))
+            .id();
+        let decal = world
+            .run_system_once(move |mut commands: Commands| {
+                spawn_from_data(&mut commands, &BrickData::decal(block))
+            })
+            .unwrap();
+        assert_eq!(world.get::<ImageAsset>(decal).unwrap().face, Some(ImageFace::Front));
+        assert_eq!(world.get::<ChildOf>(decal).unwrap().parent(), block);
+        let free_transform = Transform::from_xyz(1.0, 2.0, 3.0).with_scale(Vec3::splat(2.0));
+        let free = world.spawn((ImageAsset::default(), free_transform)).id();
+        app.update();
+
+        let expected = *app.world().get::<Transform>(decal).unwrap();
+        assert_eq!(expected.translation.z, BLOCK_MESH_HALF_EXTENTS.z + FACE_OFFSET);
+        *app.world_mut().get_mut::<Transform>(decal).unwrap() = free_transform;
+        app.update();
+        assert_eq!(app.world().get::<Transform>(decal), Some(&expected));
+        assert_eq!(app.world().get::<Transform>(free), Some(&free_transform));
     }
 }

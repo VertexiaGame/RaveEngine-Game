@@ -1,3 +1,4 @@
+use super::components;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
@@ -31,6 +32,7 @@ pub fn updatecameraspeedindicator(
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
     time: Res<Time>,
     mut contexts: bevy_egui::EguiContexts,
+    viewport: Res<super::EditorViewport>,
 ) {
     let ctrl_pressed = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
 
@@ -39,10 +41,10 @@ pub fn updatecameraspeedindicator(
         scrolled = true;
     }
 
-    let pointer_over_ui = contexts
+    if !contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui());
-    if pointer_over_ui {
+        .is_ok_and(|ctx| viewport.allows_pointer(ctx))
+    {
         scrolled = false;
     }
 
@@ -72,6 +74,7 @@ pub fn update_camera_fov(
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
     time: Res<Time>,
     mut contexts: bevy_egui::EguiContexts,
+    viewport: Res<super::EditorViewport>,
 ) {
     let ctrl_pressed = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
 
@@ -80,9 +83,9 @@ pub fn update_camera_fov(
         scroll_val += ev.y;
     }
 
-    let pointer_over_ui = contexts
+    let pointer_over_ui = !contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui());
+        .is_ok_and(|ctx| viewport.allows_pointer(ctx));
     if pointer_over_ui {
         scroll_val = 0.0;
     }
@@ -126,6 +129,7 @@ pub fn draw_indicator(
         &mut bevy::camera_controller::free_camera::FreeCameraState,
     )>,
     pointer_over_ui: bool,
+    anchor: egui::Pos2,
 ) {
     if cameraindicator.visible_timer > 0.0 {
         if pointer_over_ui && !pointer_over_self(ctx, cameraindicator.last_rect) {
@@ -140,17 +144,12 @@ pub fn draw_indicator(
         let mut innerhovered = false;
         let mut slideractive = false;
         let arearesponse = egui::Area::new(egui::Id::new("camera_speed_indicator"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor)
             .show(ctx, |ui| {
                 ui.set_opacity(alphafactor);
-                let frameres = egui::Frame::new()
-                    .fill(egui::Color32::from_rgba_unmultiplied(240, 240, 240, 230))
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(180, 180, 180),
-                    ))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::symmetric(16, 8))
+                let frameres = components::raised_frame(ui.style())
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let mut speed = cameraindicator.current_speed;
@@ -190,6 +189,7 @@ pub fn draw_fov_indicator(
     fov_indicator: &mut FovIndicator,
     camera_query: &mut Query<&mut Projection, With<Camera3d>>,
     pointer_over_ui: bool,
+    anchor: egui::Pos2,
 ) {
     if fov_indicator.visible_timer > 0.0 {
         if pointer_over_ui && !pointer_over_self(ctx, fov_indicator.last_rect) {
@@ -204,17 +204,12 @@ pub fn draw_fov_indicator(
         let mut innerhovered = false;
         let mut slideractive = false;
         let arearesponse = egui::Area::new(egui::Id::new("camera_fov_indicator"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor)
             .show(ctx, |ui| {
                 ui.set_opacity(alphafactor);
-                let frameres = egui::Frame::new()
-                    .fill(egui::Color32::from_rgba_unmultiplied(240, 240, 240, 230))
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(180, 180, 180),
-                    ))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::symmetric(16, 8))
+                let frameres = components::raised_frame(ui.style())
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let mut fov = fov_indicator.current_fov;

@@ -27,6 +27,16 @@ pub struct Selection {
     pub lighting_selected: bool,
 }
 
+impl Selection {
+    pub(crate) fn replace_entities(&mut self, entities: Vec<Entity>) {
+        *self = Self {
+            entity: entities.first().copied(),
+            entities,
+            ..default()
+        };
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DragStartData {
     pub entity: Entity,
@@ -74,7 +84,6 @@ pub struct HoverState {
 pub struct CanvasContextMenu {
     pub entity: Option<Entity>,
     pub position: Option<Vec2>,
-    pub just_opened: bool,
 }
 
 #[derive(Resource, Default)]

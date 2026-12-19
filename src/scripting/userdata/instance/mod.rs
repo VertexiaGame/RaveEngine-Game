@@ -1,4 +1,5 @@
 pub mod core;
+mod cloning;
 pub mod events;
 pub mod hierarchy;
 pub(crate) mod player_life;
@@ -86,8 +87,9 @@ impl LuaUserData for Instance {
             if let Some(res) = spawn_location::set(lua, world, this.entity, key_ref, &value) {
                 return res;
             }
-            if let Some(res) = hierarchy::try_set_hierarchy(lua, this, world, key_ref, value.clone()) {
-                return res;
+            if key_ref == "Parent" {
+                let parent = hierarchy::resolve_parent(world, &value)?;
+                return hierarchy::set_parent(world, this.entity, parent);
             }
             if let Some(res) = properties::try_set_property(lua, this, world, key_ref, value) {
                 return res;
@@ -110,7 +112,7 @@ mod tests {
     #[test]
     fn spawn_location_luau_inherits_part_and_exposes_settings_and_respawn_override() {
         let mut world = test_world();
-        world.spawn(Name::new("Workspace"));
+        world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
         let player = world.spawn(Player::default()).id();
         let vm = test_vm(&mut world);
         expose(&vm, "player", player);
@@ -160,7 +162,7 @@ mod tests {
         let mut world = test_world();
         let vm = test_vm(&mut world);
 
-        let workspace = world.spawn(Name::new("Workspace")).id();
+        let workspace = world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
         let players = world.spawn(PlayersServiceContainer).id();
         let lighting = world.spawn(LightingServiceContainer).id();
         let asset_service = world
@@ -463,7 +465,7 @@ mod tests {
     fn workspace_getchildren_reports_unparented_managed_entities() {
         let mut world = test_world();
         let vm = test_vm(&mut world);
-        world.spawn(Name::new("Workspace"));
+        world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
         let brick = spawn_brick(&mut world, "LooseBrick");
         world.spawn(Name::new("Ignored"));
         expose(&vm, "brick", brick);
@@ -564,7 +566,7 @@ mod tests {
             local part = Instance.new("Part")
             part.Name = "Ready"
             part.Parent = folder
-            _G.found = folder:WaitForChild("Ready").Name
+            _G.found = folder:WaitForChild("Ready", 0).Name
         "#,
         );
         assert_eq!(global::<String>(&vm, "found"), "Ready");
@@ -603,10 +605,7 @@ mod tests {
             r#"
             _G.folder = Instance.new("Folder")
             task.spawn(function()
-                local ok, err = pcall(function()
-                    _G.folder:WaitForChild("Never", 0.2)
-                end)
-                _G.timed_out = not ok and tostring(err):find("timed out") ~= nil
+                _G.timed_out = _G.folder:WaitForChild("Never", 0.2) == nil
             end)
         "#,
         );
@@ -615,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn clone_copies_class_properties_and_parent() {
+    fn clone_copies_class_properties_and_leaves_root_unparented() {
         let mut world = test_world();
         let vm = test_vm(&mut world);
         run_script(
@@ -634,13 +633,13 @@ mod tests {
         );
         let original = entity_of(&vm, "p");
 
-        let (name, class, px, py, pz, parent_name, is_same): (
+        let (name, class, px, py, pz, is_detached, is_same): (
             String,
             String,
             f64,
             f64,
             f64,
-            String,
+            bool,
             bool,
         ) = eval(
             &vm,
@@ -648,13 +647,13 @@ mod tests {
                 local c = _G.p:Clone()
                 return c.Name, c.ClassName,
                        c.Position.X, c.Position.Y, c.Position.Z,
-                       c.Parent.Name, c == _G.p
+                       c.Parent == nil, c == _G.p
             "#,
         );
         assert_eq!(name, "Src");
         assert_eq!(class, "Part");
         assert_eq!((px, py, pz), (10.0, 20.0, 30.0));
-        assert_eq!(parent_name, "ParentFolder");
+        assert!(is_detached);
         assert!(!is_same);
 
         let cloned_entity = eval::<mlua::AnyUserData>(&vm, "return _G.p:Clone()");
@@ -668,10 +667,8 @@ mod tests {
             .unwrap();
         assert_eq!(clone_transform.scale, original_transform.scale);
         assert_eq!(network_transform.scale, original_transform.scale);
-        assert_eq!(
-            world.get::<ChildOf>(cloned_entity).unwrap().parent(),
-            world.get::<ChildOf>(original).unwrap().parent()
-        );
+        assert!(world.get::<ChildOf>(cloned_entity).is_none());
+        assert!(world.get::<ChildOf>(original).is_some());
     }
 
     #[test]
@@ -745,7 +742,7 @@ mod tests {
     fn instance_resolves_service_instances() {
         let mut world = test_world();
         let vm = test_vm(&mut world);
-        world.spawn(Name::new("Workspace"));
+        world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
         world.spawn(PlayersServiceContainer);
         world.spawn(LightingServiceContainer);
         world.spawn(crate::common::net::components::AssetServiceContainer);
@@ -778,7 +775,7 @@ mod tests {
         let part = entity_of(&vm, "p");
         assert_eq!(count_connections(&vm, part, "Touched"), 2);
 
-        run_script(&vm, "_G.conn:Disconnect()");
+        run_script(&vm, "_G.conn:Disconnect(); _G.conn:Disconnect()");
         assert_eq!(count_connections(&vm, part, "Touched"), 1);
 
         run_script(&vm, "_G.conn2:Disconnect()");
@@ -796,7 +793,7 @@ mod tests {
     #[test]
     fn find_service_entity_uses_cache_then_fallback() {
         let mut world = test_world();
-        let entity = world.spawn(Name::new("Workspace")).id();
+        let entity = world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot)).id();
 
         assert_eq!(find_service_entity(&world, "Workspace"), Some(entity));
         assert_eq!(find_service_entity(&world, "Players"), None);

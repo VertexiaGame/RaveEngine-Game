@@ -8,7 +8,7 @@ use crate::scripting::vm::server_vm::{ServerScriptVM, WorldRef};
 use avian3d::prelude::CollidingEntities;
 use bevy::prelude::*;
 use mlua::prelude::*;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Weak};
 
 fn touched_instance(world: &World, entity: Entity) -> crate::scripting::userdata::instance::Instance {
     let entity = world.get::<super::player_life::CharacterLink>(entity)
@@ -16,18 +16,18 @@ fn touched_instance(world: &World, entity: Entity) -> crate::scripting::userdata
     crate::scripting::userdata::instance::Instance { entity }
 }
 
-pub(crate) fn collect_signal_callbacks(
+pub(crate) fn collect_signal_callbacks<T>(
     lua: &Lua,
     registry: &crate::scripting::vm::scheduler::ScriptRegistry,
     key: (bevy::prelude::Entity, &'static str),
-    make_arg: impl Fn(&Lua) -> mlua::Result<LuaValue>,
-    out: &mut Vec<(Arc<mlua::RegistryKey>, LuaFunction, LuaValue)>,
+    make_arg: impl Fn(&Lua) -> LuaResult<T>,
+    out: &mut Vec<(Weak<mlua::RegistryKey>, LuaFunction, T)>,
 ) {
     if let Some(keys) = registry.connections.get(&key) {
         for registry_key in keys {
             if let Ok(func) = lua.registry_value::<LuaFunction>(&**registry_key) {
                 if let Ok(arg) = make_arg(lua) {
-                    out.push((registry_key.clone(), func, arg));
+                    out.push((Arc::downgrade(registry_key), func, arg));
                 }
             }
         }

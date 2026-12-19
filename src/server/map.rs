@@ -471,7 +471,7 @@ mod tests {
             protocol_id: 0,
             allow_unauthenticated: false,
         });
-        app.world_mut().spawn(Name::new("Workspace"));
+        app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
         app.add_systems(Startup, load_map);
         app.update();
         std::fs::remove_file(path).unwrap();

@@ -1,4 +1,5 @@
 use crate::scripting::output::{OutputEntry, OutputLevel, RunInfo};
+use crate::studio::ui::{components, visuals as theme};
 use bevy::prelude::Resource;
 use bevy_egui::egui;
 
@@ -37,9 +38,9 @@ impl Default for OutputPanelState {
 
 fn level_color(level: OutputLevel) -> egui::Color32 {
     match level {
-        OutputLevel::Info => egui::Color32::from_rgb(90, 160, 230),
-        OutputLevel::Warn => egui::Color32::from_rgb(230, 180, 60),
-        OutputLevel::Error => egui::Color32::from_rgb(220, 80, 70),
+        OutputLevel::Info => theme::ACCENT,
+        OutputLevel::Warn => theme::WARNING,
+        OutputLevel::Error => theme::ERROR,
     }
 }
 
@@ -65,18 +66,17 @@ fn run_label(run: &RunInfo) -> String {
     format!("Run #{} — {}", run.id + 1, run.label)
 }
 
-fn tab_button(ui: &mut egui::Ui, selected: &mut OutputTab, tab: OutputTab, label: &str) {
-    let response = ui.selectable_label(*selected == tab, label);
-    if response.clicked() {
-        *selected = tab;
-    }
-}
-
 fn draw_header(ui: &mut egui::Ui, state: &mut OutputPanelState) {
     ui.horizontal_wrapped(|ui| {
-        tab_button(ui, &mut state.tab, OutputTab::Output, "Output");
-        tab_button(ui, &mut state.tab, OutputTab::StackTrace, "Stack Trace");
-        ui.separator();
+        for (tab, label) in [
+            (OutputTab::Output, "Log"),
+            (OutputTab::StackTrace, "Stack Trace"),
+        ] {
+            if ui.add(components::tab(label, state.tab == tab)).clicked() {
+                state.tab = tab;
+            }
+        }
+        components::toolbar_separator(ui);
         if ui.button("Clear").clicked() {
             crate::scripting::output::clear_entries();
         }
@@ -84,8 +84,8 @@ fn draw_header(ui: &mut egui::Ui, state: &mut OutputPanelState) {
         if ui
             .add(
                 egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Search...")
-                    .desired_width(120.0),
+                    .hint_text("Filter messages")
+                    .desired_width(ui.available_width().clamp(85.0, 130.0)),
             )
             .changed()
         {
@@ -131,7 +131,7 @@ fn draw_entry_row(
 ) {
     if new_run {
         ui.add_space(4.0);
-        ui.separator();
+        components::divider(ui);
         ui.label(
             egui::RichText::new(format!("--- {run_label} ---"))
                 .weak()
@@ -150,9 +150,9 @@ fn draw_entry_row(
     );
     let hovered = response.hovered();
     let bg = if is_selected {
-        egui::Color32::from_rgb(230, 238, 248)
+        theme::ACCENT_LIGHT
     } else if hovered {
-        egui::Color32::from_rgb(240, 242, 245)
+        theme::CHROME
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -163,7 +163,7 @@ fn draw_entry_row(
             ui.painter().rect_stroke(
                 row_rect,
                 4.0,
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 200, 230)),
+                egui::Stroke::new(1.0, theme::ACCENT_BORDER),
                 egui::StrokeKind::Inside,
             );
         }
@@ -203,16 +203,12 @@ fn draw_entry_row(
         egui::RichText::new(source)
             .monospace()
             .size(11.0)
-            .color(egui::Color32::from_rgb(120, 120, 120)),
+            .color(theme::MUTED),
     );
     row_ui.label(
         egui::RichText::new(&entry.message)
             .size(12.5)
-            .color(if is_error {
-                egui::Color32::from_rgb(160, 40, 35)
-            } else {
-                egui::Color32::from_rgb(40, 40, 40)
-            }),
+            .color(if is_error { theme::ERROR } else { theme::TEXT }),
     );
 
     if is_error {
@@ -237,7 +233,7 @@ fn draw_entry_row(
                             egui::RichText::new(traceback)
                                 .monospace()
                                 .size(11.5)
-                                .color(egui::Color32::from_rgb(150, 60, 55)),
+                                .color(theme::ERROR),
                         )
                         .wrap(),
                     );
@@ -249,8 +245,8 @@ fn draw_entry_row(
 fn draw_output_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
     let guard = crate::scripting::output::buffer().lock().unwrap();
 
-    ui.horizontal(|ui| {
-        ui.label("Run:");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Run");
         egui::ComboBox::from_id_salt("output_run_filter")
             .selected_text(
                 state
@@ -288,7 +284,7 @@ fn draw_output_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
         );
     });
 
-    ui.separator();
+    components::divider(ui);
 
     let needle = state.search.to_lowercase();
     let mut scroll = egui::ScrollArea::vertical()
@@ -347,7 +343,7 @@ fn draw_stack_trace_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
                 }
             });
             ui.add_space(4.0);
-            ui.separator();
+            components::divider(ui);
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(&entry.message)
@@ -369,7 +365,7 @@ fn draw_stack_trace_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
                             egui::RichText::new(text)
                                 .monospace()
                                 .size(12.0)
-                                .color(egui::Color32::from_rgb(150, 60, 55)),
+                                .color(theme::ERROR),
                         )
                         .wrap(),
                     );
@@ -389,11 +385,8 @@ fn draw_stack_trace_tab(ui: &mut egui::Ui, state: &mut OutputPanelState) {
 }
 
 pub fn draw_output(ui: &mut egui::Ui, state: &mut OutputPanelState) {
-    ui.style_mut().visuals = egui::Visuals::light();
-    ui.style_mut().spacing.item_spacing = egui::vec2(8.0, 6.0);
-
     draw_header(ui, state);
-    ui.separator();
+    components::divider(ui);
     ui.add_space(2.0);
 
     match state.tab {

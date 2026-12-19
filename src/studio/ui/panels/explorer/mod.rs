@@ -5,7 +5,6 @@ use crate::common::game::bricks::components::Brick;
 use crate::studio::tools::Selection;
 use crate::studio::ui::CopiedEntityBuffer;
 use crate::studio::ui::HierarchyDraggedEntity;
-use crate::studio::ui::panels::context_menu::draw_entity_context_menu;
 use crate::studio::ui::resources::ActiveScriptEditor;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
@@ -95,6 +94,9 @@ pub fn draw_explorer(
     spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
     explorer_cache: &mut ExplorerRowCache,
     expanded: &mut HashSet<Entity>,
+    count: &mut crate::common::game::bricks::data::BrickSpawnerCount,
+    studs_enabled: bool,
+    is_logged_in: bool,
 ) {
     if explorer_cache.dirty {
         let mut players: Vec<_> = explorer_query
@@ -106,7 +108,9 @@ pub fn draw_explorer(
             .collect();
         players.sort_by_key(|&(_, name)| name);
         explorer_cache.players.clear();
-        explorer_cache.players.extend(players.into_iter().map(|(entity, _)| entity));
+        explorer_cache
+            .players
+            .extend(players.into_iter().map(|(entity, _)| entity));
     }
 
     let update_rows = |explorer_cache: &mut ExplorerRowCache, expanded: &HashSet<Entity>| {
@@ -295,6 +299,9 @@ pub fn draw_explorer(
                                     mesh_tex,
                                     texture_tex,
                                     sound_tex,
+                                    count,
+                                    studs_enabled,
+                                    is_logged_in,
                                 );
                             }
                         },
@@ -337,6 +344,9 @@ pub fn draw_explorer(
                         mesh_tex,
                         texture_tex,
                         sound_tex,
+                        count,
+                        studs_enabled,
+                        is_logged_in,
                     );
                 }
             }
@@ -438,12 +448,4 @@ pub fn draw_explorer(
         }
         dragged_entity.entity = None;
     }
-
-    let right_x = ui.max_rect().right() + 12.0;
-    let top_y = ui.max_rect().top() - 12.0;
-    let bottom_y = ui.max_rect().bottom() + 12.0;
-    ui.painter().line_segment(
-        [egui::pos2(right_x, top_y), egui::pos2(right_x, bottom_y)],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 180, 180)),
-    );
 }

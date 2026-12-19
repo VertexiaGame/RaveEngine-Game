@@ -1,27 +1,142 @@
 use super::history::*;
 use super::selection::*;
-use super::services::*;
 use super::state::*;
+use crate::common::game::assets::components::{Image as ImageAsset, Mesh as MeshAsset, Sound};
 use crate::common::game::bricks::components::Brick;
-use crate::common::game::bricks::data::{BrickData, spawn_from_data};
-use crate::studio::gizmos::ToolGizmo;
-use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
+use crate::common::game::bricks::data::capture_brick_data;
+use crate::common::game::physics::PhysicsSimulationState;
+use crate::studio::ui::CopiedEntityBuffer;
+use bevy::camera::primitives::Aabb;
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::prelude::*;
-use bevy::window::{CursorIcon, SystemCursorIcon};
-use std::sync::RwLock;
+
+#[derive(Clone, Copy, Message)]
+pub enum StudioEditAction {
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    SelectAll,
+    FocusSelection,
+}
 
 pub fn handle_keyboard_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mut action_writer: MessageWriter<UndoRedoAction>,
+    mut undo_redo: MessageWriter<UndoRedoAction>,
+    mut edits: MessageWriter<StudioEditAction>,
     mut next_tool: ResMut<NextState<ToolState>>,
     current_tool: Res<State<ToolState>>,
     mut selection: ResMut<Selection>,
-    mut commands: Commands,
-    mut history: ResMut<UndoRedoHistory>,
-    physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
+    mut snap: ResMut<SnapConfig>,
+    mut context_menu: ResMut<CanvasContextMenu>,
+    mut marquee: ResMut<MarqueeState>,
+    drag: Res<DragState>,
+    part_drag: Res<PartDragState>,
+    physics_state: Res<PhysicsSimulationState>,
     playtest: Option<Res<crate::client::PlaytestState>>,
     mut contexts: bevy_egui::EguiContexts,
+) {
+    if *physics_state == PhysicsSimulationState::Running
+        || playtest.is_some_and(|p| p.active)
+        || drag.active
+        || part_drag.active
+        || mouse_buttons.pressed(MouseButton::Right)
+    {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    if ctx.egui_wants_keyboard_input() || keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
+        return;
+    }
+
+    if keys.just_pressed(KeyCode::Escape) {
+        if marquee.start_pos.is_some() {
+            *marquee = MarqueeState::default();
+        } else if context_menu.position.is_some() {
+            *context_menu = CanvasContextMenu::default();
+        } else {
+            *selection = Selection::default();
+        }
+        return;
+    }
+
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let number = [
+        [KeyCode::Digit1, KeyCode::Numpad1],
+        [KeyCode::Digit2, KeyCode::Numpad2],
+        [KeyCode::Digit3, KeyCode::Numpad3],
+        [KeyCode::Digit4, KeyCode::Numpad4],
+    ]
+    .into_iter()
+    .position(|pair| keys.any_just_pressed(pair));
+    if let Some(number) = number {
+        let tool = if ctrl {
+            [
+                ToolState::None,
+                ToolState::Move,
+                ToolState::Size,
+                ToolState::Rotate,
+            ][number]
+        } else {
+            let tool = [
+                ToolState::Move,
+                ToolState::Rotate,
+                ToolState::Size,
+                ToolState::Rotate,
+            ][number];
+            if number < 3 && tool == *current_tool.get() {
+                ToolState::None
+            } else {
+                tool
+            }
+        };
+        next_tool.set(tool);
+        return;
+    }
+
+    let edit = if ctrl {
+        if keys.just_pressed(KeyCode::KeyY) || (shift && keys.just_pressed(KeyCode::KeyZ)) {
+            undo_redo.write(UndoRedoAction::Redo);
+        } else if keys.just_pressed(KeyCode::KeyZ) {
+            undo_redo.write(UndoRedoAction::Undo);
+        }
+        [
+            (KeyCode::KeyA, StudioEditAction::SelectAll),
+            (KeyCode::KeyC, StudioEditAction::Copy),
+            (KeyCode::KeyD, StudioEditAction::Duplicate),
+            (KeyCode::KeyV, StudioEditAction::Paste),
+            (KeyCode::KeyX, StudioEditAction::Cut),
+        ]
+        .into_iter()
+        .find_map(|(key, action)| keys.just_pressed(key).then_some(action))
+    } else if keys.any_just_pressed([KeyCode::Delete, KeyCode::Backspace]) {
+        Some(StudioEditAction::Delete)
+    } else if keys.just_pressed(KeyCode::KeyF) {
+        Some(StudioEditAction::FocusSelection)
+    } else {
+        if keys.just_pressed(KeyCode::KeyG) {
+            snap.enabled = !snap.enabled;
+        }
+        None
+    };
+    if let Some(edit) = edit {
+        edits.write(edit);
+    }
+}
+
+pub fn handle_studio_edit_actions(
+    mut edits: MessageReader<StudioEditAction>,
+    mut selection: ResMut<Selection>,
+    mut commands: Commands,
+    mut history: ResMut<UndoRedoHistory>,
+    mut clipboard: ResMut<CopiedEntityBuffer>,
+    physics_state: Res<PhysicsSimulationState>,
+    playtest: Option<Res<crate::client::PlaytestState>>,
+    drag: Res<DragState>,
+    part_drag: Res<PartDragState>,
     entities_query: Query<
         (
             Entity,
@@ -61,82 +176,249 @@ pub fn handle_keyboard_shortcuts(
         Query<&crate::common::game::assets::components::Mesh>,
         Query<&crate::common::game::assets::components::Sound>,
         Query<&crate::common::game::assets::components::Texture>,
+        Query<&ImageAsset>,
         Query<&crate::common::game::bricks::components::SpawnLocation>,
     ),
+
     mut camera_query: Query<
-        (
-            &mut Transform,
-            &mut bevy::camera_controller::free_camera::FreeCameraState,
-        ),
+        (&Camera, &Projection, &mut Transform, &mut FreeCameraState),
         With<Camera3d>,
     >,
-    bricks_global: Query<&GlobalTransform, With<Brick>>,
+    focus_targets: Query<(&GlobalTransform, Option<&Aabb>), Without<FreeCamera>>,
+    buildables: Query<
+        Entity,
+        (
+            With<Name>,
+            With<Transform>,
+            Or<(With<Brick>, With<MeshAsset>, With<Sound>)>,
+        ),
+    >,
+    hierarchy: Query<&Children>,
+    named: Query<&Name>,
 ) {
-    let (studs_query, brick_colors, brick_materials, mesh_assets, sound_assets, texture_assets, spawn_locations) = data_queries;
-    let Ok(ctx) = contexts.ctx_mut() else { return };
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
-
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-
-    if ctrl {
-        if keys.just_pressed(KeyCode::KeyZ) {
-            if shift {
-                action_writer.write(UndoRedoAction::Redo);
-            } else {
-                action_writer.write(UndoRedoAction::Undo);
-            }
-        } else if keys.just_pressed(KeyCode::KeyY) {
-            action_writer.write(UndoRedoAction::Redo);
-        } else if keys.just_pressed(KeyCode::KeyD) {
-            duplicate_selection(
-                &mut commands,
-                &mut selection,
-                &mut history,
-                &entities_query,
-                &studs_query,
-                &brick_colors,
-                &brick_materials,
-                &mesh_assets,
-                &sound_assets,
-                &texture_assets,
-                &spawn_locations,
-            );
+    let (studs, colors, materials, meshes, sounds, textures, images, spawns) = data_queries;
+    let capture = |entity| {
+        capture_brick_data(
+            entity,
+            &entities_query,
+            &studs,
+            &colors,
+            &materials,
+            &meshes,
+            &sounds,
+            &textures,
+            |entity| images.get(entity).ok().copied(),
+            &spawns,
+        )
+    };
+    for &edit in edits.read() {
+        if *physics_state == PhysicsSimulationState::Running
+            || playtest.as_ref().is_some_and(|p| p.active)
+            || drag.active
+            || part_drag.active
+        {
+            continue;
         }
-        return;
+        match edit {
+            StudioEditAction::Cut | StudioEditAction::Copy => {
+                let cutting = matches!(edit, StudioEditAction::Cut);
+                if cutting && selection.entities.len() != 1 {
+                    continue;
+                }
+                let Some(entity) = selection.entity else {
+                    continue;
+                };
+                let Some(data) = capture(entity).filter(|data| {
+                    data.is_brick
+                        || data.mesh_asset.is_some()
+                        || data.sound_asset.is_some()
+                        || data.texture.is_some()
+                        || data.image.is_some()
+                }) else {
+                    continue;
+                };
+                // The build clipboard records the object and its visual children. Keep a
+                // hierarchy intact if cutting it would remove children undo cannot restore.
+                if cutting
+                    && hierarchy.iter_descendants(entity).any(|child| {
+                        named.contains(child)
+                            && !data
+                                .visual_children
+                                .iter()
+                                .any(|visual| visual.entity == child)
+                    })
+                {
+                    continue;
+                }
+                clipboard.0 = Some(data);
+                if cutting {
+                    let undo = delete_with_visual_children(&mut commands, [entity], capture);
+                    history.push_commands(undo);
+                    *selection = Selection::default();
+                }
+            }
+            StudioEditAction::Paste => {
+                clipboard.paste(
+                    &mut commands, &mut history, &mut selection, 2.0 * 0.28,
+                    named.iter().map(ToString::to_string).collect(),
+                );
+            }
+            StudioEditAction::Duplicate => {
+                let targets = selection.entities.clone();
+                duplicate_selection(
+                    &mut commands,
+                    &mut selection,
+                    &mut history,
+                    targets,
+                    capture,
+                    named.iter().map(ToString::to_string).collect(),
+                );
+            }
+            StudioEditAction::Delete => {
+                if !selection.entities.is_empty() {
+                    let undo = delete_with_visual_children(
+                        &mut commands,
+                        selection.entities.drain(..),
+                        capture,
+                    );
+                    *selection = Selection::default();
+                    history.push_commands(undo);
+                }
+            }
+            StudioEditAction::SelectAll => {
+                selection.replace_entities(buildables.iter().collect());
+            }
+            StudioEditAction::FocusSelection => {
+                focus_camera_on_selection(&selection, &focus_targets, &mut camera_query);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::game::assets::components::{ImageFace, Texture};
+    use crate::common::game::bricks::components::BrickShapeComponent;
+
+    fn studio_edits() -> App {
+        let mut app = App::new();
+        app.init_resource::<DragState>()
+            .init_resource::<PartDragState>()
+            .init_resource::<Selection>()
+            .init_resource::<UndoRedoHistory>()
+            .init_resource::<CopiedEntityBuffer>()
+            .init_resource::<PhysicsSimulationState>()
+            .add_message::<StudioEditAction>()
+            .add_message::<UndoRedoAction>()
+            .add_systems(Update, (handle_studio_edit_actions, handle_undo_redo_action).chain());
+        app
     }
 
-    if *physics_state == crate::common::game::physics::PhysicsSimulationState::Running {
-        return;
-    }
-    if playtest.map_or(false, |p| p.active) {
-        return;
-    }
-    if mouse_buttons.pressed(MouseButton::Right) {
-        return;
+    fn find_named(world: &mut World, name: &str) -> Entity {
+        world
+            .query::<(Entity, &Name)>()
+            .iter(world)
+            .find(|(_, entity_name)| entity_name.as_str() == name)
+            .map(|(entity, _)| entity)
+            .unwrap_or_else(|| panic!("missing {name}"))
     }
 
-    if keys.any_just_pressed([KeyCode::Digit1, KeyCode::Numpad1]) {
-        next_tool.set(if *current_tool.get() == ToolState::Move {
-            ToolState::None
-        } else {
-            ToolState::Move
-        });
-    } else if keys.any_just_pressed([KeyCode::Digit2, KeyCode::Numpad2]) {
-        next_tool.set(if *current_tool.get() == ToolState::Rotate {
-            ToolState::None
-        } else {
-            ToolState::Rotate
-        });
-    } else if keys.any_just_pressed([KeyCode::Digit3, KeyCode::Numpad3]) {
-        next_tool.set(if *current_tool.get() == ToolState::Size {
-            ToolState::None
-        } else {
-            ToolState::Size
-        });
-    } else if keys.just_pressed(KeyCode::KeyF) {
-        focus_camera_on_selection(&selection, &bricks_global, &mut camera_query);
+    fn image_children(world: &World, parent: Entity) -> Vec<ImageAsset> {
+        world
+            .get::<Children>(parent)
+            .into_iter()
+            .flat_map(Children::iter)
+            .filter_map(|child| world.get::<ImageAsset>(child).copied())
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_parts_keeps_one_face_image_per_head_through_undo_redo() {
+        let mut app = studio_edits();
+        let world = app.world_mut();
+        let body = world.spawn((Brick, Transform::default(), Name::new("Body"))).id();
+        let head = world
+            .spawn((
+                Brick,
+                BrickShapeComponent::default(),
+                Transform::default(),
+                Name::new("Head"),
+                ChildOf(body),
+            ))
+            .id();
+        let image = ImageAsset { asset_id: 123, face: Some(ImageFace::Front) };
+        let face = world
+            .spawn((image, Transform::default(), Name::new("Face"), ChildOf(head)))
+            .id();
+        let texture = Texture { asset_id: 456, is_decal: true };
+        world.spawn((texture, Name::new("Texture"), ChildOf(head)));
+        world.spawn(Name::new("Head - Copy"));
+        world.resource_mut::<Selection>().replace_entities(vec![head, body, face]);
+
+        world.write_message(StudioEditAction::Duplicate);
+        app.update();
+
+        let copied_head = find_named(app.world_mut(), "Head - Copy 2");
+        let copied_body = find_named(app.world_mut(), "Body - Copy");
+        let world = app.world();
+        assert_eq!(world.resource::<Selection>().entities.len(), 2);
+        assert_eq!(world.get::<ChildOf>(copied_head).unwrap().parent(), copied_body);
+        assert_eq!(world.get::<ChildOf>(face).unwrap().parent(), head);
+        assert_eq!(image_children(world, head), [image]);
+        assert_eq!(image_children(world, copied_head), [image]);
+        assert!(world.get::<Children>(copied_head).unwrap().iter().any(|child| {
+            world.get::<Texture>(child) == Some(&texture)
+        }));
+
+        app.world_mut().write_message(UndoRedoAction::Undo);
+        app.update();
+        assert!(!app.world().entities().contains(copied_head));
+        assert_eq!(image_children(app.world(), head), [image]);
+        app.world_mut().write_message(UndoRedoAction::Redo);
+        app.update();
+        let restored_head = find_named(app.world_mut(), "Head - Copy 2");
+        assert_eq!(image_children(app.world(), restored_head), [image]);
+
+        app.world_mut().resource_mut::<Selection>().replace_entities(vec![restored_head]);
+        app.world_mut().write_message(StudioEditAction::Delete);
+        app.update();
+        assert!(!app.world().entities().contains(restored_head));
+        app.world_mut().write_message(UndoRedoAction::Undo);
+        app.update();
+        let restored_head = find_named(app.world_mut(), "Head - Copy 2");
+        assert_eq!(image_children(app.world(), restored_head), [image]);
+    }
+
+    #[test]
+    fn redo_targets_the_restored_decal_after_copying_its_part() {
+        let mut app = studio_edits();
+        let world = app.world_mut();
+        let part = world.spawn((Brick, Transform::default(), Name::new("Part"))).id();
+        world.spawn((ImageAsset::default(), Transform::default(), Name::new("Face"), ChildOf(part)));
+        world.resource_mut::<Selection>().replace_entities(vec![part]);
+        world.write_message(StudioEditAction::Copy);
+        world.write_message(StudioEditAction::Paste);
+        app.update();
+
+        let copied_part = find_named(app.world_mut(), "Part - Copy");
+        let world = app.world_mut();
+        let decal = world.get::<Children>(copied_part).unwrap().iter().next().unwrap();
+        world.resource_mut::<Selection>().replace_entities(vec![decal]);
+        world.write_message(StudioEditAction::Delete);
+        app.update();
+
+        for action in [
+            UndoRedoAction::Undo,
+            UndoRedoAction::Undo,
+            UndoRedoAction::Redo,
+            UndoRedoAction::Redo,
+        ] {
+            app.world_mut().write_message(action);
+            app.update();
+        }
+        let restored_part = find_named(app.world_mut(), "Part - Copy");
+        assert!(image_children(app.world(), restored_part).is_empty());
+        assert_eq!(image_children(app.world(), part), [ImageAsset::default()]);
     }
 }

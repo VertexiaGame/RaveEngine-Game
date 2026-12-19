@@ -5,6 +5,7 @@ use crate::studio::tools::history::*;
 use crate::studio::tools::state::*;
 use super::math::*;
 use super::snap::*;
+use super::finish_transform_drag;
 pub fn handle_drag_start(
     mut drags: MessageReader<Pointer<DragStart>>,
     gizmos: Query<&ToolGizmo>,
@@ -70,7 +71,7 @@ pub fn handle_drag(
         )>,
     >,
     mut drag_state: ResMut<DragState>,
-    camera_query: Query<(&Camera, &GlobalTransform)>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<bevy::camera_controller::free_camera::FreeCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     snap_config: Res<SnapConfig>,
     physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
@@ -113,7 +114,7 @@ pub fn handle_drag(
         drag_state.applied_rotation = 0.0;
         return;
     };
-    let Some((camera, camera_transform)) = camera_query.iter().next() else {
+    let Ok((camera, camera_transform)) = camera_query.single() else {
         return;
     };
     let Ok(window) = windows.single() else { return };
@@ -290,56 +291,16 @@ pub fn handle_drag_end(
     mut drags: MessageReader<Pointer<DragEnd>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    gizmos: Query<&ToolGizmo>,
-    bricks: Query<
-        &Transform,
-        Or<(
-            With<Brick>,
-            With<crate::common::game::assets::components::Image>,
-            With<crate::common::game::assets::components::Mesh>,
-            With<crate::common::game::assets::components::Sound>,
-        )>,
-    >,
+    mut transforms: Query<&mut Transform>,
     mut drag_state: ResMut<DragState>,
     mut history: ResMut<UndoRedoHistory>,
 ) {
-    let mut should_end = false;
-    for _ in drags.read() {
-        should_end = true;
+    let pointer_ended = drags.read().fold(false, |ended, drag| {
+        ended || drag.button == PointerButton::Primary
+    });
+    let cancel = keys.just_pressed(KeyCode::Escape);
+    if drag_state.active && (cancel || pointer_ended || mouse_buttons.just_released(MouseButton::Left)) {
+        finish_transform_drag(&drag_state.start_entities, &mut transforms, &mut history, cancel);
+        *drag_state = DragState::default();
     }
-    if drag_state.active
-        && (mouse_buttons.just_released(MouseButton::Left) || keys.just_pressed(KeyCode::Escape))
-    {
-        should_end = true;
-    }
-    if !should_end {
-        return;
-    }
-    if let Some(gizmo_entity) = drag_state.gizmo_entity {
-        if gizmos.get(gizmo_entity).is_ok() {
-            let mut change_commands = Vec::new();
-            for start in &drag_state.start_entities {
-                if let Ok(final_transform) = bricks.get(start.entity) {
-                    if start.local_transform != *final_transform {
-                        change_commands.push(UndoCommand::TransformChange {
-                            entity: start.entity,
-                            old_transform: start.local_transform,
-                            new_transform: *final_transform,
-                        });
-                    }
-                }
-            }
-            history.push_commands(change_commands);
-        }
-    }
-    drag_state.active = false;
-    drag_state.gizmo_entity = None;
-    drag_state.start_translation = None;
-    drag_state.start_scale = None;
-    drag_state.start_cursor = None;
-    drag_state.start_rotation_angle = None;
-    drag_state.start_entities.clear();
-    drag_state.accumulated_displacement = 0.0;
-    drag_state.accumulated_rotation = 0.0;
-    drag_state.applied_rotation = 0.0;
 }

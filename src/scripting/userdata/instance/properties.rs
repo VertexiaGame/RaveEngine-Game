@@ -8,6 +8,16 @@ use crate::common::game::bricks::components::{BrickShapeComponent, BrickColor, B
 use crate::common::game::physics::state::SurfaceVelocity;
 use super::core::{Instance, class_name_of, to_studs};
 
+fn numeric_asset_id(value: &LuaValue) -> Option<u32> {
+    match value {
+        LuaValue::Number(n) if (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0 => {
+            Some(*n as u32)
+        }
+        LuaValue::Integer(i) => u32::try_from(*i).ok(),
+        _ => None,
+    }
+}
+
 pub(crate) fn try_get_property(
     lua: &Lua,
     this: &Instance,
@@ -295,7 +305,6 @@ pub(crate) fn try_set_property(
     key: &str,
     value: LuaValue,
 ) -> Option<LuaResult<()>> {
-    let _ = lua;
     match key {
         "Name" => Some(
             (|| -> LuaResult<()> {
@@ -523,12 +532,10 @@ pub(crate) fn try_set_property(
             (|| -> LuaResult<()> {
                 if world.get::<crate::common::game::assets::components::Sound>(this.entity).is_some() {
                     let parsed: Option<u32> = match &value {
-                        LuaValue::Number(n) => u32::try_from(*n as u64).ok(),
-                        LuaValue::Integer(i) => u32::try_from(*i).ok(),
                         LuaValue::String(s) => {
                             crate::common::game::assets::components::Sound::parse_content_id(&s.to_string_lossy())
                         }
-                        _ => None,
+                        value => numeric_asset_id(value),
                     };
                     let Some(asset_id) = parsed else {
                         return Err(mlua::Error::RuntimeError(
@@ -543,16 +550,10 @@ pub(crate) fn try_set_property(
                 }
                 if world.get::<crate::common::game::assets::components::Texture>(this.entity).is_some() {
                     let parsed = match &value {
-                        LuaValue::Number(n)
-                            if *n >= 0.0 && *n <= f64::from(u32::MAX) && n.fract() == 0.0 =>
-                        {
-                            Some((*n as u32, true))
-                        }
-                        LuaValue::Integer(i) => u32::try_from(*i).ok().map(|v| (v, true)),
                         LuaValue::String(s) => {
                             crate::common::game::assets::components::Texture::parse_content_id(&s.to_string_lossy())
                         }
-                        _ => None,
+                        value => numeric_asset_id(value).map(|id| (id, true)),
                     };
                     let Some((asset_id, is_decal)) = parsed else {
                         return Err(mlua::Error::RuntimeError(
@@ -566,9 +567,7 @@ pub(crate) fn try_set_property(
                     world.entity_mut(this.entity).remove::<crate::common::game::assets::components::TexturePixels>();
                     return Ok(());
                 }
-                let parsed: Option<(u32, bool)> = match value {
-                    LuaValue::Number(n) => u32::try_from(n as u64).ok().map(|v| (v, false)),
-                    LuaValue::Integer(i) => u32::try_from(i).ok().map(|v| (v, false)),
+                let parsed: Option<(u32, bool)> = match &value {
                     LuaValue::String(s) => {
                         let s = s.to_string_lossy();
                         if let Some(rest) = s.strip_prefix("mesh/") {
@@ -578,7 +577,7 @@ pub(crate) fn try_set_property(
                             stripped.parse::<u32>().ok().map(|v| (v, false))
                         }
                     }
-                    _ => None,
+                    value => numeric_asset_id(value).map(|id| (id, false)),
                 };
                 let Some((asset_id, is_mesh)) = parsed else {
                     return Err(mlua::Error::RuntimeError(
@@ -589,6 +588,11 @@ pub(crate) fn try_set_property(
                     let old_asset_id = world
                         .get::<crate::common::game::assets::components::Mesh>(this.entity)
                         .map(|m| m.asset_id);
+                    let needs_texture = asset_id != 0 && old_asset_id.unwrap_or(0) == 0
+                        && !crate::common::game::assets::has_texture_child(world, this.entity);
+                    if needs_texture {
+                        crate::scripting::vm::sandbox::try_spawn_entity(lua)?;
+                    }
                     if let Some(mut mesh) = world.get_mut::<crate::common::game::assets::components::Mesh>(this.entity) {
                         mesh.asset_id = asset_id;
                     } else {
@@ -601,7 +605,7 @@ pub(crate) fn try_set_property(
                         if let Some(old) = old_asset_id {
                             crate::common::game::assets::follow_mesh_id_change(world, this.entity, old, asset_id);
                         }
-                        if asset_id != 0 && old_asset_id.unwrap_or(0) == 0 {
+                        if needs_texture {
                             crate::common::game::assets::ensure_texture_child_world(world, this.entity);
                         }
                     }

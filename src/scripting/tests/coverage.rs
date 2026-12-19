@@ -10,7 +10,7 @@ use mlua::prelude::*;
 
 fn full_world() -> World {
     let mut world = test_world();
-    world.spawn(Name::new("Workspace"));
+    world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     world.spawn((Name::new("Players"), PlayersServiceContainer));
     world.spawn((Name::new("Lighting"), LightingServiceContainer));
     world.spawn(Name::new("AssetService"));
@@ -589,6 +589,47 @@ fn spawn_budget_blocks_when_exhausted() {
 }
 
 #[test]
+fn clone_charges_for_descendants_before_spawning_any_part_of_the_tree() {
+    let mut world = full_world();
+    let vm = test_vm(&mut world);
+    run_script(&vm, r#"
+        _G.template = Instance.new("Folder")
+        Instance.new("Part", _G.template)
+    "#);
+    let count = world.entities().len();
+    let budget = vm.lua.app_data_ref::<crate::scripting::vm::sandbox::SpawnBudget>().unwrap();
+    let previous_total = budget.total.get();
+    budget.per_tick.set(1);
+    assert!(eval::<bool>(&vm, "return not pcall(function() _G.template:Clone() end)"));
+    assert_eq!(world.entities().len(), count);
+    assert_eq!(budget.total.get(), previous_total);
+    assert_eq!(budget.per_tick.get(), 1);
+    drop(budget);
+
+    run_script(&vm, r#"
+        local clone = _G.template:Clone()
+        assert(#clone:GetChildren() == 1)
+    "#);
+}
+
+#[test]
+fn parenting_rejects_cycles_without_changing_the_hierarchy() {
+    let mut world = full_world();
+    let vm = test_vm(&mut world);
+    run_script(&vm, r#"
+        local parent = Instance.new("Folder", workspace)
+        local child = Instance.new("Folder", parent)
+        assert(not pcall(function() parent.Parent = child end))
+        assert(not pcall(function() child.Parent = child end))
+        assert(not pcall(function() child.Parent = "Workspace" end))
+        assert(not pcall(function() workspace:Destroy() end))
+        assert(parent.Parent == workspace and child.Parent == parent)
+        child.Parent = nil
+        assert(child.Parent == nil and #parent:GetChildren() == 0)
+    "#);
+}
+
+#[test]
 fn connections_limit_blocks_extra() {
     let mut world = full_world();
     let vm = test_vm(&mut world);
@@ -622,6 +663,7 @@ fn pending_tasks_limit_blocks_spawn() {
                 wake_time: Some(std::time::Instant::now() + std::time::Duration::from_secs(60)),
                 callback_key: None,
                 source: "fill".to_string(),
+                owner: None,
             });
         }
     }
@@ -687,7 +729,7 @@ fn disabled_localscript_does_not_run() {
 #[test]
 fn client_heartbeat_fires() {
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((
         Name::new("C"),
         LocalScript {
@@ -881,24 +923,40 @@ fn instance_tostring_folder() {
 }
 
 #[test]
-fn clone_does_not_copy_children() {
+fn clone_keeps_nested_children_independent_and_activates_when_parented() {
     let mut world = full_world();
     let vm = test_vm(&mut world);
     run_script(
         &vm,
         r#"
-        _G.parent = Instance.new("Folder")
-        _G.parent.Name = "P"
-        _G.kid = Instance.new("Part")
-        _G.kid.Name = "Kid"
-        _G.kid.Parent = _G.parent
-        _G.copy = _G.parent:Clone()
+        local root = Instance.new("Folder", workspace)
+        local branch = Instance.new("Folder", root)
+        _G.source = Instance.new("Part", branch)
+        _G.source.Material = "Metal"
+        local forceField = Instance.new("ForceField", branch)
+        _G.copy = root:Clone()
+        assert(_G.copy.Parent == nil and #_G.copy:GetDescendants() == 3)
+        assert(#workspace:GetChildren() == 1)
+        local clonedBranch = _G.copy:FindFirstChild("Folder")
+        _G.clonedPart = clonedBranch:FindFirstChild("Part")
+        assert(_G.clonedPart.Parent == clonedBranch and _G.clonedPart ~= _G.source)
+        assert(_G.clonedPart.Material == "Metal")
+        local protection = clonedBranch:FindFirstChildOfClass("ForceField")
+        assert(protection and protection ~= forceField)
+        _G.clonedPart.Material = "Wood"
+        assert(_G.source.Material == "Metal")
         "#,
     );
-    let count: usize = eval(&vm, "return #_G.copy:GetChildren()");
-    assert_eq!(count, 0);
-    let name: String = eval(&vm, "return _G.copy.Name");
-    assert_eq!(name, "P");
+    let clone = entity_of(&vm, "clonedPart");
+    assert!(world.get::<lightyear::prelude::Replicate>(clone).is_none());
+    assert!(world.get::<avian3d::prelude::RigidBodyDisabled>(clone).is_some());
+    run_script(&vm, "_G.copy.Parent = workspace; assert(_G.copy:GetParent() == workspace)");
+    assert!(world.get::<lightyear::prelude::Replicate>(clone).is_some());
+    assert!(world.get::<avian3d::prelude::RigidBodyDisabled>(clone).is_none());
+    run_script(&vm, "_G.copy.Parent = nil; assert(_G.copy.Parent == nil)");
+    assert!(world.get::<lightyear::prelude::Replicate>(clone).is_none());
+    run_script(&vm, "_G.copy:Destroy(); assert(_G.source.Material == 'Metal')");
+    assert!(world.get_entity(clone).is_err());
 }
 
 #[test]
@@ -1001,7 +1059,7 @@ fn touched_passes_other_part_instance() {
 #[test]
 fn heartbeat_disconnect_stops_only_that_callback() {
     let mut app = script_app();
-    app.world_mut().spawn(Name::new("Workspace"));
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.world_mut().spawn((
         Name::new("C"),
         ServerScript {

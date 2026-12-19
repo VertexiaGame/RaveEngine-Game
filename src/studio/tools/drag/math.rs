@@ -53,6 +53,13 @@ pub(crate) fn capture_drag_starts(
         else {
             continue;
         };
+        if image_opt.is_some()
+            && child_of_opt.is_some_and(|parent| {
+                bricks.get(parent.parent()).is_ok_and(|(_, _, _, shape, ..)| shape.is_some())
+            })
+        {
+            continue;
+        }
         let parent_global = child_of_opt
             .and_then(|co| parent_global_query.get(co.parent()).ok())
             .map(|p| Transform {

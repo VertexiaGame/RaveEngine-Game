@@ -32,7 +32,7 @@ pub(crate) struct Humanoid {
     pub last_life: PlayerLife,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct ForceField;
 
 pub(super) fn prepare_characters(world: &mut World) {
@@ -263,10 +263,11 @@ fn dispatch_to_vm(
         .unwrap()
         .connections
         .get(&(entity, event))
-        .cloned()
+        .map(|keys| keys.iter().map(Arc::downgrade).collect::<Vec<_>>())
         .unwrap_or_default();
     for key in keys {
-        if let Ok(callback) = lua.registry_value::<LuaFunction>(&key)
+        if let Some(registered) = key.upgrade()
+            && let Ok(callback) = lua.registry_value::<LuaFunction>(&registered)
             && let Ok(args) = args(lua)
         {
             spawn_and_run_callback(lua, scheduler, callback, args, &key, event.to_owned());

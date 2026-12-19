@@ -159,7 +159,7 @@ pub struct GraphicsSettings {
 
 impl GraphicsSettings {
     pub fn effective_msaa(&self) -> Msaa {
-        if self.taa {
+        if self.taa || self.ssao {
             Msaa::Off
         } else {
             self.msaa.to_msaa()
@@ -175,7 +175,7 @@ impl GraphicsSettings {
     }
 
     pub fn fxaa_enabled(&self) -> bool {
-        !self.taa && self.msaa == MsaaQuality::Off
+        !self.taa && self.effective_msaa() == Msaa::Off
     }
 
     pub fn sharpening_enabled(&self) -> bool {

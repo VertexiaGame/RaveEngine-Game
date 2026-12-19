@@ -1,4 +1,5 @@
 use crate::common::game::bricks::data::spawn_brick;
+use crate::studio::ui::{components, visuals as theme};
 use avian3d::prelude::CollisionLayers;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
@@ -54,123 +55,49 @@ pub fn draw_onboarding(
     auth_flow: &mut crate::studio::auth::StudioAuthFlow,
     auth_store: &mut crate::studio::auth::StudioAuthStore,
 ) {
-    #[allow(deprecated)]
-    let center = ctx.available_rect().center();
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 48.0).clamp(150.0, 490.0);
+    let height = (screen.height() - 80.0).max(85.0);
 
     egui::Window::new("Welcome to VERTEXIA")
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(center)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .resizable(false)
         .collapsible(false)
         .title_bar(false)
-        .frame(egui::Frame::NONE
-            .fill(egui::Color32::from_rgb(255, 255, 255))
-            .corner_radius(8.0)
-            .inner_margin(egui::Margin::same(24))
-            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(212, 212, 212)))
-        )
+        .frame(components::raised_frame(&ctx.global_style()).inner_margin(egui::Margin::same(16)))
         .show(ctx, |ui| {
-            ui.set_max_width(550.0);
-            match onboarding_state.get() {
+            ui.set_width(width);
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| match onboarding_state.get() {
                 crate::studio::tools::OnboardingState::TemplateSelection => {
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("Welcome!").size(28.0).strong());
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Welcome to the VERTEXIA studio. Pick a template to start off, or start with an empty place.")
-                            .size(14.0));
-                    });
-                    ui.add_space(24.0);
-
-                    ui.columns(2, |columns| {
-                        columns[0].vertical_centered(|ui| {
-                            let card_id = ui.make_persistent_id("empty_card");
-                            let card_size = egui::vec2(252.0, 282.0);
-                            let (card_rect, _) = ui.allocate_exact_size(card_size, egui::Sense::hover());
-                            let is_hovered = ui.rect_contains_pointer(card_rect);
-
-                            let frame = egui::Frame::NONE
-                                .fill(if is_hovered { egui::Color32::from_rgb(235, 242, 252) } else { egui::Color32::from_rgb(245, 246, 247) })
-                                .corner_radius(12.0)
-                                .stroke(egui::Stroke::new(1.0, if is_hovered { egui::Color32::from_rgb(80, 160, 240) } else { egui::Color32::from_rgb(220, 220, 220) }))
-                                .inner_margin(egui::Margin::same(16));
-
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
-                                ui.vertical_centered(|ui| {
-                                    frame.show(ui, |ui| {
-                                        ui.add_space(8.0);
-                                        ui.add(egui::Image::new((thumb_empty_tex, egui::vec2(220.0, 137.5))).corner_radius(12.0));
-                                        ui.add_space(12.0);
-                                        ui.label(egui::RichText::new("Empty").size(18.0).strong());
-                                        ui.add_space(4.0);
-                                        ui.label(egui::RichText::new("An empty world. The sky's the limit.")
-                                            .size(12.0));
-                                    });
-                                });
-                            });
-
-                            let response = ui.interact(card_rect, card_id, egui::Sense::click());
-                            if response.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            if response.clicked() {
-                                onboarding_data.selected_template = SelectedTemplate::Empty;
-                                next_onboarding_state.set(crate::studio::tools::OnboardingState::BasicInfo);
+                    heading(ui, "Start a project", "Choose a template or open an existing VRTX project.");
+                    let templates = [
+                        (SelectedTemplate::Empty, "Empty", "Start with a blank world.", thumb_empty_tex),
+                        (SelectedTemplate::Baseplate, "Baseplate", "Start with a build surface and a part.", thumb_baseplate_tex),
+                    ];
+                    let mut draw_template = |ui: &mut egui::Ui, i: usize| {
+                        let (template, title, description, thumbnail) = templates[i];
+                        if template_card(ui, title, description, thumbnail).clicked() {
+                            onboarding_data.selected_template = template;
+                            next_onboarding_state.set(crate::studio::tools::OnboardingState::BasicInfo);
+                        }
+                    };
+                    if width >= 320.0 {
+                        ui.columns(2, |columns| {
+                            for (i, column) in columns.iter_mut().enumerate() {
+                                draw_template(column, i);
                             }
                         });
-
-                        columns[1].vertical_centered(|ui| {
-                            let card_id = ui.make_persistent_id("baseplate_card");
-                            let card_size = egui::vec2(252.0, 282.0);
-                            let (card_rect, _) = ui.allocate_exact_size(card_size, egui::Sense::hover());
-                            let is_hovered = ui.rect_contains_pointer(card_rect);
-
-                            let frame = egui::Frame::NONE
-                                .fill(if is_hovered { egui::Color32::from_rgb(235, 242, 252) } else { egui::Color32::from_rgb(245, 246, 247) })
-                                .corner_radius(12.0)
-                                .stroke(egui::Stroke::new(1.0, if is_hovered { egui::Color32::from_rgb(80, 160, 240) } else { egui::Color32::from_rgb(220, 220, 220) }))
-                                .inner_margin(egui::Margin::same(16));
-
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
-                                ui.vertical_centered(|ui| {
-                                    frame.show(ui, |ui| {
-                                        ui.add_space(8.0);
-                                        ui.add(egui::Image::new((thumb_baseplate_tex, egui::vec2(220.0, 137.5))).corner_radius(12.0));
-                                        ui.add_space(12.0);
-                                        ui.label(egui::RichText::new("Baseplate").size(18.0).strong());
-                                        ui.add_space(4.0);
-                                        ui.label(egui::RichText::new("A baseplate to get ya started!")
-                                            .size(12.0));
-                                    });
-                                });
-                            });
-
-                            let response = ui.interact(card_rect, card_id, egui::Sense::click());
-                            if response.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            if response.clicked() {
-                                onboarding_data.selected_template = SelectedTemplate::Baseplate;
-                                next_onboarding_state.set(crate::studio::tools::OnboardingState::BasicInfo);
-                            }
-                        });
-                    });
-
-                    ui.add_space(16.0);
+                    } else {
+                        for i in 0..templates.len() {
+                            draw_template(ui, i);
+                        }
+                    }
+                    ui.add_space(6.0);
                     ui.vertical_centered(|ui| {
-                        ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgb(235, 242, 252);
-                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(235, 242, 252);
-                        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                        ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgb(224, 235, 246);
-                        ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgb(224, 235, 246);
-                        ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
-
                         let is_open = file_dialog_state.is_open.load(std::sync::atomic::Ordering::Relaxed);
                         let quick_open_btn = ui.add_enabled(
                             !is_open,
-                            egui::Button::new(egui::RichText::new("Quick open").size(12.0).underline()),
+                            egui::Button::new("Open existing project…").frame_when_inactive(false),
                         );
                         if quick_open_btn.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -190,39 +117,27 @@ pub fn draw_onboarding(
                     });
                 }
                 crate::studio::tools::OnboardingState::BasicInfo => {
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("Basic Info").size(28.0).strong());
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Setup your game's basic information!")
-                            .size(14.0));
-                    });
-                    ui.add_space(20.0);
-
-                    ui.visuals_mut().extreme_bg_color = egui::Color32::from_rgb(245, 246, 247);
-
+                    heading(ui, "Project details", "Name your project and choose where to save it.");
                     ui.horizontal(|ui| {
                         let window_width = ui.available_width();
-                        let column_width = 340.0;
+                        let column_width = (window_width - 6.0).min(360.0);
                         let side_space = ((window_width - column_width) / 2.0).max(0.0);
                         ui.add_space(side_space);
 
                         ui.vertical(|ui| {
                             let label_size = 11.0;
 
-                            ui.label(egui::RichText::new("NAME").size(label_size).strong());
-                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new("Name").size(label_size).strong());
                             ui.add(egui::TextEdit::singleline(&mut onboarding_data.name).desired_width(column_width));
-                            ui.add_space(14.0);
+                            ui.add_space(6.0);
 
-                            ui.label(egui::RichText::new("DESCRIPTION").size(label_size).strong());
-                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new("Description").size(label_size).strong());
                             ui.add(egui::TextEdit::multiline(&mut onboarding_data.description).desired_width(column_width).desired_rows(3));
-                            ui.add_space(14.0);
+                            ui.add_space(6.0);
 
-                            ui.label(egui::RichText::new("SAVE PATH").size(label_size).strong());
-                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new("Save path").size(label_size).strong());
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut onboarding_data.save_path).desired_width(column_width - 85.0));
+                                ui.add(egui::TextEdit::singleline(&mut onboarding_data.save_path).desired_width((column_width - 93.0).max(50.0)));
                                 let is_open = file_dialog_state.is_open.load(std::sync::atomic::Ordering::Relaxed);
                                 if ui.add_enabled(!is_open, egui::Button::new("Browse...")).clicked() {
                                     file_dialog_state.is_open.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -239,25 +154,13 @@ pub fn draw_onboarding(
                         });
                     });
 
-                    ui.add_space(28.0);
+                    ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
-                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgb(224, 238, 249);
-                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(224, 238, 249);
-                        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(190, 220, 240));
-                        ui.visuals_mut().widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(20, 20, 20));
-
-                        let create_btn = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new("Create!")
-                                    .size(16.0)
-                                    .strong()
-                            )
-                            .min_size(egui::vec2(160.0, 42.0))
-                        );
+                        let create_btn = components::action(ui, "Create project", true, theme::ACCENT);
 
                         if create_btn.clicked() {
                             next_onboarding_state.set(crate::studio::tools::OnboardingState::Login);
-                            
+
                             let mut bricks = Vec::new();
                             if onboarding_data.selected_template == SelectedTemplate::Baseplate {
                                 bricks.push(crate::common::core::vrtx::VrtxBrick {
@@ -340,36 +243,13 @@ pub fn draw_onboarding(
                     });
                 }
                 crate::studio::tools::OnboardingState::Login => {
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("Login to VERTEXIA!").size(28.0).strong());
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("To save your game and publish it to the website, you will need to login with your account")
-                            .size(14.0));
-                    });
-                    ui.add_space(24.0);
-
+                    heading(ui, "Sign in to VERTEXIA", "Connect your account to publish your projects.");
                     if let Some(creds) = auth_store.credentials.clone() {
                         ui.vertical_centered(|ui| {
                             ui.add_space(8.0);
-                            ui.label(egui::RichText::new(format!("Logged in as {} (ID {})", creds.username, creds.uid)).size(13.0).color(egui::Color32::from_rgb(30, 120, 40)).strong());
-                            ui.add_space(4.0);
-                            ui.label(egui::RichText::new("You are already authenticated.").size(11.0).color(egui::Color32::from_rgb(100, 100, 100)));
+                            ui.label(egui::RichText::new(format!("Logged in as {} (ID {})", creds.username, creds.uid)).size(13.0).color(theme::SUCCESS).strong());
                             ui.add_space(12.0);
-                            let cont_btn = ui.scope(|ui| {
-                                ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::from_rgb(116, 35, 203);
-                                ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(116, 35, 203);
-                                ui.visuals_mut().widgets.inactive.fg_stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-                                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                                ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgb(138, 55, 225);
-                                ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(138, 55, 225);
-                                ui.visuals_mut().widgets.hovered.fg_stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-                                ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                                ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgb(96, 25, 183);
-                                ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgb(96, 25, 183);
-                                ui.visuals_mut().widgets.active.fg_stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-                                ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
-                                ui.add(egui::Button::new(egui::RichText::new("Continue to Studio").size(15.0).strong().color(egui::Color32::WHITE)).min_size(egui::vec2(220.0, 42.0)))
-                            }).inner;
+                            let cont_btn = components::action(ui, "Continue to Studio", true, theme::ACCENT);
                             if cont_btn.clicked() {
                                 next_onboarding_state.set(crate::studio::tools::OnboardingState::Inactive);
                             }
@@ -389,13 +269,13 @@ pub fn draw_onboarding(
                         });
                     } else if auth_flow.state.is_some() {
                         ui.vertical_centered(|ui| {
-                            ui.add(egui::Spinner::new().size(28.0).color(egui::Color32::from_rgb(116, 35, 203)));
+                            ui.add(egui::Spinner::new().size(28.0).color(theme::ACCENT));
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new("Waiting for browser authentication...").size(13.0).strong());
-                            ui.label(egui::RichText::new("Complete login in your browser, then return here.").size(11.0).color(egui::Color32::from_rgb(100,100,100)));
+                            ui.label(egui::RichText::new("Complete login in your browser, then return here.").size(11.0).color(theme::MUTED));
                             if let Some(err) = auth_flow.error.clone() {
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new(err).size(11.0).color(egui::Color32::from_rgb(200,40,40)));
+                                ui.label(egui::RichText::new(err).size(11.0).color(theme::ERROR));
                             }
                             ui.add_space(12.0);
                             if ui.add(egui::Button::new("Cancel")).clicked() {
@@ -410,36 +290,7 @@ pub fn draw_onboarding(
                         });
                     } else {
                         ui.vertical_centered(|ui| {
-                            let login_btn = ui.scope(|ui| {
-                                let purple_normal = egui::Color32::from_rgb(116, 35, 203);
-                                let purple_hover = egui::Color32::from_rgb(138, 55, 225);
-                                let purple_active = egui::Color32::from_rgb(96, 25, 183);
-                                let white_text = egui::Color32::from_rgb(255, 255, 255);
-
-                                ui.visuals_mut().widgets.inactive.bg_fill = purple_normal;
-                                ui.visuals_mut().widgets.inactive.weak_bg_fill = purple_normal;
-                                ui.visuals_mut().widgets.inactive.fg_stroke = egui::Stroke::new(1.5, white_text);
-                                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-
-                                ui.visuals_mut().widgets.hovered.bg_fill = purple_hover;
-                                ui.visuals_mut().widgets.hovered.weak_bg_fill = purple_hover;
-                                ui.visuals_mut().widgets.hovered.fg_stroke = egui::Stroke::new(1.5, white_text);
-                                ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-
-                                ui.visuals_mut().widgets.active.bg_fill = purple_active;
-                                ui.visuals_mut().widgets.active.weak_bg_fill = purple_active;
-                                ui.visuals_mut().widgets.active.fg_stroke = egui::Stroke::new(1.5, white_text);
-                                ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
-
-                                ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new("Login to VERTEXIA ↗")
-                                            .size(16.0)
-                                            .strong()
-                                    )
-                                    .min_size(egui::vec2(220.0, 42.0))
-                                )
-                            }).inner;
+                            let login_btn = components::action(ui, "Sign in with browser", true, theme::ACCENT);
 
                             if login_btn.clicked() {
                                 if let Err(e) = crate::studio::auth::start_studio_auth_flow(auth_flow) {
@@ -449,10 +300,10 @@ pub fn draw_onboarding(
 
                             if let Some(err) = auth_flow.error.clone() {
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new(err).size(11.0).color(egui::Color32::from_rgb(200,40,40)).strong());
+                                ui.label(egui::RichText::new(err).size(11.0).color(theme::ERROR).strong());
                             }
 
-                            ui.add_space(14.0);
+                            ui.add_space(6.0);
 
                             let skip_btn = ui.add(
                                 egui::Label::new(
@@ -474,6 +325,57 @@ pub fn draw_onboarding(
                     }
                 }
                 _ => {}
-            }
+            });
         });
+}
+
+fn heading(ui: &mut egui::Ui, title: &str, description: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(22.0)
+            .strong()
+            .color(theme::INK),
+    );
+    ui.label(egui::RichText::new(description).color(theme::MUTED));
+    ui.add_space(8.0);
+}
+
+fn template_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: &str,
+    thumbnail: egui::TextureId,
+) -> egui::Response {
+    let width = ui.available_width();
+    let image_width = (width - 18.0).max(30.0);
+    let image_height = (image_width * 0.58).min(120.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, image_height + 64.0), egui::Sense::click());
+    let (fill, stroke) = if response.hovered() || response.has_focus() {
+        (theme::ACCENT_LIGHT, theme::ACCENT_BORDER)
+    } else {
+        (theme::CHROME, theme::BORDER)
+    };
+    ui.painter().rect(
+        rect,
+        7,
+        fill,
+        egui::Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
+        ui.add(
+            egui::Image::new((thumbnail, egui::vec2(image_width, image_height))).corner_radius(5),
+        );
+        ui.label(
+            egui::RichText::new(title)
+                .size(15.0)
+                .family(theme::medium(ui)),
+        );
+        ui.label(egui::RichText::new(description).small().color(theme::MUTED));
+    });
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
+    });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

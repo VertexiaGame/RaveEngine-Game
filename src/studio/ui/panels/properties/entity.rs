@@ -1,11 +1,11 @@
 use super::helpers::*;
 use crate::common::game::bricks::components::Brick;
 use crate::common::game::bricks::components::{BrickMaterial, SpawnLocation};
+use crate::studio::ui::visuals as theme;
 use avian3d::prelude::{CollisionLayers, Friction, GravityScale, Mass, Restitution};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
-
 
 pub fn draw_properties(
     ui: &mut egui::Ui,
@@ -127,39 +127,11 @@ pub fn draw_properties(
         };
 
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Properties")
-                        .color(egui::Color32::from_rgb(0, 0, 0))
-                        .strong()
-                        .size(16.0),
-                );
-            });
-
-            ui.add_space(8.0);
-            let (sep_rect, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
-
-            egui::CollapsingHeader::new(
-                egui::RichText::new("Information")
-                    .color(egui::Color32::from_rgb(0, 0, 0))
-                    .strong()
-                    .size(14.0),
-            )
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::Grid::new("properties_script_info_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("Name")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
-                        );
+            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
+                .default_open(true)
+                .show(ui, |ui| {
+                    property_grid("properties_script_info_grid").show(ui, |ui| {
+                        ui.label("Name");
                         let name_id = ui.make_persistent_id("properties_script_name_input");
                         let mut name_edit = ui.data_mut(|d| {
                             d.get_temp::<String>(name_id)
@@ -177,24 +149,16 @@ pub fn draw_properties(
                         }
                         ui.end_row();
 
-                        ui.label(
-                            egui::RichText::new("Class Name")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
-                        );
+                        ui.label("Class Name");
                         ui.label(
                             egui::RichText::new(script_type)
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
 
                         if script_type != "ModuleScript" {
-                            ui.label(
-                                egui::RichText::new("Enabled")
-                                    .color(egui::Color32::from_rgb(60, 60, 60))
-                                    .size(13.0),
-                            );
+                            ui.label("Enabled");
                             if ui.checkbox(&mut enabled, "").changed() {
                                 if let Ok((_, _, _, _, _, s, l, _, _, _, _, _)) =
                                     explorer_query.get(entity)
@@ -223,43 +187,31 @@ pub fn draw_properties(
                             ui.end_row();
                         }
 
-                        ui.label(
-                            egui::RichText::new("Parent")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
-                        );
+                        ui.label("Parent");
                         ui.label(
                             egui::RichText::new(&parent_name_str)
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
 
-                        ui.label(
-                            egui::RichText::new("Lines")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
-                        );
+                        ui.label("Lines");
                         ui.label(
                             egui::RichText::new(format!("{}", code.lines().count()))
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
 
-                        ui.label(
-                            egui::RichText::new("Characters")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
-                        );
+                        ui.label("Characters");
                         ui.label(
                             egui::RichText::new(format!("{}", code.len()))
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
                     });
-            });
+                });
 
             ui.add_space(12.0);
 
@@ -303,7 +255,6 @@ pub fn draw_properties(
         };
         let mut current_id = 0u32;
         let mut current_face = "front".to_string();
-        let mut is_parented = false;
         if let Ok((_, _, _, _, _, _, _, _, image_opt, _, _, _)) = explorer_query.get(entity) {
             if let Some(image) = image_opt {
                 current_id = image.asset_id;
@@ -313,28 +264,22 @@ pub fn draw_properties(
                     .unwrap_or_else(|| "front".to_string());
             }
         }
-        if let Ok((_, _, child_of_opt, _, _, _, _, _, _, _, _, _)) = explorer_query.get(entity) {
-            is_parented = child_of_opt.is_some();
-        }
+        let is_decal = explorer_query.get(entity).is_ok_and(|row| {
+            row.2.is_some_and(|parent| {
+                explorer_query
+                    .get(parent.parent())
+                    .is_ok_and(|parent| parent.4.is_some())
+            })
+        });
 
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Properties").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(16.0));
-            });
 
-            ui.add_space(8.0);
-            let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
-
-            egui::CollapsingHeader::new(egui::RichText::new("Information").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_image_info_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_image_info_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Name");
                             let name_id = ui.make_persistent_id("properties_image_name_input");
                             let mut name_edit = ui.data_mut(|d| d.get_temp::<String>(name_id).unwrap_or_else(|| name_str.clone()));
                             let res = ui.add(egui::TextEdit::singleline(&mut name_edit));
@@ -349,11 +294,12 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Class Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new("Image").color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Class Name");
+                            let class = if is_decal { "Decal" } else { "Image" };
+                            ui.label(egui::RichText::new(class).color(theme::INK).size(13.0));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("ID").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("ID");
                             let id_id = ui.make_persistent_id("properties_image_id_input");
                             let mut id_text = ui.data_mut(|d| d.get_temp::<String>(id_id).unwrap_or_else(|| current_id.to_string()));
                             let id_res = ui.add_enabled(is_logged_in, egui::TextEdit::singleline(&mut id_text).desired_width(60.0)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
@@ -380,8 +326,8 @@ pub fn draw_properties(
 
                             draw_asset_status_row(ui, current_id, asset_status, current_uid, "Image");
 
-                            ui.label(egui::RichText::new("Face").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            if is_parented {
+                            ui.label("Face");
+                            if is_decal {
                                 let face_res = ui.add_enabled_ui(is_logged_in, |ui| {
                                     egui::ComboBox::from_id_salt("properties_image_face_combo")
                                         .selected_text(&current_face)
@@ -405,17 +351,17 @@ pub fn draw_properties(
                                     let _ = face_res.response.on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                                 }
                             } else {
-                                ui.label(egui::RichText::new("None").color(egui::Color32::BLACK).size(13.0));
+                                ui.label(egui::RichText::new("None").color(theme::INK).size(13.0));
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Parent").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new(&parent_name_str).color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Parent");
+                            ui.label(egui::RichText::new(&parent_name_str).color(theme::INK).size(13.0));
                             ui.end_row();
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
             let (image_pos_studs, image_scale, image_rot_deg) = match properties_query.get(entity) {
                 Ok((_, transform, _, _, _, _, _, _, _, _, _, _)) => {
@@ -429,14 +375,12 @@ pub fn draw_properties(
                 Err(_) => (Vec3::ZERO, Vec3::ONE, Vec3::ZERO),
             };
 
-            egui::CollapsingHeader::new(egui::RichText::new("Transform").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_image_transform_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_image_transform_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Position").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Position");
                             let mut pos_studs = image_pos_studs;
                             let mut new_px = None;
                             let mut new_py = None;
@@ -455,7 +399,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Size").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Size");
                             let mut scale_val = image_scale;
                             let mut new_sx = None;
                             let mut new_sy = None;
@@ -474,7 +418,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Rotation").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Rotation");
                             let mut rot_deg = image_rot_deg;
                             let mut new_rx = None;
                             let mut new_ry = None;
@@ -528,38 +472,16 @@ pub fn draw_properties(
         }
 
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Properties")
-                        .color(egui::Color32::from_rgb(0, 0, 0))
-                        .strong()
-                        .size(16.0),
-                );
-            });
-
-            ui.add_space(8.0);
-            let (sep_rect, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
 
             egui::CollapsingHeader::new(
-                egui::RichText::new("Information")
-                    .color(egui::Color32::from_rgb(0, 0, 0))
-                    .strong()
-                    .size(14.0),
+                egui::RichText::new("Information").strong(),
             )
             .default_open(true)
             .show(ui, |ui| {
-                egui::Grid::new("properties_texture_info_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
+                property_grid("properties_texture_info_grid")
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new("Name")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
+                            "Name"
                         );
                         let name_id = ui.make_persistent_id(("properties_texture_name_input", entity));
                         let mut name_edit = ui.data_mut(|d| {
@@ -579,21 +501,17 @@ pub fn draw_properties(
                         ui.end_row();
 
                         ui.label(
-                            egui::RichText::new("Class Name")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
+                            "Class Name"
                         );
                         ui.label(
                             egui::RichText::new("Texture")
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
 
                         ui.label(
-                            egui::RichText::new("ID")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
+                            "ID"
                         );
                         let id_id = ui.make_persistent_id(("properties_texture_id_input", entity));
                         let mut id_text = ui.data_mut(|d| {
@@ -635,13 +553,11 @@ pub fn draw_properties(
                         }
 
                         ui.label(
-                            egui::RichText::new("Parent")
-                                .color(egui::Color32::from_rgb(60, 60, 60))
-                                .size(13.0),
+                            "Parent"
                         );
                         ui.label(
                             egui::RichText::new(&parent_name_str)
-                                .color(egui::Color32::BLACK)
+                                .color(theme::INK)
                                 .size(13.0),
                         );
                         ui.end_row();
@@ -689,23 +605,13 @@ pub fn draw_properties(
             .unwrap_or_default();
 
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Properties").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(16.0));
-            });
 
-            ui.add_space(8.0);
-            let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
-
-            egui::CollapsingHeader::new(egui::RichText::new("Information").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_mesh_info_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_mesh_info_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Name");
                             let name_id = ui.make_persistent_id("properties_mesh_name_input");
                             let mut name_edit = ui.data_mut(|d| d.get_temp::<String>(name_id).unwrap_or_else(|| name_str.clone()));
                             let res = ui.add(egui::TextEdit::singleline(&mut name_edit));
@@ -720,11 +626,11 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Class Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new("Mesh").color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Class Name");
+                            ui.label(egui::RichText::new("Mesh").color(theme::INK).size(13.0));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("ID").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("ID");
                             let id_id = ui.make_persistent_id("properties_mesh_id_input");
                             let mut id_text = ui.data_mut(|d| d.get_temp::<String>(id_id).unwrap_or_else(|| current_id.to_string()));
                             let id_res = ui.add_enabled(is_logged_in, egui::TextEdit::singleline(&mut id_text).desired_width(60.0)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
@@ -783,7 +689,7 @@ pub fn draw_properties(
 
                             draw_asset_status_row(ui, current_id, asset_status, current_uid, "Mesh");
 
-                            ui.label(egui::RichText::new("Normalize").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Normalize");
                             let normalize_response = ui.checkbox(&mut current_normalize, "").on_hover_text(
                                 "Scales the mesh so its largest dimension is exactly 1 stud, regardless of the model's original size.",
                             );
@@ -802,13 +708,13 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Parent").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new(&parent_name_str).color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Parent");
+                            ui.label(egui::RichText::new(&parent_name_str).color(theme::INK).size(13.0));
                             ui.end_row();
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
             let (mesh_pos_studs, mesh_scale, mesh_rot_deg) = match properties_query.get(entity) {
                 Ok((_, transform, _, _, _, _, _, _, _, _, _, _)) => {
@@ -822,14 +728,12 @@ pub fn draw_properties(
                 Err(_) => (Vec3::ZERO, Vec3::ONE, Vec3::ZERO),
             };
 
-            egui::CollapsingHeader::new(egui::RichText::new("Transform").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_mesh_transform_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_mesh_transform_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Position").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Position");
                             let mut pos_studs = mesh_pos_studs;
                             let mut new_px = None;
                             let mut new_py = None;
@@ -848,7 +752,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Size").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Size");
                             let mut scale_val = mesh_scale;
                             let mut new_sx = None;
                             let mut new_sy = None;
@@ -867,7 +771,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Rotation").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Rotation");
                             let mut rot_deg = mesh_rot_deg;
                             let mut new_rx = None;
                             let mut new_ry = None;
@@ -889,30 +793,28 @@ pub fn draw_properties(
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
-            egui::CollapsingHeader::new(egui::RichText::new("Physics").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Physics").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_mesh_physics_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_mesh_physics_grid")
                         .show(ui, |ui| {
                             let mut phys_changed = false;
 
-                            ui.label(egui::RichText::new("Physics Enabled").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Physics Enabled");
                             if ui.checkbox(&mut mesh_phys.enabled, "").changed() {
                                 phys_changed = true;
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Player can collide").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Player can collide");
                             if ui.checkbox(&mut mesh_phys.player_can_collide, "").changed() {
                                 phys_changed = true;
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Friction").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Friction");
                             let mut friction = mesh_phys.friction;
                             if let Some(new_val) = draw_coord_edit(ui, "", &mut friction, true, "mesh_friction") {
                                 mesh_phys.friction = new_val.clamp(0.0, 1.0);
@@ -920,7 +822,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Gravity Scale").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Gravity Scale");
                             let mut gravity_scale = mesh_phys.gravity_scale;
                             if let Some(new_val) = draw_coord_edit(ui, "", &mut gravity_scale, true, "mesh_gravity_scale") {
                                 mesh_phys.gravity_scale = new_val;
@@ -928,7 +830,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Mass").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Mass");
                             let mut mass = mesh_phys.mass;
                             if let Some(new_val) = draw_coord_edit(ui, "", &mut mass, true, "mesh_mass") {
                                 mesh_phys.mass = new_val.max(0.001);
@@ -936,7 +838,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Bounciness").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Bounciness");
                             let mut bounciness = mesh_phys.bounciness;
                             if let Some(new_val) = draw_coord_edit(ui, "", &mut bounciness, true, "mesh_bounciness") {
                                 mesh_phys.bounciness = new_val.clamp(0.0, 1.0);
@@ -1001,23 +903,13 @@ pub fn draw_properties(
         }
 
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Properties").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(16.0));
-            });
 
-            ui.add_space(8.0);
-            let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
-
-            egui::CollapsingHeader::new(egui::RichText::new("Information").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_sound_info_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_sound_info_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Name");
                             let name_id = ui.make_persistent_id("properties_sound_name_input");
                             let mut name_edit = ui.data_mut(|d| d.get_temp::<String>(name_id).unwrap_or_else(|| name_str.clone()));
                             let res = ui.add(egui::TextEdit::singleline(&mut name_edit));
@@ -1032,11 +924,11 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Class Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new("Sound").color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Class Name");
+                            ui.label(egui::RichText::new("Sound").color(theme::INK).size(13.0));
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("ID").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("ID");
                             let id_id = ui.make_persistent_id("properties_sound_id_input");
                             let mut id_text = ui.data_mut(|d| d.get_temp::<String>(id_id).unwrap_or_else(|| current_id.to_string()));
                             let id_res = ui.add_enabled(is_logged_in, egui::TextEdit::singleline(&mut id_text).desired_width(60.0)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
@@ -1062,7 +954,7 @@ pub fn draw_properties(
 
                             draw_asset_status_row(ui, current_id, asset_status, current_uid, "Audio");
 
-                            ui.label(egui::RichText::new("Volume").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Volume");
                             let mut volume_edit = current_volume;
                             let volume_res = ui.add_enabled(is_logged_in, egui::Slider::new(&mut volume_edit, 0.0..=crate::common::game::assets::components::Sound::MAX_VOLUME).show_value(true)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                             if volume_res.changed() {
@@ -1076,7 +968,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Speed").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Speed");
                             let speed_id = ui.make_persistent_id("properties_sound_speed_input");
                             let mut speed_text = ui.data_mut(|d| d.get_temp::<String>(speed_id).unwrap_or_else(|| format!("{:.2}", current_speed)));
                             let speed_res = ui.add_enabled(is_logged_in, egui::TextEdit::singleline(&mut speed_text).desired_width(60.0)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
@@ -1100,7 +992,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Looped").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Looped");
                             let mut looped_edit = current_looped;
                             let looped_res = ui.add_enabled(is_logged_in, egui::Checkbox::new(&mut looped_edit, "")).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                             if looped_res.changed() {
@@ -1114,7 +1006,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Replicate Time To Clients").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Replicate Time To Clients");
                             let mut replicate_edit = current_replicate_time;
                             let replicate_res = ui.add_enabled(is_logged_in, egui::Checkbox::new(&mut replicate_edit, "")).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                             if replicate_res.changed() {
@@ -1128,7 +1020,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Playing").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Playing");
                             let mut playing_edit = current_playing;
                             let playing_res = ui.add_enabled(is_logged_in, egui::Checkbox::new(&mut playing_edit, "")).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                             if playing_res.changed() {
@@ -1142,7 +1034,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Spatial").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Spatial");
                             let mut spatial_edit = current_spatial;
                             let spatial_res = ui.add_enabled(is_logged_in, egui::Checkbox::new(&mut spatial_edit, "")).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
                             if spatial_res.changed() {
@@ -1156,13 +1048,13 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Parent").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                            ui.label(egui::RichText::new(&parent_name_str).color(egui::Color32::BLACK).size(13.0));
+                            ui.label("Parent");
+                            ui.label(egui::RichText::new(&parent_name_str).color(theme::INK).size(13.0));
                             ui.end_row();
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
             let (sound_pos_studs, sound_scale, sound_rot_deg) = match properties_query.get(entity) {
                 Ok((_, transform, _, _, _, _, _, _, _, _, _, _)) => {
@@ -1176,14 +1068,12 @@ pub fn draw_properties(
                 Err(_) => (Vec3::ZERO, Vec3::ONE, Vec3::ZERO),
             };
 
-            egui::CollapsingHeader::new(egui::RichText::new("Transform").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_sound_transform_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_sound_transform_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Position").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Position");
                             let mut pos_studs = sound_pos_studs;
                             let mut new_px = None;
                             let mut new_py = None;
@@ -1202,7 +1092,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Size").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Size");
                             let mut scale_val = sound_scale;
                             let mut new_sx = None;
                             let mut new_sy = None;
@@ -1221,7 +1111,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Rotation").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Rotation");
                             let mut rot_deg = sound_rot_deg;
                             let mut new_rx = None;
                             let mut new_ry = None;
@@ -1423,7 +1313,12 @@ pub fn draw_properties(
                 all_show_studs_same = false;
             }
 
-            if brick_materials.get(entity).copied().unwrap_or(BrickMaterial::SmoothPlastic) != first_material {
+            if brick_materials
+                .get(entity)
+                .copied()
+                .unwrap_or(BrickMaterial::SmoothPlastic)
+                != first_material
+            {
                 all_material_same = false;
             }
 
@@ -1489,23 +1384,13 @@ pub fn draw_properties(
 
     ui.push_id(selection_salt, |ui| {
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Properties").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(16.0));
-            });
 
-            ui.add_space(8.0);
-            let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(sep_rect, 0.0, egui::Color32::from_rgb(212, 212, 212));
-            ui.add_space(8.0);
-
-            egui::CollapsingHeader::new(egui::RichText::new("Information").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_info_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_info_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Name").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Name");
                             let name_id = ui.make_persistent_id("properties_name_input");
                             let mut name_str = ui.data_mut(|d| d.get_temp::<String>(name_id).unwrap_or_else(|| {
                                 if all_names_same { first_name_str.clone() } else { "".to_string() }
@@ -1528,16 +1413,14 @@ pub fn draw_properties(
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
-            egui::CollapsingHeader::new(egui::RichText::new("Transform").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_transform_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_transform_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Position").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Position");
                             let mut pos_studs = first_pos;
                             let mut new_px = None;
                             let mut new_py = None;
@@ -1558,7 +1441,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Size").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Size");
                             let mut scale_val = first_size;
                             let mut new_sx = None;
                             let mut new_sy = None;
@@ -1580,7 +1463,7 @@ pub fn draw_properties(
                             }
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Rotation").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Rotation");
                             let (rx, ry, rz) = first_rot.to_euler(EulerRot::XYZ);
                             let mut rot_deg = Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
                             let mut new_rx = None;
@@ -1605,16 +1488,14 @@ pub fn draw_properties(
                         });
                 });
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
-            egui::CollapsingHeader::new(egui::RichText::new("Appearance").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Appearance").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_appearance_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_appearance_grid")
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Color").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Color");
                             ui.horizontal(|ui| {
                                 let color_btn = ui
                                     .push_id("brick_color_btn", |ui| {
@@ -1622,7 +1503,7 @@ pub fn draw_properties(
                                     })
                                     .inner;
                                 if !all_color_same {
-                                    ui.label(egui::RichText::new("Mixed").italics().color(egui::Color32::from_rgb(120, 120, 120)));
+                                    ui.label(egui::RichText::new("Mixed").italics().color(theme::MUTED));
                                 }
                                 if color_btn.changed() {
                                     let (nr, ng, nb) = (color_array[0], color_array[1], color_array[2]);
@@ -1655,7 +1536,7 @@ pub fn draw_properties(
                             });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Transparency").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Transparency");
                             ui.horizontal(|ui| {
                                 let mut transparency = 1.0 - first_color.to_srgba().alpha;
                                 if all_transparency_same {
@@ -1718,7 +1599,7 @@ pub fn draw_properties(
                             });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Show Studs").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Show Studs");
                             ui.add_enabled_ui(workspace_studs.enabled, |ui| {
                                 if all_show_studs_same {
                                     let mut show_studs = first_show_studs;
@@ -1744,7 +1625,7 @@ pub fn draw_properties(
                             ui.end_row();
 
                             if first_shape_opt_val.is_some() {
-                                ui.label(egui::RichText::new("Shape").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Shape");
                                 let mut current_shape = first_shape;
                                 let combo_label = if all_shape_same { format!("{:?}", current_shape) } else { "Mixed".to_string() };
                                 let mut selection_changed = false;
@@ -1779,7 +1660,7 @@ pub fn draw_properties(
                                 ui.end_row();
                             }
 
-                            ui.label(egui::RichText::new("Material").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                            ui.label("Material");
                             let mut current_material = first_material;
                             let material_label = if all_material_same { current_material.display_name().to_string() } else { "Mixed".to_string() };
                             let mut material_changed = false;
@@ -1839,24 +1720,17 @@ pub fn draw_properties(
             if let Ok(first_spawn) = spawn_locations.get(first_entity)
                 && selected_entities.iter().all(|&entity| spawn_locations.contains(entity))
             {
-                ui.add_space(8.0);
+                ui.add_space(4.0);
 
                 egui::CollapsingHeader::new(
-                    egui::RichText::new("Spawn Location")
-                        .color(egui::Color32::BLACK)
-                        .strong()
-                        .size(14.0),
+                    egui::RichText::new("Spawn Location").strong(),
                 )
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_spawn_location_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_spawn_location_grid")
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new("Enabled")
-                                    .color(egui::Color32::from_rgb(60, 60, 60))
-                                    .size(13.0),
+                                "Enabled"
                             );
                             let mut enabled = first_spawn.enabled;
                             let all_same = selected_entities.iter().all(|&entity| {
@@ -1878,18 +1752,16 @@ pub fn draw_properties(
                 });
             }
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
 
-            egui::CollapsingHeader::new(egui::RichText::new("Physics").color(egui::Color32::from_rgb(0, 0, 0)).strong().size(14.0))
+            egui::CollapsingHeader::new(egui::RichText::new("Physics").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("properties_physics_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
+                    property_grid("properties_physics_grid")
                         .show(ui, |ui| {
                             if has_phys_opt {
-                                ui.label(egui::RichText::new("Physics Enabled").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
-                                
+                                ui.label("Physics Enabled");
+
                                 let mut enabled = first_phys_enabled;
                                 let checkbox_res = if all_phys_enabled_same {
                                     Some(ui.checkbox(&mut enabled, ""))
@@ -1921,7 +1793,7 @@ pub fn draw_properties(
                                 }
                                 ui.end_row();
 
-                                ui.label(egui::RichText::new("Player can collide").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Player can collide");
                                 let mut player_can_collide = first_player_can_collide;
                                 let can_collide_checkbox_res = if all_player_can_collide_same {
                                     Some(ui.checkbox(&mut player_can_collide, ""))
@@ -1965,7 +1837,7 @@ pub fn draw_properties(
                                 }
                                 ui.end_row();
 
-                                ui.label(egui::RichText::new("Friction").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Friction");
                                 let mut friction = first_friction;
                                 let mut new_friction = None;
                                 ui.horizontal(|ui| {
@@ -1981,7 +1853,7 @@ pub fn draw_properties(
                                 }
                                 ui.end_row();
 
-                                ui.label(egui::RichText::new("Gravity Scale").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Gravity Scale");
                                 let mut gravity_scale = first_gravity_scale;
                                 let mut new_gravity_scale = None;
                                 ui.horizontal(|ui| {
@@ -1997,7 +1869,7 @@ pub fn draw_properties(
                                 }
                                 ui.end_row();
 
-                                ui.label(egui::RichText::new("Mass").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Mass");
                                 let mut mass = first_mass;
                                 let mut new_mass = None;
                                 ui.horizontal(|ui| {
@@ -2013,13 +1885,13 @@ pub fn draw_properties(
                                 }
                                 ui.end_row();
 
-                                ui.label(egui::RichText::new("Bounciness").color(egui::Color32::from_rgb(60, 60, 60)).size(13.0));
+                                ui.label("Bounciness");
                                 let mut bounciness_val = first_bounciness;
                                 let mut new_bounciness = None;
                                 ui.horizontal(|ui| {
                                     new_bounciness = draw_coord_edit(ui, "", &mut bounciness_val, all_bounciness_same, "bounciness");
                                 });
-                                
+
                                 if let Some(new_val) = new_bounciness {
                                     for &entity in selected_entities {
                                         if let Ok((_, _, _, _, _, _, _, _, _, _, _, Some(mut phys))) = properties_query.get_mut(entity) {

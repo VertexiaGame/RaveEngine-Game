@@ -1,4 +1,4 @@
-use crate::common::game::assets::components::Texture;
+use crate::common::game::assets::components::{Image as ImageAsset, ImageFace, Texture};
 use crate::common::game::bricks::components::{Brick, BrickShape, BrickShapeComponent};
 use crate::common::game::bricks::studs::{ShadowOpacityExtension, StudsAssets, StudsExtension};
 use avian3d::prelude::CollisionLayers;
@@ -42,38 +42,16 @@ pub fn spawn_brick(
 }
 
 #[derive(Clone, Debug)]
-pub struct TextureChildData {
+pub struct VisualChildData {
     pub entity: Entity,
-    pub name: Name,
-    pub texture: Texture,
+    name: Name,
+    asset: VisualChildAsset,
 }
 
-pub(crate) fn capture_texture_children(
-    children: Option<&Children>,
-    textures: &Query<&Texture>,
-    name: impl Fn(Entity) -> Option<Name>,
-) -> Vec<TextureChildData> {
-    children
-        .into_iter()
-        .flat_map(Children::iter)
-        .filter_map(|entity| {
-            Some(TextureChildData {
-                entity,
-                name: name(entity)?,
-                texture: *textures.get(entity).ok()?,
-            })
-        })
-        .collect()
-}
-
-pub(crate) fn spawn_texture_children(
-    commands: &mut Commands,
-    parent: Entity,
-    children: &[TextureChildData],
-) {
-    for child in children {
-        commands.spawn((child.name.clone(), child.texture, ChildOf(parent)));
-    }
+#[derive(Clone, Debug)]
+enum VisualChildAsset {
+    Texture(Texture),
+    Image(ImageAsset, Transform),
 }
 
 #[derive(Clone, Debug)]
@@ -87,7 +65,8 @@ pub struct BrickData {
     pub mesh: Option<Mesh3d>,
     pub mesh_asset: Option<crate::common::game::assets::components::Mesh>,
     pub texture: Option<Texture>,
-    pub texture_children: Vec<TextureChildData>,
+    pub image: Option<ImageAsset>,
+    pub visual_children: Vec<VisualChildData>,
     pub sound_asset: Option<crate::common::game::assets::components::Sound>,
     pub standard_material:
         Option<MeshMaterial3d<ExtendedMaterial<StandardMaterial, ShadowOpacityExtension>>>,
@@ -102,20 +81,35 @@ pub struct BrickData {
 impl BrickData {
     pub(crate) fn texture(parent: Entity) -> Self {
         Self {
+            texture: Some(Texture { asset_id: 0, is_decal: true }),
+            ..Self::object("Texture", Some(parent))
+        }
+    }
+
+    pub(crate) fn decal(parent: Entity) -> Self {
+        Self {
+            image: Some(ImageAsset { asset_id: 0, face: Some(ImageFace::Front) }),
+            ..Self::object("Decal", Some(parent))
+        }
+    }
+
+    pub(crate) fn object(name: impl Into<String>, parent: Option<Entity>) -> Self {
+        Self {
             global_transform: None,
             spawn_location: None,
             transform: Transform::IDENTITY,
-            name: "Texture".into(),
+            name: name.into(),
             is_brick: false,
             shape: BrickShape::Block,
             mesh: None,
             mesh_asset: None,
-            texture: Some(Texture { asset_id: 0, is_decal: true }),
-            texture_children: Vec::new(),
+            texture: None,
+            image: None,
+            visual_children: Vec::new(),
             sound_asset: None,
             standard_material: None,
             studs_material: None,
-            parent: Some(parent),
+            parent,
             physics: None,
             studs: false,
             color: None,
@@ -139,10 +133,23 @@ impl BrickData {
                 *p = new;
             }
         }
+        for child in &mut self.visual_children {
+            if child.entity == old {
+                child.entity = new;
+            }
+        }
     }
 }
 
 pub fn spawn_from_data(commands: &mut Commands, data: &BrickData) -> Entity {
+    spawn_from_data_with_children(commands, data, |_, _| {})
+}
+
+pub(crate) fn spawn_from_data_with_children(
+    commands: &mut Commands,
+    data: &BrickData,
+    mut child_spawned: impl FnMut(Entity, Entity),
+) -> Entity {
     let mut spawned = commands.spawn((
         data.transform,
         Name::new(data.name.clone()),
@@ -173,6 +180,9 @@ pub fn spawn_from_data(commands: &mut Commands, data: &BrickData) -> Entity {
     if let Some(texture) = data.texture {
         spawned.insert(texture);
     }
+    if let Some(image) = data.image {
+        spawned.insert((image, Visibility::Visible));
+    }
     if let Some(ref sound_asset) = data.sound_asset {
         spawned.insert(*sound_asset);
     }
@@ -195,7 +205,18 @@ pub fn spawn_from_data(commands: &mut Commands, data: &BrickData) -> Entity {
         spawned.insert(CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF));
     }
     let new_entity = spawned.id();
-    spawn_texture_children(commands, new_entity, &data.texture_children);
+    for child in &data.visual_children {
+        let mut spawned = commands.spawn((child.name.clone(), ChildOf(new_entity)));
+        match child.asset {
+            VisualChildAsset::Texture(texture) => {
+                spawned.insert(texture);
+            }
+            VisualChildAsset::Image(image, transform) => {
+                spawned.insert((image, transform, Pickable::default(), Visibility::Visible));
+            }
+        }
+        child_spawned(child.entity, spawned.id());
+    }
     if let Some(parent) = data.parent {
         if let Ok(mut p_cmd) = commands.get_entity(parent) {
             p_cmd.add_child(new_entity);
@@ -229,6 +250,7 @@ pub fn capture_brick_data(
     mesh_assets: &Query<&crate::common::game::assets::components::Mesh>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
     texture_assets: &Query<&Texture>,
+    image_asset: impl Fn(Entity) -> Option<ImageAsset>,
     spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
 ) -> Option<BrickData> {
     if let Ok((
@@ -262,9 +284,20 @@ pub fn capture_brick_data(
             mesh_asset: mesh_assets.get(entity).ok().copied(),
             sound_asset: sound_assets.get(entity).ok().copied(),
             texture: texture_assets.get(entity).ok().copied(),
-            texture_children: capture_texture_children(children, texture_assets, |child| {
-                query.get(child).ok().map(|(_, _, name, ..)| name.clone())
-            }),
+            image: image_asset(entity),
+            visual_children: children
+                .into_iter()
+                .flat_map(Children::iter)
+                .filter_map(|entity| {
+                    let (_, transform, name, ..) = query.get(entity).ok()?;
+                    let asset = if let Some(image) = image_asset(entity) {
+                        VisualChildAsset::Image(image, *transform)
+                    } else {
+                        VisualChildAsset::Texture(*texture_assets.get(entity).ok()?)
+                    };
+                    Some(VisualChildData { entity, name: name.clone(), asset })
+                })
+                .collect(),
             standard_material: mat_opt.cloned(),
             studs_material: studs_mat_opt.cloned(),
             parent: child_of_opt.map(|co| co.parent()),
@@ -339,7 +372,7 @@ mod tests {
                   sound_assets: Query<&crate::common::game::assets::components::Sound>,
                   texture_assets: Query<&Texture>,
                   spawn_locations: Query<&crate::common::game::bricks::components::SpawnLocation>| {
-                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &brick_materials, &mesh_assets, &sound_assets, &texture_assets, &spawn_locations);
+                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &brick_materials, &mesh_assets, &sound_assets, &texture_assets, |_| None, &spawn_locations);
             },
         ).unwrap();
 

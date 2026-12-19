@@ -1,19 +1,21 @@
 use super::components;
 use super::mesh::brick_bounding_half_extents;
+use crate::scripting::ecs::DetachedInstance;
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 pub(crate) const LOD_CAMERA_MOVE_SQ: f32 = 16.0 * 16.0;
 
-pub fn optimize_brick_visibility(
+pub(crate) fn optimize_brick_visibility(
     mut commands: Commands,
     camera_query: Query<(&GlobalTransform, &Camera), (With<Camera3d>, Without<RenderLayers>)>,
-    bricks_query: Query<BrickVisibilityQuery, With<components::Brick>>,
+    bricks_query: Query<BrickVisibilityQuery, (With<components::Brick>, Without<DetachedInstance>)>,
     changed_bricks: Query<
         BrickVisibilityQuery,
         (
             With<components::Brick>,
+            Without<DetachedInstance>,
             Or<(
                 Added<components::Brick>,
                 Changed<GlobalTransform>,

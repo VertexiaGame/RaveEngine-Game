@@ -1,11 +1,11 @@
 use bevy::{
     asset::RenderAssetUsages,
-    image::ImageSampler,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
-pub const IMAGE_SIZE: u32 = 1440;
+pub const IMAGE_SIZE: u32 = 720;
 
 pub const RENDER_WIDTH: u32 = 1920;
 pub const RENDER_HEIGHT: u32 = 1080;
@@ -56,7 +56,7 @@ pub fn build_render_images_with_size(
         RenderAssetUsages::RENDER_WORLD,
     );
     cloud_render_previous_image.texture_descriptor.usage =
-        TextureUsages::COPY_DST | TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING;
+        TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
 
     let mut sky_image = Image::new_fill(
         Extent3d {
@@ -106,6 +106,12 @@ pub fn build_images_with_size(
     );
     cloud_atlas_image.texture_descriptor.usage =
         TextureUsages::COPY_DST | TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING;
+    cloud_atlas_image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
 
     let mut cloud_worley_image = Image::new_fill(
         Extent3d {

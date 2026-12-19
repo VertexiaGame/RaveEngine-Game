@@ -34,6 +34,7 @@ pub fn try_script(vm: &ServerScriptVM, code: &str) -> mlua::Result<()> {
                     wake_time: yielded_to_wake(yielded, Instant::now()),
                     callback_key: None,
                     source: "test".to_string(),
+                    owner: None,
                 });
             }
             Ok(())

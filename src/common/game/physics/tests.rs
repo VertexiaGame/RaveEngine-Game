@@ -32,9 +32,9 @@ fn anchored_part_velocity_moves_a_sleeping_part_on_top() {
     run_script(
         &vm,
         r#"
-        _G.belt = Instance.new("Part")
+        _G.belt = Instance.new("Part", workspace)
         _G.belt.Size = Vector3.new(20, 1, 20)
-        _G.rider = Instance.new("Part")
+        _G.rider = Instance.new("Part", workspace)
         _G.rider.Size = Vector3.new(1, 1, 1)
         _G.rider.Position = Vector3.new(0, 2, 0)
         _G.rider.Anchored = false
@@ -335,7 +335,8 @@ fn cloned_mesh_collides_when_its_geometry_loads() {
         template.ID = "mesh/7"
         _G.floor = template:Clone()
         _G.floor.Position = Vector3.new(10, 0, 0)
-        _G.rider = Instance.new("Part")
+        _G.floor.Parent = workspace
+        _G.rider = Instance.new("Part", workspace)
         _G.rider.Position = Vector3.new(10, 3, 0)
         _G.rider.Anchored = false
         "#,
@@ -377,7 +378,7 @@ fn launched_mesh_clone_collides_with_a_brick_floor() {
     run_script(
         &vm,
         r#"
-        local floor = Instance.new("Part")
+        local floor = Instance.new("Part", workspace)
         floor.Size = Vector3.new(1000, 1, 100)
         local tea = Instance.new("Mesh")
         tea.ID = "mesh/38"
@@ -386,6 +387,7 @@ fn launched_mesh_clone_collides_with_a_brick_floor() {
         _G.pot.Anchored = false
         _G.pot.Position = Vector3.new(-18, 20, 6)
         _G.pot.Velocity = Vector3.new(80, -10, 0)
+        _G.pot.Parent = workspace
         "#,
     );
     let pot = entity_of(&vm, "pot");
@@ -510,6 +512,7 @@ fn server_physics_test_app() -> App {
         .init_resource::<avian3d::collision::CollisionDiagnostics>()
         .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
         .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>();
+    app.world_mut().spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
     app.finish();
     app.cleanup();
     app

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use super::clouds::CloudsPlugin;
 use super::components::{FillLightEntity, MoonLightEntity, SkyCameraConfigured, SunLightEntity};
 use super::config::{CAMERA_FAR_PLANE, FOG_EXTINCTION, LightingConfig, MOON_ILLUMINANCE, SUN_ILLUMINANCE};
-use super::lighting::{apply_cloud_quality_settings, sync_lighting_system};
+use super::lighting::sync_lighting_system;
 use super::solar::srgb_to_linear_vec;
 
 pub struct SkyPlugin;
@@ -19,11 +19,7 @@ impl Plugin for SkyPlugin {
             .add_systems(Startup, setup_sky_environment)
             .add_systems(
                 Update,
-                (
-                    configure_sky_cameras,
-                    sync_lighting_system,
-                    apply_cloud_quality_settings.before(sync_lighting_system),
-                ),
+                (configure_sky_cameras, sync_lighting_system),
             );
     }
 }

@@ -6,7 +6,8 @@ use lightyear::prelude::*;
 use super::image::body_mat;
 use super::store::{AccessoryAssets, ClientAvatarStore};
 use crate::client::player::animation::{
-    AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig, TOOL_FORWARD_SHIFT,
+    AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig, TOOL_ARM_POSE, TOOL_ARM_POSE_OFFSET,
+    TOOL_FORWARD_SHIFT,
 };
 use crate::client::{CharacterVisualsSpawned, PlayerVisualChild};
 use crate::common::net::avatar::{AvatarAppearance, ShopItem};
@@ -95,7 +96,7 @@ pub fn apply_look(
             state.skins = Some(skins);
         }
         sync_hats(person, &mut state, rig, &store, &mut mats, &mut commands);
-        sync_tool(person, root, &mut state, &store, &mut mats, &mut commands);
+        sync_tool(person, rig, &mut state, &store, &mut mats, &mut commands);
 
         state.applied = Some(person.clone());
         state.version_seen = store.version;
@@ -273,7 +274,7 @@ pub(crate) fn sync_hats(
 
 pub(crate) fn sync_tool(
     person: &AvatarAppearance,
-    root: Entity,
+    rig: &AvatarRig,
     state: &mut AvatarVisualState,
     store: &ClientAvatarStore,
     mats: &mut Assets<StandardMaterial>,
@@ -290,12 +291,28 @@ pub(crate) fn sync_tool(
             return;
         }
         despawn_tool(state, commands);
+        let Some(arm_index) = AvatarLimbKind::ALL
+            .iter()
+            .position(|kind| *kind == AvatarLimbKind::LeftArm)
+        else {
+            return;
+        };
+        let arm = rig.limbs[arm_index];
+        if commands.get_entity(arm).is_err() {
+            return;
+        }
+        let held_position = AvatarLimbKind::LeftArm.pivot() + TOOL_ARM_POSE_OFFSET;
+        let grip_rotation = Quat::from_rotation_x(-TOOL_ARM_POSE.x);
+        let grip = Transform::from_translation(
+            grip_rotation * (Vec3::Z * TOOL_FORWARD_SHIFT - held_position),
+        )
+        .with_rotation(grip_rotation);
         let instance = commands
             .spawn((
                 Name::new(format!("Tool{id}")),
-                Transform::from_translation(Vec3::Z * TOOL_FORWARD_SHIFT),
+                grip,
                 Visibility::Inherited,
-                ChildOf(root),
+                ChildOf(arm),
             ))
             .id();
         let visual = commands

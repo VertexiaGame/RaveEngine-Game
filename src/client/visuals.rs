@@ -192,8 +192,8 @@ pub(crate) fn sync_local_player(
                 .as_ref()
                 .map(|settings| {
                     (
-                        settings.msaa.to_msaa(),
-                        settings.shadow_filter.method(),
+                        settings.effective_msaa(),
+                        settings.effective_shadow_filter(),
                     )
                 })
                 .unwrap_or((Msaa::Sample4, bevy::light::ShadowFilteringMethod::Gaussian));

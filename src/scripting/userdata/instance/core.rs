@@ -1,7 +1,10 @@
+use crate::common::game::bricks::components::Brick;
+use crate::common::net::components::{
+    AssetServiceContainer, LightingServiceContainer, Player, PlayersServiceContainer,
+};
+use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript, WorkspaceRoot};
 use bevy::prelude::*;
 use mlua::prelude::*;
-use crate::common::game::bricks::components::Brick;
-use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Instance {
@@ -14,7 +17,9 @@ pub(crate) fn to_studs(meters: f32) -> f32 {
 }
 
 pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
-    use crate::scripting::plugin::player_life::{CharacterModel, CharacterRootPart, ForceField, Humanoid};
+    use crate::scripting::plugin::player_life::{
+        CharacterModel, CharacterRootPart, ForceField, Humanoid,
+    };
     if world.get::<Humanoid>(entity).is_some() {
         return "Humanoid";
     }
@@ -27,8 +32,7 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     if world.get::<CharacterRootPart>(entity).is_some() {
         return "Part";
     }
-    let name = world.get::<Name>(entity).map(|n| n.as_str()).unwrap_or("");
-    if name == "Workspace" {
+    if world.get::<WorkspaceRoot>(entity).is_some() {
         return "Workspace";
     }
     if world
@@ -79,7 +83,10 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     {
         return "Player";
     }
-    if world.get::<crate::common::game::bricks::components::SpawnLocation>(entity).is_some() {
+    if world
+        .get::<crate::common::game::bricks::components::SpawnLocation>(entity)
+        .is_some()
+    {
         return "SpawnLocation";
     }
     if world.get::<Brick>(entity).is_some() {
@@ -112,88 +119,66 @@ pub(crate) fn last_boolean_arg(args: &LuaMultiValue) -> Option<bool> {
 }
 
 pub fn find_service_entity(world: &World, service_name: &str) -> Option<Entity> {
-    if let Some(cache) = world.get_resource::<crate::scripting::vm::scheduler::ServiceEntities>() {
-        let cached = match service_name {
-            "Workspace" => cache.workspace,
-            "Players" => cache.players,
-            "Lighting" => cache.lighting,
-            "AssetService" => cache.asset_service,
-            _ => None,
-        };
-        if let Some(entity) = cached {
-            if world
-                .get::<Name>(entity)
-                .is_some_and(|name| name.as_str() == service_name)
-            {
-                return Some(entity);
-            }
-        }
-    }
-    for archetype in world.archetypes().iter() {
-        for location in archetype.entities() {
-            let entity = location.id();
-            if class_name_of(world, entity) == service_name {
-                return Some(entity);
-            }
-        }
-    }
-    None
+    use crate::scripting::vm::scheduler::ServiceEntities;
+    let (marker, cached): (_, fn(&ServiceEntities) -> Option<Entity>) = match service_name {
+        "Workspace" => (world.component_id::<WorkspaceRoot>(), |cache| {
+            cache.workspace
+        }),
+        "Players" => (world.component_id::<PlayersServiceContainer>(), |cache| {
+            cache.players
+        }),
+        "Lighting" => (world.component_id::<LightingServiceContainer>(), |cache| {
+            cache.lighting
+        }),
+        "AssetService" => (world.component_id::<AssetServiceContainer>(), |cache| {
+            cache.asset_service
+        }),
+        _ => return None,
+    };
+    let marker = marker?;
+    let cached = world.get_resource::<ServiceEntities>().and_then(cached);
+    cached
+        .filter(|&entity| {
+            world
+                .get_entity(entity)
+                .is_ok_and(|instance| instance.contains_id(marker))
+        })
+        .or_else(|| {
+            world
+                .archetypes()
+                .iter()
+                .filter(|archetype| archetype.contains(marker))
+                .find_map(|archetype| archetype.entities().first().map(|entity| entity.id()))
+        })
 }
 
-pub(crate) fn try_get_service(
-    lua: &Lua,
-    world: &mut World,
-    key: &str,
-) -> Option<LuaResult<LuaValue>> {
-    match key {
-        "Workspace" => Some(
-            (|| -> LuaResult<LuaValue> {
-                if let Some(workspace_entity) = find_service_entity(world, "Workspace") {
-                    lua.create_userdata(Instance {
-                        entity: workspace_entity,
-                    })
-                    .map(LuaValue::UserData)
-                } else {
-                    Ok(LuaValue::Nil)
-                }
-            })(),
-        ),
-        "Players" => Some(
-            (|| -> LuaResult<LuaValue> {
-                if let Some(players_entity) = find_service_entity(world, "Players") {
-                    lua.create_userdata(Instance {
-                        entity: players_entity,
-                    })
-                    .map(LuaValue::UserData)
-                } else {
-                    Ok(LuaValue::Nil)
-                }
-            })(),
-        ),
-        "Lighting" => Some(
-            (|| -> LuaResult<LuaValue> {
-                if let Some(lighting_entity) = find_service_entity(world, "Lighting") {
-                    lua.create_userdata(Instance {
-                        entity: lighting_entity,
-                    })
-                    .map(LuaValue::UserData)
-                } else {
-                    Ok(LuaValue::Nil)
-                }
-            })(),
-        ),
-        "AssetService" => Some(
-            (|| -> LuaResult<LuaValue> {
-                if let Some(asset_entity) = find_service_entity(world, "AssetService") {
-                    lua.create_userdata(Instance {
-                        entity: asset_entity,
-                    })
-                    .map(LuaValue::UserData)
-                } else {
-                    Ok(LuaValue::Nil)
-                }
-            })(),
-        ),
-        _ => None,
+pub(super) fn is_service(world: &World, entity: Entity) -> bool {
+    world.get::<WorkspaceRoot>(entity).is_some()
+        || world.get::<PlayersServiceContainer>(entity).is_some()
+        || world.get::<LightingServiceContainer>(entity).is_some()
+        || world.get::<AssetServiceContainer>(entity).is_some()
+}
+
+pub(super) fn is_engine_owned(world: &World, entity: Entity) -> bool {
+    use crate::scripting::plugin::player_life::{CharacterModel, CharacterRootPart, Humanoid};
+    is_service(world, entity)
+        || world.get::<Player>(entity).is_some()
+        || world.get::<CharacterModel>(entity).is_some()
+        || world.get::<CharacterRootPart>(entity).is_some()
+        || world.get::<Humanoid>(entity).is_some()
+}
+
+pub(crate) fn try_get_service(lua: &Lua, world: &World, key: &str) -> Option<LuaResult<LuaValue>> {
+    if !matches!(key, "Workspace" | "Players" | "Lighting" | "AssetService") {
+        return None;
     }
+    Some(match find_service_entity(world, key) {
+        Some(_) if key == "Workspace" => lua
+            .create_userdata(crate::scripting::services::workspace::WorkspaceService)
+            .map(LuaValue::UserData),
+        Some(entity) => lua
+            .create_userdata(Instance { entity })
+            .map(LuaValue::UserData),
+        None => Ok(LuaValue::Nil),
+    })
 }

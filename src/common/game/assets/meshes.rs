@@ -266,22 +266,11 @@ pub fn ensure_texture_child(world: &World, commands: &mut Commands, mesh_entity:
     if has_texture_child(world, mesh_entity) {
         return false;
     }
-    let asset_id = world
-        .get::<super::components::Mesh>(mesh_entity)
-        .map(|m| m.asset_id)
-        .unwrap_or(0);
-    let texture_entity = commands
-        .spawn((
-            Name::new("Texture"),
-            Transform::default(),
-            super::components::Texture {
-                asset_id,
-                is_decal: false,
-            },
-            lightyear::prelude::Replicate::default(),
-        ))
-        .id();
-    commands.entity(mesh_entity).add_child(texture_entity);
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(mesh_entity).is_ok() {
+            ensure_texture_child_world(world, mesh_entity);
+        }
+    });
     true
 }
 
@@ -293,18 +282,24 @@ pub fn ensure_texture_child_world(world: &mut World, mesh_entity: Entity) -> boo
         .get::<super::components::Mesh>(mesh_entity)
         .map(|m| m.asset_id)
         .unwrap_or(0);
-    let texture_entity = world
-        .spawn((
-            Name::new("Texture"),
-            Transform::default(),
-            super::components::Texture {
-                asset_id,
-                is_decal: false,
-            },
-            lightyear::prelude::Replicate::default(),
-        ))
-        .id();
-    world.entity_mut(mesh_entity).add_child(texture_entity);
+    let detached = world
+        .get::<crate::scripting::ecs::DetachedInstance>(mesh_entity)
+        .is_some();
+    let mut texture = world.spawn((
+        Name::new("Texture"),
+        Transform::default(),
+        super::components::Texture {
+            asset_id,
+            is_decal: false,
+        },
+        ChildOf(mesh_entity),
+    ));
+    let replicate = lightyear::prelude::Replicate::default();
+    if detached {
+        crate::scripting::userdata::instance::hierarchy::detach(texture, Some(replicate));
+    } else {
+        texture.insert(replicate);
+    }
     true
 }
 

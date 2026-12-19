@@ -1,119 +1,143 @@
+use crate::scripting::userdata::instance::hierarchy::{detach, resolve_parent, set_parent};
 use crate::scripting::vm::sandbox::try_spawn_entity;
 use bevy::prelude::*;
+use lightyear::prelude::Replicate;
 use mlua::prelude::*;
 pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
     let instance_class = lua.create_table()?;
-    instance_class.set("new", lua.create_function(|lua, class_name: String| {
-        use crate::common::game::bricks::components::{Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShapeComponent};
-        use crate::scripting::userdata::instance::Instance;
-        try_spawn_entity(lua)?;
-        let world_ref = lua.app_data_ref::<crate::scripting::vm::server_vm::WorldRef>().unwrap();
-        let world = unsafe { &mut *world_ref.0 };
-        let is_spawn = class_name == "SpawnLocation";
-        let id = match class_name.as_str() {
-            "Part" | "SpawnLocation" => {
-                let mut cmd = world.spawn((
-                    Name::new(class_name),
-                    Transform::default(),
-                    Brick,
-                    BrickShapeComponent::default(),
-                    BrickPhysics::default(),
-                    BrickColor::default(),
-                    BrickMaterial::default(),
-                    avian3d::prelude::RigidBody::Static,
-                    avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
-                ));
-                if is_spawn {
-                    use crate::common::game::bricks::components::SpawnLocation;
-                    cmd.insert((
-                        SpawnLocation::default(),
-                        avian3d::prelude::RigidBodyDisabled,
-                        Transform::IDENTITY.with_scale(SpawnLocation::SIZE_SCALE),
-                        crate::common::net::components::NetworkTransform {
-                            scale: SpawnLocation::SIZE_SCALE,
-                            ..Default::default()
-                        },
-                        BrickColor { color: Color::srgb(0.82, 0.84, 0.88) },
+    instance_class.set(
+        "new",
+        lua.create_function(|lua, (class_name, parent): (String, LuaValue)| {
+            use crate::common::game::bricks::components::{
+                Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShapeComponent,
+            };
+            use crate::scripting::userdata::instance::Instance;
+            let world_ref = lua
+                .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()
+                .ok_or_else(|| LuaError::runtime("Instance world is unavailable"))?;
+            let world = unsafe { &mut *world_ref.0 };
+            let parent = resolve_parent(world, &parent)?;
+            let is_spawn = class_name == "SpawnLocation";
+            let replicate = matches!(
+                class_name.as_str(),
+                "Part" | "Image" | "Mesh" | "Texture" | "Sound"
+            );
+            if !replicate
+                && !matches!(
+                    class_name.as_str(),
+                    "SpawnLocation" | "Folder" | "ForceField"
+                )
+            {
+                return Err(LuaError::runtime(format!(
+                    "Instance.new: unsupported class '{class_name}'"
+                )));
+            }
+            try_spawn_entity(lua)?;
+            let id = match class_name.as_str() {
+                "Part" | "SpawnLocation" => {
+                    let mut cmd = world.spawn((
+                        Name::new(class_name),
+                        Transform::default(),
+                        Brick,
+                        BrickShapeComponent::default(),
+                        BrickPhysics::default(),
+                        BrickColor::default(),
+                        BrickMaterial::default(),
+                        avian3d::prelude::RigidBody::Static,
+                        avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
                     ));
-                } else {
-                    cmd.insert(lightyear::prelude::Replicate::default());
+                    if is_spawn {
+                        use crate::common::game::bricks::components::SpawnLocation;
+                        cmd.insert((
+                            SpawnLocation::default(),
+                            avian3d::prelude::RigidBodyDisabled,
+                            Transform::IDENTITY.with_scale(SpawnLocation::SIZE_SCALE),
+                            crate::common::net::components::NetworkTransform {
+                                scale: SpawnLocation::SIZE_SCALE,
+                                ..Default::default()
+                            },
+                            BrickColor {
+                                color: Color::srgb(0.82, 0.84, 0.88),
+                            },
+                        ));
+                    }
+                    cmd.id()
                 }
-                cmd.id()
-            }
-            "Folder" => {
-                world.spawn((Name::new(class_name),)).id()
-            }
-            "ForceField" => world
-                .spawn((Name::new(class_name), crate::scripting::plugin::player_life::ForceField))
-                .id(),
-            "Image" => {
-                world
+                "Folder" => world
+                    .spawn((Name::new(class_name), Transform::default()))
+                    .id(),
+                "ForceField" => world
+                    .spawn((
+                        Name::new(class_name),
+                        crate::scripting::plugin::player_life::ForceField,
+                    ))
+                    .id(),
+                "Image" => world
                     .spawn((
                         Name::new(class_name),
                         Transform::default(),
                         crate::common::game::assets::components::Image::default(),
-                        lightyear::prelude::Replicate::default(),
                     ))
-                    .id()
-            }
-            "Mesh" => {
-                world
+                    .id(),
+                "Mesh" => world
                     .spawn((
                         Name::new(class_name),
                         Transform::default(),
                         crate::common::game::assets::components::Mesh::default(),
-                        lightyear::prelude::Replicate::default(),
                     ))
-                    .id()
-            }
-            "Texture" => {
-                world
+                    .id(),
+                "Texture" => world
                     .spawn((
                         Name::new(class_name),
                         Transform::default(),
                         crate::common::game::assets::components::Texture::default(),
-                        lightyear::prelude::Replicate::default(),
                     ))
-                    .id()
-            }
-            "Sound" => {
-                world
+                    .id(),
+                "Sound" => world
                     .spawn((
                         Name::new(class_name),
                         Transform::default(),
                         crate::common::game::assets::components::Sound::default(),
-                        lightyear::prelude::Replicate::default(),
                     ))
-                    .id()
+                    .id(),
+                _ => unreachable!(),
+            };
+            let handle = match lua.create_userdata(Instance { entity: id }) {
+                Ok(handle) => handle,
+                Err(error) => {
+                    world.despawn(id);
+                    return Err(error);
+                }
+            };
+            detach(world.entity_mut(id), replicate.then(Replicate::default));
+            if parent.is_some() {
+                set_parent(world, id, parent)?;
             }
-            _ => {
-                return Err(mlua::Error::RuntimeError(format!(
-                    "Instance.new: unsupported class '{}' (supported: Part, SpawnLocation, Folder, ForceField, Image, Mesh, Texture, Sound)",
-                    class_name
-                )))
-            }
-        };
-        lua.create_userdata(Instance { entity: id }).map(LuaValue::UserData)
-    })?)?;
+            Ok(LuaValue::UserData(handle))
+        })?,
+    )?;
     lua.globals().set("Instance", instance_class)?;
+    let task: LuaTable = lua.globals().get("task")?;
     let wait_for_child_impl: LuaFunction = lua
         .load(
-            "return function(self, name, timeout)
-            local waited = 0
-            timeout = timeout or 5
-            while waited < timeout do
-                local child = self:FindFirstChild(name)
-                if child then
-                    return child
+            "return function(wait)
+            return function(self, name, timeout)
+                assert(type(name) == 'string', 'WaitForChild expects a name')
+                assert(timeout == nil or (type(timeout) == 'number' and timeout == timeout),
+                    'WaitForChild expects a numeric timeout')
+                local remaining = timeout
+                while true do
+                    local child = self:FindFirstChild(name)
+                    if child then return child end
+                    if remaining ~= nil and remaining <= 0 then return nil end
+                    local elapsed = wait()
+                    if remaining ~= nil then remaining = remaining - elapsed end
                 end
-                task.wait(0.1)
-                waited = waited + 0.1
             end
-            error('WaitForChild timed out: ' .. name, 0)
         end",
         )
-        .eval()?;
-    lua.globals()
-        .set("__vertigo_waitforchild", wait_for_child_impl)?;
+        .eval::<LuaFunction>()?
+        .call(task.get::<LuaFunction>("wait")?)?;
+    lua.set_named_registry_value("Instance.WaitForChild", wait_for_child_impl)?;
     Ok(())
 }

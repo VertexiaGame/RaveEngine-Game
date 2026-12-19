@@ -9,10 +9,15 @@ use bevy::{
         extract_resource::ExtractResourcePlugin,
         render_asset::RenderAssets,
         render_resource::{
-            AsBindGroup, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor,
-            BindGroupLayoutEntries, CachedComputePipelineId, CachedPipelineState,
-            ComputePassDescriptor, ComputePipelineDescriptor, Extent3d, Origin3d, PipelineCache,
-            ShaderStages, TexelCopyTextureInfo, TextureAspect, binding_types::uniform_buffer,
+            BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+            CachedComputePipelineId, CachedPipelineState, ComputePassDescriptor,
+            ComputePipelineDescriptor, Extent3d, Origin3d, PipelineCache, SamplerBindingType,
+            ShaderStages, StorageTextureAccess, TexelCopyTextureInfo, TextureAspect, TextureFormat,
+            TextureSampleType,
+            binding_types::{
+                sampler, texture_2d, texture_3d, texture_storage_2d, texture_storage_3d,
+                uniform_buffer,
+            },
         },
         renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
         texture::GpuImage,
@@ -48,7 +53,11 @@ pub(crate) struct CameraMatrices {
 struct CloudsUniformBindGroup(BindGroup);
 
 #[derive(Resource)]
-struct CloudsImageBindGroup(BindGroup);
+struct CloudsImageBindGroups {
+    init: BindGroup,
+    update: BindGroup,
+    images: CloudsImage,
+}
 
 fn prepare_uniforms_bind_group(
     mut commands: Commands,
@@ -60,13 +69,11 @@ fn prepare_uniforms_bind_group(
     clouds_config: Res<CloudsConfig>,
     render_device: Res<RenderDevice>,
     time: Res<Time>,
-    mut previous_inverse_camera_view: Local<Mat4>,
     mut cached_bind_group: Local<Option<BindGroup>>,
 ) {
     let buffer = clouds_uniform_buffer.buffer.get_mut();
 
     buffer.clouds_enabled = clouds_config.enabled as u32;
-    buffer.previous_inverse_camera_view = *previous_inverse_camera_view;
     buffer.clouds_raymarch_steps_count = clouds_config.clouds_raymarch_steps_count;
     buffer.planet_radius = clouds_config.planet_radius;
     buffer.clouds_bottom_height = clouds_config.clouds_bottom_height;
@@ -91,24 +98,21 @@ fn prepare_uniforms_bind_group(
     buffer.sun_dir = clouds_config.sun_dir;
     buffer.sun_color = clouds_config.sun_color;
     buffer.camera_translation = camera.translation;
-    buffer.time = time.elapsed_secs_wrapped();
     buffer.reprojection_strength = clouds_config
         .reprojection_strength
         .powf(time.delta_secs() * 60.0);
     buffer.render_resolution = clouds_config.render_resolution;
     buffer.inverse_camera_view = camera.inverse_camera_view;
-    *previous_inverse_camera_view = camera.inverse_camera_view;
     buffer.inverse_camera_projection = camera.inverse_camera_projection;
     buffer.wind_displacement += time.delta_secs() * clouds_config.wind_velocity;
     buffer.atlas_seed = 0.0;
 
-    clouds_uniform_buffer
-        .buffer
-        .write_buffer(&render_device, &render_queue);
-
     let bind_group_uniforms = match cached_bind_group.as_ref() {
         Some(bind_group) => bind_group.clone(),
         None => {
+            clouds_uniform_buffer
+                .buffer
+                .write_buffer(&render_device, &render_queue);
             let bind_group = render_device.create_bind_group(
                 None,
                 &pipeline_cache.get_bind_group_layout(&pipeline.uniform_bind_group_layout),
@@ -129,35 +133,11 @@ fn prepare_textures_bind_group(
     clouds_image: Res<CloudsImage>,
     render_device: Res<RenderDevice>,
     mut clouds_state: ResMut<CloudsState>,
-    mut last_atlas_image: Local<Option<Handle<Image>>>,
-    mut cached_bind_group: Local<
-        Option<(
-            BindGroup,
-            (
-                Handle<Image>,
-                Handle<Image>,
-                Handle<Image>,
-                Handle<Image>,
-                Handle<Image>,
-            ),
-        )>,
-    >,
+    bind_groups: Option<Res<CloudsImageBindGroups>>,
 ) {
-    if last_atlas_image.as_ref() != Some(&clouds_image.cloud_atlas_image) {
-        *clouds_state = CloudsState::Loading;
-        *last_atlas_image = Some(clouds_image.cloud_atlas_image.clone());
-    }
-
-    let current_textures = (
-        clouds_image.cloud_render_image.clone(),
-        clouds_image.cloud_render_previous_image.clone(),
-        clouds_image.cloud_atlas_image.clone(),
-        clouds_image.cloud_worley_image.clone(),
-        clouds_image.sky_image.clone(),
-    );
-    if cached_bind_group
+    if bind_groups
         .as_ref()
-        .is_some_and(|(_, handles)| *handles == current_textures)
+        .is_some_and(|groups| groups.images == *clouds_image)
     {
         return;
     }
@@ -180,24 +160,43 @@ fn prepare_textures_bind_group(
         return;
     };
 
-    let bind_group = render_device.create_bind_group(
+    let init = render_device.create_bind_group(
         None,
-        &pipeline_cache.get_bind_group_layout(&pipeline.texture_bind_group_layout),
+        &pipeline_cache.get_bind_group_layout(&pipeline.init_texture_layout),
+        &BindGroupEntries::with_indices((
+            (6, &cloud_atlas_view.texture_view),
+            (7, &cloud_worley_view.texture_view),
+        )),
+    );
+    let update = render_device.create_bind_group(
+        None,
+        &pipeline_cache.get_bind_group_layout(&pipeline.update_texture_layout),
         &BindGroupEntries::sequential((
             &cloud_render_view.texture_view,
             &cloud_render_previous_view.texture_view,
             &cloud_atlas_view.texture_view,
             &cloud_worley_view.texture_view,
             &sky_view.texture_view,
+            &cloud_atlas_view.sampler,
         )),
     );
-    *cached_bind_group = Some((bind_group.clone(), current_textures));
-    commands.insert_resource(CloudsImageBindGroup(bind_group));
+    if bind_groups.is_none_or(|groups| {
+        groups.images.cloud_atlas_image != clouds_image.cloud_atlas_image
+            || groups.images.cloud_worley_image != clouds_image.cloud_worley_image
+    }) {
+        *clouds_state = CloudsState::Loading;
+    }
+    commands.insert_resource(CloudsImageBindGroups {
+        init,
+        update,
+        images: clouds_image.clone(),
+    });
 }
 
 #[derive(Resource)]
 pub(crate) struct CloudsPipelineResource {
-    pub texture_bind_group_layout: BindGroupLayoutDescriptor,
+    pub init_texture_layout: BindGroupLayoutDescriptor,
+    pub update_texture_layout: BindGroupLayoutDescriptor,
     pub uniform_bind_group_layout: BindGroupLayoutDescriptor,
     pub init_pipeline: CachedComputePipelineId,
     pub update_pipeline: CachedComputePipelineId,
@@ -205,8 +204,32 @@ pub(crate) struct CloudsPipelineResource {
 
 impl FromWorld for CloudsPipelineResource {
     fn from_world(world: &mut World) -> Self {
-        let render_device = world.resource::<RenderDevice>();
-        let texture_bind_group_layout = CloudsImage::bind_group_layout_descriptor(render_device);
+        use StorageTextureAccess::WriteOnly;
+        use TextureFormat::{Rgba8Unorm, Rgba16Float};
+        let init_texture_layout = BindGroupLayoutDescriptor::new(
+            "cloud_noise_write",
+            &BindGroupLayoutEntries::with_indices(
+                ShaderStages::COMPUTE,
+                (
+                    (6, texture_storage_2d(Rgba8Unorm, WriteOnly)),
+                    (7, texture_storage_3d(Rgba8Unorm, WriteOnly)),
+                ),
+            ),
+        );
+        let update_texture_layout = BindGroupLayoutDescriptor::new(
+            "cloud_textures",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::COMPUTE,
+                (
+                    texture_storage_2d(Rgba16Float, WriteOnly),
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                    texture_storage_2d(Rgba16Float, WriteOnly),
+                    sampler(SamplerBindingType::Filtering),
+                ),
+            ),
+        );
         let shader = load_embedded_asset!(world, "shaders/clouds_compute.wgsl");
         let pipeline_cache = world.resource::<PipelineCache>();
 
@@ -223,7 +246,7 @@ impl FromWorld for CloudsPipelineResource {
             label: None,
             layout: vec![
                 uniform_bind_group_layout.clone(),
-                texture_bind_group_layout.clone(),
+                init_texture_layout.clone(),
             ],
             immediate_size: 0,
             shader: shader.clone(),
@@ -235,7 +258,7 @@ impl FromWorld for CloudsPipelineResource {
             label: None,
             layout: vec![
                 uniform_bind_group_layout.clone(),
-                texture_bind_group_layout.clone(),
+                update_texture_layout.clone(),
             ],
             immediate_size: 0,
             shader,
@@ -244,7 +267,8 @@ impl FromWorld for CloudsPipelineResource {
         });
 
         CloudsPipelineResource {
-            texture_bind_group_layout,
+            init_texture_layout,
+            update_texture_layout,
             uniform_bind_group_layout,
             init_pipeline,
             update_pipeline,
@@ -264,11 +288,30 @@ enum CloudsState {
     },
 }
 
+struct CloudsHistory {
+    target: AssetId<Image>,
+    inverse_view: Mat4,
+    inverse_projection: Mat4,
+    samples: f32,
+}
+
+fn history_weight(previous: Mat4, current: Mat4, samples: f32, strength: f32) -> f32 {
+    let delta = previous - current;
+    let rotation = delta
+        .x_axis
+        .length()
+        .max(delta.y_axis.length())
+        .max(delta.z_axis.length());
+    let motion = (rotation / 1.0e-3).max(delta.w_axis.length() / 0.5);
+    // A freshly restored frame should count as one sample, even at high strength.
+    (strength * (1.0 - motion).clamp(0.0, 1.0)).min(samples / (samples + 1.0))
+}
+
 fn run_clouds_compute_pass(
     mut state: ResMut<CloudsState>,
     pipeline_cache: Res<PipelineCache>,
     pipeline: Res<CloudsPipelineResource>,
-    texture_bind_group: Option<Res<CloudsImageBindGroup>>,
+    texture_bind_groups: Option<Res<CloudsImageBindGroups>>,
     uniform_bind_group: Option<Res<CloudsUniformBindGroup>>,
     clouds_config: Option<Res<CloudsConfig>>,
     clouds_image: Option<Res<CloudsImage>>,
@@ -277,10 +320,16 @@ fn run_clouds_compute_pass(
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
     mut render_context: RenderContext,
+    mut history: Local<Option<CloudsHistory>>,
 ) {
-    let Some(texture_bind_group) = texture_bind_group else {
+    let (Some(texture_bind_groups), Some(clouds_image)) = (texture_bind_groups, clouds_image)
+    else {
         return;
     };
+    if texture_bind_groups.images != *clouds_image {
+        return;
+    }
+    let target = clouds_image.cloud_render_image.id();
     let Some(uniform_bind_group) = uniform_bind_group else {
         return;
     };
@@ -304,10 +353,10 @@ fn run_clouds_compute_pass(
 
     let work = match *state {
         CloudsState::Loading => {
-            if !init_ready {
-                return;
-            }
             if clouds_config.enabled {
+                if !init_ready {
+                    return;
+                }
                 match init_chunk_range(0) {
                     Some((base_y, rows)) => {
                         *state = CloudsState::Init {
@@ -368,8 +417,9 @@ fn run_clouds_compute_pass(
         }
     };
 
-    let (pipeline_to_run, dispatch_groups) = match work {
+    let (pipeline_to_run, texture_bind_group, dispatch_groups) = match work {
         Work::InitChunk { base_y, rows } => {
+            *history = None;
             let buffer = clouds_uniform_buffer.buffer.get_mut();
             buffer.init_base_y = base_y;
             buffer.init_rows = rows;
@@ -378,6 +428,7 @@ fn run_clouds_compute_pass(
                 .write_buffer(&render_device, &render_queue);
             (
                 pipeline.init_pipeline,
+                &texture_bind_groups.init,
                 (
                     IMAGE_SIZE / WORKGROUP_SIZE,
                     rows.div_ceil(WORKGROUP_SIZE).max(1),
@@ -385,9 +436,35 @@ fn run_clouds_compute_pass(
             )
         }
         Work::Update => {
+            let buffer = clouds_uniform_buffer.buffer.get_mut();
+            buffer.reprojection_strength = if let Some(previous) =
+                history.as_ref().filter(|previous| {
+                    previous.target == target
+                        && previous.inverse_projection == buffer.inverse_camera_projection
+                }) {
+                history_weight(
+                    previous.inverse_view,
+                    buffer.inverse_camera_view,
+                    previous.samples,
+                    buffer.reprojection_strength,
+                )
+            } else {
+                0.0
+            };
+            buffer.frame_index = buffer.frame_index.wrapping_add(1);
+            *history = clouds_config.enabled.then_some(CloudsHistory {
+                target,
+                inverse_view: buffer.inverse_camera_view,
+                inverse_projection: buffer.inverse_camera_projection,
+                samples: 1.0 / (1.0 - buffer.reprojection_strength),
+            });
+            clouds_uniform_buffer
+                .buffer
+                .write_buffer(&render_device, &render_queue);
             let resolution = clouds_config.render_resolution;
             (
                 pipeline.update_pipeline,
+                &texture_bind_groups.update,
                 (
                     (resolution.x as u32).div_ceil(WORKGROUP_SIZE).max(1),
                     (resolution.y as u32).div_ceil(WORKGROUP_SIZE).max(1),
@@ -412,14 +489,14 @@ fn run_clouds_compute_pass(
         .begin_compute_pass(&ComputePassDescriptor::default());
     let pass_span = diagnostics.pass_span(&mut pass, pass_label);
     pass.set_bind_group(0, &uniform_bind_group.0, &[]);
-    pass.set_bind_group(1, &texture_bind_group.0, &[]);
+    pass.set_bind_group(1, texture_bind_group, &[]);
     pass.set_pipeline(compute_pipeline);
     pass.dispatch_workgroups(dispatch_groups.0, dispatch_groups.1, 1);
     pass_span.end(&mut pass);
     drop(pass);
 
-    if pipeline_to_run == pipeline.update_pipeline {
-        if let (Some(clouds_image), Some(gpu_images)) = (clouds_image, gpu_images) {
+    if pipeline_to_run == pipeline.update_pipeline && clouds_config.enabled {
+        if let Some(gpu_images) = gpu_images {
             if let (Some(current), Some(previous)) = (
                 gpu_images.get(&clouds_image.cloud_render_image),
                 gpu_images.get(&clouds_image.cloud_render_previous_image),
@@ -501,6 +578,26 @@ fn extract_camera_matrices(mut commands: Commands, camera: Extract<Res<CameraMat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_history_rebuilds_after_restore_and_motion() {
+        let view = Mat4::IDENTITY;
+        let mut samples = 1.0;
+        for frame in 2..=30 {
+            let weight = history_weight(view, view, samples, 0.95);
+            let expected = (1.0 - 1.0 / frame as f32).min(0.95);
+            assert!((weight - expected).abs() < 1e-5);
+            samples = 1.0 / (1.0 - weight);
+        }
+        for moved in [Mat4::from_rotation_y(0.01), Mat4::from_translation(Vec3::X)] {
+            let weight = history_weight(view, moved, samples, 0.95);
+            assert_eq!(weight, 0.0);
+            assert_eq!(
+                history_weight(moved, moved, 1.0 / (1.0 - weight), 0.95),
+                0.5
+            );
+        }
+    }
 
     #[test]
     fn init_chunks_cover_whole_image_without_overlap() {
