@@ -58,7 +58,7 @@ const QUALITY_PRESETS: [GraphicsPreset; 3] = [
     },
     GraphicsPreset {
         name: "High",
-        tooltip: "Best visual quality — TAA, 4K shadows with 4 cascades, Ultra SSAO, tuned bloom. Suited for dedicated GPUs.",
+        tooltip: "4K shadows with four cascades and stronger bloom. Play mode also uses TAA and Ultra SSAO.",
         msaa: MsaaQuality::Off,
         shadow_quality: ShadowQuality::High,
         shadow_filter: ShadowFilter::Temporal,
@@ -248,7 +248,7 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         });
     ui.checkbox(&mut graphics_settings.taa, "Temporal Anti-Aliasing (TAA)")
         .on_hover_text(
-            "Smoothest edges and cleaner SSAO/shadows. Forces MSAA off and upgrades shadow filtering to temporal + sharpening.",
+            "Smooths edges and shadows in play mode. The editor viewport uses FXAA for compatibility.",
         );
     if graphics_settings.taa && graphics_settings.msaa != MsaaQuality::Off {
         ui.label(muted(
@@ -294,7 +294,7 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         });
     if graphics_settings.taa && graphics_settings.shadow_filter != ShadowFilter::Temporal {
         ui.label(muted(
-            "Note: TAA is on, so temporal shadow filtering is used regardless of this setting.",
+            "Play mode uses temporal shadow filtering when TAA is on.",
         ));
     }
 
@@ -334,9 +334,9 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         &mut graphics_settings.ssao,
         "Screen Space Ambient Occlusion (SSAO)",
     )
-    .on_hover_text("Depth shading where surfaces meet. High tier uses Ultra quality.");
+    .on_hover_text("Depth shading where surfaces meet in play mode. High tier uses Ultra quality.");
     ui.checkbox(&mut graphics_settings.contact_shadows, "Contact Shadows")
-        .on_hover_text("Tight shadows where objects touch surfaces. High tier uses 32-step rays.");
+        .on_hover_text("Tight shadows where objects touch surfaces in play mode. High tier uses 32-step rays.");
     ui.checkbox(&mut graphics_settings.bloom, "Bloom")
         .on_hover_text("Soft glow around bright areas. High tier uses a stronger tuned preset.");
 

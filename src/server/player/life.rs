@@ -328,6 +328,33 @@ mod tests {
     }
 
     #[test]
+    fn respawn_clears_a_spawn_pad_embedded_in_stacked_bricks() {
+        use crate::common::game::bricks::components::{Brick, BrickPhysics, BrickShapeComponent, SpawnLocation};
+        use crate::common::game::movement::PLAYER_HALF_HEIGHT;
+        use crate::server::player::spawn::MapSpawnLocation;
+
+        let (mut app, player) = setup();
+        let world = app.world_mut();
+        let pad = world.spawn((MapSpawnLocation, SpawnLocation::default(), Transform::IDENTITY)).id();
+        world.entity_mut(player).insert(RespawnLocation(pad));
+        for y in [0.0, 2.8, 10.0] {
+            world.spawn((
+                Brick,
+                BrickShapeComponent::default(),
+                BrickPhysics::default(),
+                Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::splat(10.0)),
+            ));
+        }
+        world.get_mut::<PlayerLife>(player).unwrap().set_health(0.0);
+        app.update();
+        advance(&mut app, RESPAWN_DELAY);
+
+        let destination = app.world().get::<PlayerLife>(player).unwrap().spawn_position();
+        assert_eq!(destination.xz(), Vec2::ZERO);
+        assert!((destination.y - (4.2 + PLAYER_HALF_HEIGHT + 0.02)).abs() < 1e-5);
+    }
+
+    #[test]
     fn player_life_kills_void_falls_and_does_not_respawn_disconnected_players() {
         let (mut app, player) = setup();
         app.world_mut().get_mut::<Position>(player).unwrap().0.y = VOID_HEIGHT - 1.0;

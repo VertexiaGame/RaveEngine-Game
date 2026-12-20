@@ -142,7 +142,12 @@ pub(crate) fn attach_character_visuals(
 pub(crate) fn sync_local_player(
     mut commands: Commands,
     query: Query<
-        (Entity, &crate::common::net::components::Player),
+        (
+            Entity,
+            &crate::common::net::components::Player,
+            &NetworkTransform,
+            &crate::common::net::player_life::PlayerLife,
+        ),
         (Without<LocalPlayer>, Without<Replicate>),
     >,
     local_client_id: Option<Res<LocalClientId>>,
@@ -154,7 +159,7 @@ pub(crate) fn sync_local_player(
         return;
     };
     let local_client_id = local_id.0;
-    for (entity, player) in &query {
+    for (entity, player, network, life) in &query {
         trace!(
             "sync_local_player checking entity={:?}, player client_id={}, expected client_id={}",
             entity, player.client_id, local_client_id
@@ -164,7 +169,27 @@ pub(crate) fn sync_local_player(
                 "Local player match verified! Inserting LocalPlayer and spawning camera on entity: {:?}",
                 entity
             );
-            commands.entity(entity).insert(LocalPlayer);
+            // A remote body may already exist if Player arrived before the local ID.
+            // Initialize the physics and render poses together before publishing input.
+            let pose = Transform {
+                translation: network.translation,
+                rotation: network.rotation,
+                scale: network.scale,
+            };
+            commands.entity(entity).insert((
+                LocalPlayer,
+                pose,
+                GlobalTransform::from(pose),
+                Position(pose.translation),
+                Rotation(pose.rotation),
+                LinearVelocity(network.velocity),
+                LocalInterpState {
+                    prev: pose,
+                    curr: pose,
+                    initialized: true,
+                    teleport_epoch: network.teleport_epoch,
+                },
+            ));
             commands.entity(entity).insert((
                 RigidBody::Kinematic,
                 Collider::cuboid(2.0 * 0.28, 5.0 * 0.28, 1.17 * 0.28),
@@ -181,8 +206,10 @@ pub(crate) fn sync_local_player(
                 SleepingDisabled,
                 crate::common::game::movement::PlayerMovementPlan::default(),
                 TransformInterpolation,
-                LocalInterpState::default(),
             ));
+            if !life.is_alive() {
+                commands.entity(entity).insert(ColliderDisabled);
+            }
 
             for camera_entity in &startup_cameras {
                 commands.entity(camera_entity).despawn();
@@ -232,6 +259,45 @@ pub(crate) fn sync_local_player(
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn local_body_waits_for_the_authoritative_pose_and_replaces_a_stale_position() {
+    use crate::common::net::{components::Player, player_life::PlayerLife};
+
+    let mut app = App::new();
+    app.insert_resource(LocalClientId(42))
+        .insert_resource(Gravity(Vec3::NEG_Y))
+        .add_systems(Update, sync_local_player);
+    let pad_center = Vec3::new(0.0, 5.0, 0.0);
+    let above_pad = pad_center + Vec3::Y * 2.12;
+    let entity = app.world_mut().spawn((
+        Player { client_id: 42, ..default() },
+        PlayerLife::at_spawn(above_pad),
+        Transform::from_translation(pad_center),
+        Position(pad_center),
+    )).id();
+    app.update();
+    assert!(app.world().get::<LocalPlayer>(entity).is_none());
+
+    app.world_mut().entity_mut(entity).insert(NetworkTransform {
+        translation: above_pad,
+        rotation: Quat::IDENTITY,
+        scale: Vec3::ONE,
+        velocity: Vec3::ZERO,
+        teleport_epoch: 2,
+    });
+    app.update();
+
+    let player = app.world().entity(entity);
+    assert!(player.contains::<LocalPlayer>());
+    assert_eq!(player.get::<Position>().unwrap().0, above_pad);
+    assert_eq!(player.get::<Transform>().unwrap().translation, above_pad);
+    let interpolation = player.get::<LocalInterpState>().unwrap();
+    assert_eq!(interpolation.prev.translation, above_pad);
+    assert_eq!(interpolation.curr.translation, above_pad);
+    assert_eq!(interpolation.teleport_epoch, 2);
 }
 
 pub(crate) fn sync_local_player_properties(

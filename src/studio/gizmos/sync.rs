@@ -1,7 +1,8 @@
 use super::assets::{configuration_changed, ensure_gizmo_assets};
 use super::components::{GizmoAssets, GizmoConfiguration, ToolGizmo};
-use crate::common::game::bricks::components::Brick;
+use crate::common::game::bricks::components::{Brick, BrickShapeComponent};
 use crate::studio::tools::{DragState, HoverState, Selection, ToolState};
+use bevy::camera::primitives::Aabb;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
 use bevy::prelude::*;
 pub(crate) fn update_gizmos(
@@ -130,27 +131,29 @@ pub(crate) fn update_gizmos(
     }
 }
 pub fn sync_gizmos(
-    mut gizmos: Query<(Entity, &mut Transform, &ToolGizmo)>,
+    mut gizmos: Query<(Entity, &mut Transform, &mut GlobalTransform, &ToolGizmo)>,
     bricks: Query<
         (
             &GlobalTransform,
-            Option<&crate::common::game::bricks::components::BrickShapeComponent>,
+            Option<&BrickShapeComponent>,
         ),
-        With<Brick>,
+        (With<Brick>, Without<ToolGizmo>),
     >,
     images: Query<
         (&GlobalTransform, Option<&ChildOf>),
         (
             With<crate::common::game::assets::components::Image>,
             Without<Brick>,
+            Without<ToolGizmo>,
         ),
     >,
     meshes: Query<
-        &GlobalTransform,
+        (&GlobalTransform, Option<&Aabb>),
         (
             With<crate::common::game::assets::components::Mesh>,
             Without<Brick>,
             Without<crate::common::game::assets::components::Image>,
+            Without<ToolGizmo>,
         ),
     >,
     sounds: Query<
@@ -160,9 +163,10 @@ pub fn sync_gizmos(
             Without<Brick>,
             Without<crate::common::game::assets::components::Image>,
             Without<crate::common::game::assets::components::Mesh>,
+            Without<ToolGizmo>,
         ),
     >,
-    camera_query: Query<&GlobalTransform, (With<Camera3d>, Without<ToolGizmo>, Without<Brick>)>,
+    camera_query: Query<&Transform, (With<bevy::camera_controller::free_camera::FreeCamera>, Without<ToolGizmo>)>,
     selection: Res<Selection>,
     hover_state: Res<HoverState>,
     drag_state: Res<DragState>,
@@ -170,103 +174,101 @@ pub fn sync_gizmos(
     let camera_pos = camera_query
         .iter()
         .next()
-        .map(|t| t.translation())
+        .map(|t| t.translation)
         .unwrap_or(Vec3::ZERO);
-    for (entity, mut transform, gizmo) in &mut gizmos {
-        if let Ok((brick_global, _)) = bricks.get(gizmo.target) {
-            let (group_center, group_half) = match selection_bounds(&selection.entities, &bricks) {
-                Some((min, max)) => ((min + max) * 0.5, (max - min) * 0.5),
-                None => (brick_global.translation(), Vec3::ZERO),
+    let group_bounds = (selection.entities.len() > 1)
+        .then(|| selection_bounds(&selection.entities, &bricks))
+        .flatten();
+    for (entity, mut transform, mut global, gizmo) in &mut gizmos {
+        let (center, face_offset, rotation) = if let Ok((brick_global, shape)) = bricks.get(gizmo.target) {
+            let rotation = brick_global.rotation();
+            let world_axis = rotation * gizmo.axis;
+            let (center, face_offset) = match group_bounds {
+                Some((min, max)) => {
+                    let center = (min + max) * 0.5;
+                    let offset = selection.entities.iter().filter_map(|&entity| {
+                        let (global, shape) = bricks.get(entity).ok()?;
+                        Some(world_axis.dot(global.translation() - center)
+                            + projected_radius(global, brick_half_extents(shape), world_axis))
+                    }).fold(0.0, f32::max);
+                    (center, offset)
+                }
+                None => (brick_global.translation(),
+                    projected_radius(brick_global, brick_half_extents(shape), world_axis)),
             };
-            place_gizmo(
-                &mut transform,
-                gizmo,
-                group_center,
-                group_half,
-                brick_global.rotation(),
-                camera_pos,
-                entity,
-                &hover_state,
-                &drag_state,
-            );
-            continue;
-        }
-        if let Ok((image_global, image_child_of)) = images.get(gizmo.target) {
+            (center, face_offset, rotation)
+        } else if let Ok((image_global, image_child_of)) = images.get(gizmo.target) {
             if image_child_of.is_some_and(|co| bricks.contains(co.parent())) {
                 continue;
             }
-            place_gizmo(
-                &mut transform,
-                gizmo,
+            let rotation = image_global.rotation();
+            (
                 image_global.translation(),
-                image_world_half_extents(image_global),
-                image_global.rotation(),
-                camera_pos,
-                entity,
-                &hover_state,
-                &drag_state,
-            );
-            continue;
-        }
-        if let Ok(mesh_global) = meshes.get(gizmo.target) {
-            place_gizmo(
-                &mut transform,
-                gizmo,
-                mesh_global.translation(),
-                image_world_half_extents(mesh_global),
-                mesh_global.rotation(),
-                camera_pos,
-                entity,
-                &hover_state,
-                &drag_state,
-            );
-            continue;
-        }
-        if let Ok((sound_global, sound)) = sounds.get(gizmo.target) {
+                projected_radius(image_global, Vec3::splat(0.5), rotation * gizmo.axis),
+                rotation,
+            )
+        } else if let Ok((mesh_global, bounds)) = meshes.get(gizmo.target) {
+            let (center, half) = bounds.map_or((Vec3::ZERO, Vec3::splat(0.5)), |bounds| {
+                (Vec3::from(bounds.center), Vec3::from(bounds.half_extents))
+            });
+            let rotation = mesh_global.rotation();
+            (
+                mesh_global.transform_point(center),
+                projected_radius(mesh_global, half, rotation * gizmo.axis),
+                rotation,
+            )
+        } else if let Ok((sound_global, sound)) = sounds.get(gizmo.target) {
             if !sound.spatial {
                 continue;
             }
-            let icon_half = image_world_half_extents(sound_global)
-                * crate::studio::sound_icons::SOUND_ICON_SCALE;
-            let half = if gizmo.tool == ToolState::Size {
+            let rotation = sound_global.rotation();
+            let icon_half = projected_radius(
+                sound_global,
+                Vec3::splat(0.5 * crate::studio::sound_icons::SOUND_ICON_SCALE),
+                rotation * gizmo.axis,
+            );
+            let face_offset = if gizmo.tool == ToolState::Size {
                 let radius = crate::studio::sound_icons::spatial_range_radius(
                     sound,
                     sound_global.scale(),
                 );
                 if radius > 0.5 {
-                    Vec3::splat(radius)
+                    radius
                 } else {
                     icon_half
                 }
             } else {
                 icon_half
             };
-            place_gizmo(
-                &mut transform,
-                gizmo,
-                sound_global.translation(),
-                half,
-                sound_global.rotation(),
-                camera_pos,
-                entity,
-                &hover_state,
-                &drag_state,
-            );
-        }
+            (sound_global.translation(), face_offset, rotation)
+        } else {
+            continue;
+        };
+        place_gizmo(
+            &mut transform,
+            gizmo,
+            center,
+            face_offset,
+            rotation,
+            camera_pos,
+            entity,
+            &hover_state,
+            &drag_state,
+        );
+        global.set_if_neq(GlobalTransform::from(*transform));
     }
 }
 fn place_gizmo(
     transform: &mut Transform,
     gizmo: &ToolGizmo,
     group_center: Vec3,
-    group_half: Vec3,
+    face_offset: f32,
     global_rotation: Quat,
     camera_pos: Vec3,
     entity: Entity,
     hover_state: &HoverState,
     drag_state: &DragState,
 ) {
-    let face_offset = gizmo.axis.abs().dot(group_half);
     let dist = camera_pos.distance(group_center);
     let distance_scale = (dist / 17.32).min(2.5);
     let base_scale = distance_scale;
@@ -290,26 +292,22 @@ fn place_gizmo(
     };
     transform.scale = Vec3::splat(base_scale * state_multiplier);
 }
-fn image_world_half_extents(global: &GlobalTransform) -> Vec3 {
-    let rotation = global.rotation();
-    let scaled = Vec3::splat(0.5) * global.scale();
-    let local_x = rotation.mul_vec3(Vec3::X);
-    let local_y = rotation.mul_vec3(Vec3::Y);
-    let local_z = rotation.mul_vec3(Vec3::Z);
-    Vec3::new(
-        local_x.x.abs() * scaled.x + local_y.x.abs() * scaled.y + local_z.x.abs() * scaled.z,
-        local_x.y.abs() * scaled.x + local_y.y.abs() * scaled.y + local_z.y.abs() * scaled.z,
-        local_x.z.abs() * scaled.x + local_y.z.abs() * scaled.y + local_z.z.abs() * scaled.z,
-    )
+fn projected_radius(global: &GlobalTransform, half_extents: Vec3, axis: Vec3) -> f32 {
+    let local_projection = global.affine().matrix3.transpose() * axis;
+    local_projection.abs().dot(half_extents)
 }
-pub(crate) fn selection_bounds(
+
+fn brick_half_extents(shape: Option<&BrickShapeComponent>) -> Vec3 {
+    shape.map(|shape| shape.shape).unwrap_or_default().base_half_extents_world()
+}
+pub(crate) fn selection_bounds<F: bevy::ecs::query::QueryFilter>(
     entities: &[Entity],
     bricks: &Query<
         (
             &GlobalTransform,
-            Option<&crate::common::game::bricks::components::BrickShapeComponent>,
+            Option<&BrickShapeComponent>,
         ),
-        With<Brick>,
+        F,
     >,
 ) -> Option<(Vec3, Vec3)> {
     let mut min = Vec3::splat(f32::MAX);
@@ -317,27 +315,12 @@ pub(crate) fn selection_bounds(
     let mut any = false;
     for &entity in entities {
         if let Ok((global, shape_opt)) = bricks.get(entity) {
-            let shape = shape_opt
-                .map(|s| s.shape)
-                .unwrap_or(crate::common::game::bricks::components::BrickShape::Block);
-            let base_extents = shape.base_half_extents_world();
             let pos = global.translation();
-            let rot = global.rotation();
-            let scale = global.scale();
-            let scaled = base_extents * scale;
-            let local_x = rot.mul_vec3(Vec3::X);
-            let local_y = rot.mul_vec3(Vec3::Y);
-            let local_z = rot.mul_vec3(Vec3::Z);
+            let base_extents = brick_half_extents(shape_opt);
             let half = Vec3::new(
-                local_x.x.abs() * scaled.x
-                    + local_y.x.abs() * scaled.y
-                    + local_z.x.abs() * scaled.z,
-                local_x.y.abs() * scaled.x
-                    + local_y.y.abs() * scaled.y
-                    + local_z.y.abs() * scaled.z,
-                local_x.z.abs() * scaled.x
-                    + local_y.z.abs() * scaled.y
-                    + local_z.z.abs() * scaled.z,
+                projected_radius(global, base_extents, Vec3::X),
+                projected_radius(global, base_extents, Vec3::Y),
+                projected_radius(global, base_extents, Vec3::Z),
             );
             min = min.min(pos - half);
             max = max.max(pos + half);
@@ -345,4 +328,39 @@ pub(crate) fn selection_bounds(
         }
     }
     if any { Some((min, max)) } else { None }
+}
+
+#[cfg(test)]
+#[test]
+fn size_handles_follow_the_local_axes_of_a_rotated_cylinder() {
+    use crate::common::game::bricks::components::BrickShape;
+
+    let mut app = App::new();
+    app.init_resource::<Selection>()
+        .init_resource::<HoverState>()
+        .init_resource::<DragState>()
+        .add_systems(Update, sync_gizmos);
+    let world = app.world_mut();
+    let rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let center = Vec3::new(4.0, 3.0, 2.0);
+    let shape = BrickShape::Cylinder;
+    let scale = Vec3::new(0.5, 250.0, 250.0);
+    let target = world.spawn((
+        Brick,
+        BrickShapeComponent { shape },
+        GlobalTransform::from(Transform { translation: center, rotation, scale }),
+    )).id();
+    world.resource_mut::<Selection>().replace_entities(vec![target]);
+    let handles = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z]
+        .map(|axis| world.spawn((ToolGizmo { axis, tool: ToolState::Size, target }, Transform::IDENTITY)).id());
+    app.update();
+
+    let gap = 0.6 * (center.length() / 17.32);
+    for entity in handles {
+        let world = app.world();
+        let axis = world.get::<ToolGizmo>(entity).unwrap().axis;
+        let half = axis.abs().dot(shape.base_half_extents_world() * scale);
+        let expected = center + rotation * axis * (half + gap);
+        assert!(world.get::<GlobalTransform>(entity).unwrap().translation().abs_diff_eq(expected, 1e-4));
+    }
 }

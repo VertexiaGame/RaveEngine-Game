@@ -68,7 +68,6 @@ pub struct DragState {
 pub struct PartDragState {
     pub active: bool,
     pub dragged_entity: Option<Entity>,
-    pub press_cursor: Option<Vec2>,
     pub start_entities: Vec<DragStartData>,
 }
 

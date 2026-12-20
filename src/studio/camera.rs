@@ -2,7 +2,6 @@ use bevy::camera_controller::free_camera::FreeCamera;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -37,32 +36,11 @@ pub fn setup_studio(
         bevy::render::occlusion_culling::OcclusionCulling,
     ));
 
-    if graphics_settings.ssao {
-        camera.insert(ScreenSpaceAmbientOcclusion {
-            quality_level: graphics_settings.ssao_quality(),
-            constant_object_thickness: 0.25,
-        });
-    }
-    if graphics_settings.contact_shadows {
-        camera.insert(graphics_settings.contact_shadow_settings());
-    }
     if graphics_settings.bloom {
         camera.insert((bevy::camera::Hdr, graphics_settings.bloom_settings()));
     }
-    if graphics_settings.taa {
-        camera.insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
-        camera.insert(bevy::core_pipeline::prepass::MotionVectorPrepass);
-    } else if graphics_settings.fxaa_enabled() {
+    if editor_msaa == Msaa::Off {
         camera.insert(bevy::anti_alias::fxaa::Fxaa::default());
-    }
-    if graphics_settings.sharpening_enabled() {
-        camera.insert(
-            bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
-                enabled: true,
-                sharpening_strength: 0.45,
-                denoise: false,
-            },
-        );
     }
 
     commands.spawn((
@@ -192,16 +170,19 @@ pub fn disable_camera_on_ui_interaction(
     ]);
 
     if let Ok(ctx) = contexts.ctx_mut() {
-        let wants_input = !viewport.allows_pointer(ctx)
-            || ctx.egui_wants_keyboard_input()
-            || hover_state.is_hovering_ui
+        let pointer_blocked = !viewport.allows_pointer(ctx)
             || onboarding_active
             || playtesting_active;
         for mut state in &mut camera_query {
-            state.enabled = !wants_input && (right_mouse_held || !shortcuts_active);
+            state.enabled = !pointer_blocked
+                && !hover_state.is_hovering_ui
+                && !ctx.egui_wants_keyboard_input()
+                && (right_mouse_held || !shortcuts_active);
         }
-        picking_settings.is_enabled = !wants_input
-            && (right_mouse_held
+        picking_settings.is_enabled = !pointer_blocked
+            && (mouse_buttons.just_pressed(MouseButton::Left)
+                || mouse_buttons.just_released(MouseButton::Left)
+                || right_mouse_held
                 || right_mouse_released
                 || (!camera_moving && (cursor_moved || mouse_pressed)));
     }

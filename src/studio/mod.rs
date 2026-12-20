@@ -133,10 +133,9 @@ impl Plugin for StudioPlugin {
             .add_systems(
                 Update,
                 (
-                    gizmos::update_gizmos,
-                    gizmos::sync_gizmos,
                     gizmos::draw_selection_outline,
                     (
+                        tools::handle_hover,
                         tools::select_brick,
                         tools::handle_drag_start,
                         tools::handle_part_drag_start,
@@ -148,8 +147,8 @@ impl Plugin for StudioPlugin {
                         tools::handle_marquee_selection,
                         tools::handle_studio_edit_actions,
                         tools::handle_undo_redo_action,
+                        gizmos::update_gizmos,
                     ).chain(),
-                    tools::handle_hover,
                     tools::update_cursor,
                     sound_icons::ensure_spatial_sound_icons,
                     sound_icons::update_spatial_sound_billboards,
@@ -169,7 +168,8 @@ impl Plugin for StudioPlugin {
             .add_systems(
                 Update,
                 (
-                    crate::studio::camera::sync_gizmo_camera,
+                    crate::studio::camera::sync_gizmo_camera
+                        .after(crate::studio::camera::apply_studio_camera_settings),
                     crate::studio::camera::disable_cameras_on_minimization,
                     crate::studio::camera::apply_studio_camera_settings,
                     ui::resources::handle_file_dialog_results,
@@ -188,6 +188,14 @@ impl Plugin for StudioPlugin {
                     .run_if(tools::any_brick_transform_changed)
                     .after(bevy::transform::TransformSystems::Propagate)
                     .before(crate::common::game::bricks::optimize_brick_visibility),
+            )
+            .add_systems(
+                PostUpdate,
+                gizmos::sync_gizmos
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .after(tools::correct_child_transforms)
+                    .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+                    .run_if(in_state(tools::OnboardingState::Inactive)),
             )
             .add_systems(EguiPrimaryContextPass, ui::studio_ui);
     }

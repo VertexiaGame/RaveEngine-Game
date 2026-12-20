@@ -27,6 +27,7 @@ pub(in crate::studio::ui) fn draw_top_bar(
         .show(ui, |ui| {
             egui::ScrollArea::horizontal()
                 .id_salt("studio_menu_scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     egui::MenuBar::new()

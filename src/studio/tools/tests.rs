@@ -1,6 +1,6 @@
 use crate::studio::tools::*;
 use bevy::prelude::*;
-    use crate::studio::tools::*;
+use bevy_egui::egui;
 
     fn marquee_test_app() -> App {
         let mut app = App::new();
@@ -10,18 +10,30 @@ use bevy::prelude::*;
         app.init_resource::<DragState>();
         app.init_resource::<PartDragState>();
         app.init_resource::<MarqueeState>();
+        app.init_resource::<CanvasContextMenu>();
+        app.init_resource::<crate::studio::ui::EditorViewport>();
         app.init_resource::<Selection>();
         app.init_resource::<ButtonInput<MouseButton>>();
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<bevy_egui::EguiUserTextures>();
         let window = app
             .world_mut()
-            .spawn((Window::default(), bevy::window::PrimaryWindow))
+            .spawn((Window::default(), bevy::window::PrimaryWindow, bevy_egui::PrimaryEguiContext))
             .id();
-        app.world_mut()
-            .get_mut::<Window>(window)
-            .unwrap()
-            .set_cursor_position(Some(Vec2::new(10.0, 10.0)));
+        let context = app.world_mut().get_mut::<bevy_egui::EguiContext>(window).unwrap().get_mut().clone();
+        let mut viewport = app.world_mut().resource_mut::<crate::studio::ui::EditorViewport>();
+        for _ in 0..2 {
+            let _ = context.run_ui(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
+                ..default()
+            }, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    viewport.draw(ui);
+                });
+            });
+        }
+        set_cursor(&mut app, Vec2::new(10.0, 10.0));
         app.add_systems(Update, handle_marquee_selection);
         app
     }
@@ -36,6 +48,64 @@ use bevy::prelude::*;
     fn marquee_snapshot(app: &mut App) -> (bool, Option<Vec2>, Option<Vec2>) {
         let state = app.world().resource::<MarqueeState>();
         (state.active, state.start_pos, state.current_pos)
+    }
+
+    #[test]
+    fn one_empty_canvas_click_clears_the_selection_without_a_pick_hit() {
+        let mut app = marquee_test_app();
+        let entity = app.world_mut().spawn_empty().id();
+        app.world_mut().resource_mut::<Selection>().replace_entities(vec![entity]);
+
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear_just_pressed(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        app.update();
+
+        assert!(app.world().resource::<Selection>().entities.is_empty());
+    }
+
+    #[test]
+    fn part_drag_requires_both_a_hold_and_pointer_movement() {
+        use crate::common::game::bricks::components::Brick;
+        use crate::common::game::physics::PhysicsSimulationState;
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::{backend::HitData, pointer::{Location, PointerId}};
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let mut app = marquee_test_app();
+        app.init_resource::<PhysicsSimulationState>()
+            .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+            .add_message::<Pointer<Click>>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(50)))
+            .add_systems(Update, (select_brick, handle_part_drag_start).chain());
+        let part = app.world_mut().spawn((Brick, Transform::IDENTITY)).id();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().write_message(Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None { width: 400, height: 400 },
+                position: Vec2::new(10.0, 10.0),
+            },
+            Press { button: PointerButton::Primary, hit: HitData::new(part, 1.0, None, None), count: 1 },
+            part,
+        ));
+        app.update();
+        assert_eq!(app.world().resource::<Selection>().entity, Some(part));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear_just_pressed(MouseButton::Left);
+        set_cursor(&mut app, Vec2::new(20.0, 10.0));
+        app.update();
+        assert!(!app.world().resource::<PartDragState>().active);
+        set_cursor(&mut app, Vec2::new(10.0, 10.0));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(!app.world().resource::<PartDragState>().active);
+        set_cursor(&mut app, Vec2::new(20.0, 10.0));
+        app.update();
+        assert!(app.world().resource::<PartDragState>().active);
     }
 
     #[test]

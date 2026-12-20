@@ -17,7 +17,7 @@ pub struct EditorViewport {
 }
 
 impl EditorViewport {
-    pub(super) fn draw(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
+    pub(in crate::studio) fn draw(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
         if ui.is_sizing_pass() {
             return None;
         }

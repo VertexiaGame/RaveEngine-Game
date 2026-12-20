@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorIcon, SystemCursorIcon};
 
 pub fn select_brick(
+    mut presses: MessageReader<Pointer<Press>>,
     mut clicks: MessageReader<Pointer<Click>>,
     bricks: Query<
         Entity,
@@ -20,7 +21,6 @@ pub fn select_brick(
     >,
     sounds: Query<&crate::common::game::assets::components::Sound>,
     billboards: Query<&ChildOf, With<crate::studio::sound_icons::SpatialSoundBillboard>>,
-    gizmos: Query<Entity, With<ToolGizmo>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
@@ -40,73 +40,54 @@ pub fn select_brick(
         *right_drag_distance += mouse_motion.delta.length();
     }
 
-    if drag_state.active || part_drag_state.active {
-        clicks.clear();
-        return;
-    }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    if !viewport.allows_pointer(ctx) || ctx.egui_wants_keyboard_input() {
+    let pointer_allowed = contexts.ctx_mut().is_ok_and(|ctx| viewport.allows_pointer(ctx));
+    if drag_state.active || part_drag_state.active || !pointer_allowed {
+        presses.clear();
         clicks.clear();
         return;
     }
 
-    let extend = selection_modifier(&keys);
+    let resolve_target = |entity| billboards.get(entity).map_or(entity, ChildOf::parent);
     for click in clicks.read() {
-        let clicked = click.event_target();
-        let target = billboards
-            .get(clicked)
-            .map(|co| co.parent())
-            .unwrap_or(clicked);
-        if click.button == PointerButton::Secondary {
-            if *right_drag_distance <= 5.0
-                && bricks.contains(target)
-                && let Some(pos) = ctx.pointer_interact_pos()
-            {
-                context_menu.entity = Some(target);
-                context_menu.position = Some(Vec2::new(pos.x, pos.y));
-                break;
-            }
-        } else if click.button == PointerButton::Primary {
-            if let Ok(sound) = sounds.get(target) {
-                if !sound.spatial {
-                    if !extend {
-                        *selection = Selection::default();
-                    }
-                    context_menu.entity = None;
-                    context_menu.position = None;
-                    continue;
-                }
-            }
-            if bricks.get(target).is_ok() {
-                if extend {
-                    if selection.entities.contains(&target) {
-                        selection.entities.retain(|e| *e != target);
-                        if selection.entity == Some(target) {
-                            selection.entity = selection.entities.first().copied();
-                        }
-                    } else {
-                        selection.entities.push(target);
-                        selection.entity = Some(target);
-                    }
-                } else if !selection.entities.contains(&target) {
-                    selection.replace_entities(vec![target]);
-                } else {
-                    selection.entity = Some(target);
-                }
-                selection.workspace_selected = false;
-                selection.players_selected = false;
-                selection.lighting_selected = false;
-                context_menu.entity = None;
-                context_menu.position = None;
-            } else if gizmos.get(target).is_err() && !extend {
-                *selection = Selection::default();
-                context_menu.entity = None;
-                context_menu.position = None;
-            }
+        let target = resolve_target(click.event_target());
+        if click.button == PointerButton::Secondary
+            && *right_drag_distance <= 5.0
+            && bricks.contains(target)
+            && let Some(pos) = contexts.ctx_mut().ok().and_then(|ctx| ctx.pointer_interact_pos())
+        {
+            context_menu.entity = Some(target);
+            context_menu.position = Some(Vec2::new(pos.x, pos.y));
         }
     }
+
+    let target = presses.read().find_map(|press| {
+        let target = resolve_target(press.event_target());
+        (press.button == PointerButton::Primary
+            && bricks.contains(target)
+            && !sounds.get(target).is_ok_and(|sound| !sound.spatial))
+            .then_some(target)
+    });
+    presses.clear();
+    let Some(target) = target else { return };
+    if selection_modifier(&keys) {
+        if selection.entities.contains(&target) {
+            selection.entities.retain(|&entity| entity != target);
+            if selection.entity == Some(target) {
+                selection.entity = selection.entities.first().copied();
+            }
+        } else {
+            selection.entities.push(target);
+            selection.entity = Some(target);
+        }
+    } else if !selection.entities.contains(&target) {
+        selection.replace_entities(vec![target]);
+    } else {
+        selection.entity = Some(target);
+    }
+    selection.workspace_selected = false;
+    selection.players_selected = false;
+    selection.lighting_selected = false;
+    *context_menu = CanvasContextMenu::default();
 }
 
 pub(crate) fn selection_modifier(keys: &ButtonInput<KeyCode>) -> bool {
@@ -290,6 +271,7 @@ pub fn handle_marquee_selection(
     part_drag_state: Res<PartDragState>,
     mut marquee_state: ResMut<MarqueeState>,
     mut selection: ResMut<Selection>,
+    mut context_menu: ResMut<CanvasContextMenu>,
     camera_query: Query<(&Camera, &GlobalTransform), With<FreeCamera>>,
     parts_query: Query<
         (Entity, &GlobalTransform),
@@ -299,7 +281,6 @@ pub fn handle_marquee_selection(
         (Entity, &GlobalTransform, &crate::common::game::assets::components::Sound),
         (Without<Brick>, Without<crate::common::game::assets::components::Mesh>),
     >,
-    gizmos_query: Query<Entity, With<ToolGizmo>>,
     pickable_parts: Query<
         Entity,
         Or<(
@@ -308,6 +289,7 @@ pub fn handle_marquee_selection(
             With<crate::common::game::assets::components::Mesh>,
             With<crate::common::game::assets::components::Sound>,
             With<crate::studio::sound_icons::SpatialSoundBillboard>,
+            With<ToolGizmo>,
         )>,
     >,
     mut contexts: bevy_egui::EguiContexts,
@@ -317,10 +299,9 @@ pub fn handle_marquee_selection(
         *marquee_state = MarqueeState::default();
         return;
     }
-    let pressed_on_object = presses.read().any(|press| {
-        press.button == PointerButton::Primary
-            && (pickable_parts.contains(press.event_target())
-                || gizmos_query.contains(press.event_target()))
+    let pressed_on_object = presses.read().fold(false, |pressed, press| {
+        pressed || (press.button == PointerButton::Primary
+            && pickable_parts.contains(press.event_target()))
     });
     if pressed_on_object {
         marquee_state.active = false;
@@ -343,7 +324,6 @@ pub fn handle_marquee_selection(
         .is_ok_and(|ctx| viewport.allows_pointer(ctx));
 
     if mouse_buttons.just_pressed(MouseButton::Left)
-        && !hover_state.is_hovering_ui
         && pointer_in_viewport
         && !drag_state.active
         && !part_drag_state.active
@@ -435,6 +415,13 @@ pub fn handle_marquee_selection(
                     selection.replace_entities(selected_entities);
                 }
             }
+        } else if pointer_in_viewport
+            && !selection_modifier(&keys)
+            && let (Some(start), Some(end)) = (marquee_state.start_pos, window.cursor_position())
+            && start.distance(end) <= PART_DRAG_THRESHOLD_PX
+        {
+            *selection = Selection::default();
+            *context_menu = CanvasContextMenu::default();
         }
         marquee_state.active = false;
         marquee_state.start_pos = None;

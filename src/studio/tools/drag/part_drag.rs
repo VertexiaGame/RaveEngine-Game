@@ -1,15 +1,20 @@
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
 use crate::common::game::bricks::components::Brick;
-use crate::studio::gizmos::ToolGizmo;
 use crate::studio::tools::history::*;
 use crate::studio::tools::selection::selection_modifier;
 use crate::studio::tools::state::*;
 use super::finish_transform_drag;
 use super::math::*;
 pub fn handle_part_drag_start(
-    mut drags: MessageReader<Pointer<DragStart>>,
+    mut presses: MessageReader<Pointer<Press>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut contexts: bevy_egui::EguiContexts,
+    viewport: Res<crate::studio::ui::EditorViewport>,
+    physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
     bricks: Query<
         (
             &Transform,
@@ -30,45 +35,55 @@ pub fn handle_part_drag_start(
     parent_global_query: Query<&GlobalTransform>,
     brick_parents: Query<(), With<Brick>>,
     billboards: Query<&ChildOf, With<crate::studio::sound_icons::SpatialSoundBillboard>>,
-    gizmos: Query<&ToolGizmo>,
-    mut selection: ResMut<Selection>,
+    selection: Res<Selection>,
+    drag_state: Res<DragState>,
     mut part_drag_state: ResMut<PartDragState>,
+    mut pending: Local<Option<(Entity, Vec2, std::time::Duration)>>,
 ) {
-    for drag in drags.read() {
-        if drag.button != PointerButton::Primary || selection_modifier(&keys) {
-            continue;
-        }
-        let clicked = drag.event_target();
-        let target = billboards
-            .get(clicked)
-            .map(|co| co.parent())
-            .unwrap_or(clicked);
-        if gizmos.get(clicked).is_ok() {
-            continue;
-        }
-        let Ok((_, _, child_of_opt, _, image_opt, _, sound_opt)) = bricks.get(target) else {
-            continue;
-        };
-        if sound_opt.is_some_and(|s| !s.spatial) {
-            continue;
-        }
-        if image_opt.is_some() && child_of_opt.is_some_and(|co| brick_parents.contains(co.parent()))
-        {
-            continue;
-        }
-        if !selection.entities.contains(&target) {
-            selection.replace_entities(vec![target]);
-        }
-        selection.entity = Some(target);
-        part_drag_state.active = true;
-        part_drag_state.dragged_entity = Some(target);
-        part_drag_state.press_cursor = Some(drag.pointer_location.position);
-        part_drag_state.start_entities =
-            capture_drag_starts(&selection, target, &bricks, &parent_global_query);
+    if !mouse_buttons.pressed(MouseButton::Left)
+        || keys.just_pressed(KeyCode::Escape)
+        || selection_modifier(&keys)
+        || drag_state.active
+        || part_drag_state.active
+        || *physics_state == crate::common::game::physics::PhysicsSimulationState::Running
+        || !contexts.ctx_mut().is_ok_and(|ctx| viewport.allows_pointer(ctx))
+    {
+        *pending = None;
+        presses.clear();
+        return;
     }
+
+    let now = time.elapsed();
+    for press in presses.read() {
+        let clicked = press.event_target();
+        let target = billboards.get(clicked).map_or(clicked, ChildOf::parent);
+        if press.button == PointerButton::Primary && selection.entity == Some(target) {
+            *pending = Some((target, press.pointer_location.position, now));
+        }
+    }
+
+    let Some((target, origin, pressed_at)) = *pending else { return };
+    let Some(cursor) = windows.single().ok().and_then(Window::cursor_position) else { return };
+    if now - pressed_at < std::time::Duration::from_millis(150)
+        || cursor.distance(origin) < PART_DRAG_THRESHOLD_PX
+    {
+        return;
+    }
+
+    *pending = None;
+    let Ok((_, _, parent, _, image, _, sound)) = bricks.get(target) else { return };
+    if selection.entity != Some(target)
+        || sound.is_some_and(|sound| !sound.spatial)
+        || (image.is_some() && parent.is_some_and(|parent| brick_parents.contains(parent.parent())))
+    {
+        return;
+    }
+    part_drag_state.active = true;
+    part_drag_state.dragged_entity = Some(target);
+    part_drag_state.start_entities =
+        capture_drag_starts(&selection, target, &bricks, &parent_global_query);
 }
 pub fn handle_part_drag(
-    mut drags: MessageReader<Pointer<Drag>>,
     mut part_drag_state: ResMut<PartDragState>,
     mut bricks: Query<
         (
@@ -96,9 +111,7 @@ pub fn handle_part_drag(
     physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
 ) {
     if *physics_state == crate::common::game::physics::PhysicsSimulationState::Running {
-        part_drag_state.active = false;
-        part_drag_state.press_cursor = None;
-        part_drag_state.start_entities.clear();
+        *part_drag_state = PartDragState::default();
         return;
     }
     if !part_drag_state.active {
@@ -120,27 +133,18 @@ pub fn handle_part_drag(
     {
         return;
     }
-    if part_drag_state
-        .press_cursor
-        .is_some_and(|press| cursor_pos.distance(press) < PART_DRAG_THRESHOLD_PX)
-    {
-        return;
-    }
     let Ok(ray) = camera.viewport_to_world(camera_transform, cursor_pos) else {
         return;
     };
-    for _ in drags.read() {}
-    let (brick_rotation, brick_scale, image_opt, mesh_opt, sound_opt) = {
-        let Ok((_, brick_global, _, _, image_opt, mesh_opt, sound_opt)) = bricks.get(dragged_entity) else {
-            part_drag_state.active = false;
-            part_drag_state.dragged_entity = None;
-            part_drag_state.press_cursor = None;
-            part_drag_state.start_entities.clear();
+    let (brick_rotation, brick_scale, shape, image_opt, mesh_opt, sound_opt) = {
+        let Ok((_, brick_global, _, shape, image_opt, mesh_opt, sound_opt)) = bricks.get(dragged_entity) else {
+            *part_drag_state = PartDragState::default();
             return;
         };
         (
             brick_global.rotation(),
             brick_global.scale(),
+            shape,
             image_opt,
             mesh_opt,
             sound_opt,
@@ -151,7 +155,7 @@ pub fn handle_part_drag(
     } else if image_opt.is_some() || mesh_opt.is_some() {
         Vec3::splat(0.5)
     } else {
-        Vec3::new(2.0 * 0.28, 0.5 * 0.28, 1.0 * 0.28)
+        shape.map(|shape| shape.shape).unwrap_or_default().base_half_extents_world()
     };
     let scaled_half_extents = base_extents * brick_scale;
     let local_x = brick_rotation.mul_vec3(Vec3::X);
@@ -230,10 +234,7 @@ pub fn handle_part_drag(
         .iter()
         .find(|s| s.entity == dragged_entity)
     else {
-        part_drag_state.active = false;
-        part_drag_state.dragged_entity = None;
-        part_drag_state.press_cursor = None;
-        part_drag_state.start_entities.clear();
+        *part_drag_state = PartDragState::default();
         return;
     };
     let delta = target_world_translation - dragged_start.world_translation;

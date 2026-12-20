@@ -39,6 +39,7 @@ pub(crate) fn init_skybox_mesh<M: Material>(
         standard_materials.px,
         Transform::default(),
         SkyboxMesh,
+        Pickable::IGNORE,
         NotShadowCaster,
         NotShadowReceiver,
         NoFrustumCulling,

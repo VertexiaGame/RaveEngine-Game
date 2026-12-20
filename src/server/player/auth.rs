@@ -196,6 +196,7 @@ pub fn handle_auth_results(
                         },
                         avatar,
                         Transform::from_translation(spawn_position),
+                        Position(spawn_position),
                         NetworkTransform {
                             translation: spawn_position,
                             rotation: Quat::IDENTITY,
@@ -222,7 +223,19 @@ pub fn handle_auth_results(
                         )),
                         CollidingEntities::default(),
                         SleepingDisabled,
-                        ServerMoveState::default(),
+                        ServerMoveState {
+                            last_move_at: Some(Instant::now()),
+                            last: Some(ValidatedMove {
+                                position: spawn_position,
+                                velocity: Vec3::ZERO,
+                                grounded: false,
+                                yaw: 0.0,
+                                in_first_person: false,
+                                in_shift_lock: false,
+                                accepted: true,
+                            }),
+                            ..default()
+                        },
                         PlayerLife::at_spawn(spawn_position),
                         super::life::PlayerLifeClock::default(),
                         super::life::HealthChanges::default(),

@@ -1,9 +1,11 @@
-use crate::common::game::bricks::components::{BrickShapeComponent, SpawnLocation};
-use crate::common::game::movement::PLAYER_HALF_HEIGHT;
-use crate::common::net::player_life::PLAYER_SPAWN_POSITION;
-use crate::common::net::player_life::PlayerLife;
-use crate::scripting::ecs::WorkspaceRoot;
+use crate::common::game::bricks::components::{
+    Brick, BrickPhysics, BrickShape, BrickShapeComponent, SpawnLocation,
+};
+use crate::common::game::movement::{PLAYER_HALF_DEPTH, PLAYER_HALF_HEIGHT, PLAYER_HALF_WIDTH};
+use crate::common::net::player_life::{PLAYER_SPAWN_POSITION, PlayerLife};
+use crate::scripting::ecs::{DetachedInstance, WorkspaceRoot};
 use bevy::ecs::system::SystemParam;
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use rand::RngExt;
 use rand::seq::IteratorRandom;
@@ -31,6 +33,17 @@ pub(crate) struct SpawnLocations<'w, 's> {
         Without<PlayerLife>,
     >,
     transforms: Query<'w, 's, &'static Transform, Without<PlayerLife>>,
+    solid_bricks: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Transform,
+            &'static BrickShapeComponent,
+            &'static BrickPhysics,
+        ),
+        (With<Brick>, Without<PlayerLife>, Without<DetachedInstance>),
+    >,
     parents: Query<'w, 's, &'static ChildOf>,
     workspace: Query<'w, 's, (), With<WorkspaceRoot>>,
 }
@@ -59,6 +72,22 @@ pub(crate) fn is_in_workspace(
 }
 
 impl SpawnLocations<'_, '_> {
+    fn world_affine(&self, entity: Entity, local: &Transform) -> Affine3A {
+        // Read current transforms even if a script moved the part this frame.
+        let mut affine = local.compute_affine();
+        let mut ancestor = entity;
+        while let Ok(parent) = self.parents.get(ancestor) {
+            ancestor = parent.parent();
+            if let Ok(transform) = self.transforms.get(ancestor) {
+                affine = transform.compute_affine() * affine;
+            }
+            if self.workspace.contains(ancestor) {
+                break;
+            }
+        }
+        affine
+    }
+
     fn active(&self, entity: Entity, map_root: bool) -> bool {
         is_in_workspace(
             entity,
@@ -80,24 +109,11 @@ impl SpawnLocations<'_, '_> {
                 return None;
             }
 
-            // Read current transforms even if a script moved the spawn this frame.
-            let mut affine = local.compute_affine();
-            let mut ancestor = entity;
-            while let Ok(parent) = self.parents.get(ancestor) {
-                ancestor = parent.parent();
-                if let Ok(transform) = self.transforms.get(ancestor) {
-                    affine = transform.compute_affine() * affine;
-                }
-                if self.workspace.contains(ancestor) {
-                    break;
-                }
-            }
+            let affine = self.world_affine(entity, local);
             let center = Vec3::from(affine.translation);
             let half = shape.shape.base_half_extents_world();
-            let top = affine.matrix3.x_axis.y.abs() * half.x
-                + affine.matrix3.y_axis.y.abs() * half.y
-                + affine.matrix3.z_axis.y.abs() * half.z;
-            let position = center + Vec3::Y * (top + PLAYER_HALF_HEIGHT + 0.02);
+            let top = world_half_extents(affine, half).y;
+            let position = center + Vec3::Y * (top + PLAYER_HALF_HEIGHT + SPAWN_CLEARANCE);
             position
                 .is_finite()
                 .then_some((position, affine, half, shape.shape))
@@ -108,27 +124,81 @@ impl SpawnLocations<'_, '_> {
             .and_then(|entity| self.spawns.get(entity).ok())
             .and_then(eligible)
             .or_else(|| self.spawns.iter().filter_map(eligible).choose(&mut rng));
-        let Some((mut position, affine, half, shape)) = choice else {
+        let Some((center, affine, half, shape)) = choice else {
             return PLAYER_SPAWN_POSITION;
         };
-        if shape == crate::common::game::bricks::components::BrickShape::Block
-            && affine.matrix3.x_axis.y.abs() < 0.001
-            && affine.matrix3.z_axis.y.abs() < 0.001
+        let mut candidate = center;
+        if shape == BrickShape::Block
+            && affine.matrix3.x_axis.y.abs() * half.x < 0.001
+            && affine.matrix3.z_axis.y.abs() * half.z < 0.001
         {
-            // Leave room for the character's feet near the edges of a flat pad.
-            use crate::common::game::movement::PLAYER_HALF_WIDTH;
+            // Leave room for the player collider at any pad yaw.
+            let inset = PLAYER_HALF_WIDTH.hypot(PLAYER_HALF_DEPTH);
             for (axis, extent) in [
                 (affine.matrix3.x_axis, half.x),
                 (affine.matrix3.z_axis, half.z),
             ] {
-                let range = extent * axis.length() - PLAYER_HALF_WIDTH;
+                let range = extent * axis.length() - inset;
                 if range > 0.0 {
-                    position += Vec3::from(axis.normalize()) * rng.random_range(-range..range);
+                    let horizontal = Vec3::new(axis.x, 0.0, axis.z).normalize_or_zero();
+                    candidate += horizontal * rng.random_range(-range..range);
                 }
             }
         }
+
+        let solid_bounds = self.solid_bricks.iter()
+            .filter(|(_, _, _, physics)| physics.player_can_collide)
+            .filter_map(|(entity, local, shape, _)| {
+                let world = self.world_affine(entity, local);
+                let center = Vec3::from(world.translation);
+                let half = world_half_extents(world, shape.shape.base_half_extents_world());
+                (center.is_finite() && half.is_finite()).then_some((center - half, center + half))
+            });
+        let mut blocked = false;
+        let mut center_obstacles = Vec::new();
+        for (min, max) in solid_bounds {
+            if overlaps_spawn_column(candidate, min, max)
+                && min.y < candidate.y + PLAYER_HALF_HEIGHT
+                && max.y > candidate.y - PLAYER_HALF_HEIGHT
+            {
+                blocked = true;
+            }
+            if overlaps_spawn_column(center, min, max) && max.y > center.y - PLAYER_HALF_HEIGHT {
+                center_obstacles.push((min.y, max.y));
+            }
+        }
+        if !blocked {
+            return candidate;
+        }
+
+        // Prefer the center to an obstructed random point. Clear the top of
+        // stacked parts until the entire player fits in the next gap.
+        center_obstacles.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut position = center;
+        for (bottom, top) in center_obstacles {
+            if bottom >= position.y + PLAYER_HALF_HEIGHT {
+                break;
+            }
+            position.y = position.y.max(top + PLAYER_HALF_HEIGHT + SPAWN_CLEARANCE);
+        }
         position
     }
+}
+
+const SPAWN_CLEARANCE: f32 = 0.02;
+
+fn world_half_extents(affine: Affine3A, half: Vec3) -> Vec3 {
+    (affine.matrix3.x_axis.abs() * half.x
+        + affine.matrix3.y_axis.abs() * half.y
+        + affine.matrix3.z_axis.abs() * half.z)
+        .into()
+}
+
+fn overlaps_spawn_column(position: Vec3, min: Vec3, max: Vec3) -> bool {
+    position.x + PLAYER_HALF_WIDTH > min.x
+        && position.x - PLAYER_HALF_WIDTH < max.x
+        && position.z + PLAYER_HALF_DEPTH > min.z
+        && position.z - PLAYER_HALF_DEPTH < max.z
 }
 
 pub(crate) fn sync_workspace_spawn_locations(
