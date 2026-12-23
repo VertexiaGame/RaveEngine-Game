@@ -65,7 +65,6 @@ fn cloud_map_base(p: vec3f, normalized_height: f32) -> f32 {
 
 fn cloud_map_detail(position: vec3f, footprint: f32) -> f32 {
     let frequency = 0.0016 * config.clouds_base_scale * config.clouds_detail_scale;
-    // Blend unresolved erosion toward its average as the pixel or march interval grows.
     let detail_weight = 1.0 - smoothstep(1.0, 6.0, footprint * abs(frequency));
     let mean_detail = 0.25;
     if detail_weight <= 0.0 {
@@ -89,7 +88,6 @@ fn get_cloud_map_density(pos: vec3f, normalized_height: f32, footprint: f32) -> 
     let coverage_start = 1.0 - config.clouds_coverage;
     let coverage_end = coverage_start + config.clouds_base_edge_softness;
 
-    // Detail can only lower density when its strength is nonnegative.
     if m <= coverage_start && config.clouds_detail_strength >= 0.0 {
         return 0.0;
     }
@@ -107,7 +105,6 @@ fn get_cloud_map_density(pos: vec3f, normalized_height: f32, footprint: f32) -> 
 fn get_normalized_height(pos: vec3f) -> f32 {
     let radius = config.planet_radius;
     let distance_to_center = length(pos + vec3f(0.0, radius, 0.0));
-    // Rationalize the subtraction of the planet radius to preserve height precision.
     let altitude = (dot(pos, pos) + 2.0 * radius * pos.y) / (distance_to_center + radius);
     return (altitude - config.clouds_bottom_height) / (config.clouds_top_height - config.clouds_bottom_height);
 }
@@ -313,8 +310,6 @@ fn render_clouds_worley(coord: vec3f) -> vec4f {
 }
 
 fn get_clouds_color(pixel: vec2u, ray_dir: vec3f, sky_color: vec3f) -> vec4f {
-    // Every 3x3 neighborhood covers nine evenly spaced depths in each interval.
-    // Rotate the pattern over time so individual rays also cover the interval.
     let reprojection_blend = config.reprojection_strength;
     let stratum = ((pixel.x % 3u + 3u * (pixel.y % 3u)) * 4u) % 9u;
     let phase = f32(config.frame_index % 64u) * 0.61803399;
@@ -355,7 +350,6 @@ fn init(@builtin(global_invocation_id) invocation_id: vec3u) {
     let uv = (vec2f(pixel) + 0.5) / vec2f(dimensions);
     textureStore(atlas_output, pixel, render_clouds_atlas(vec2f(uv.x, 1.0 - uv.y)));
 
-    // Pack the 32 slices into an 8 by 4 region. Each voxel has one writer.
     let tile = pixel / WORLEY_RESOLUTION;
     if tile.x < 8u && tile.y < 4u {
         let voxel = vec3u(pixel % WORLEY_RESOLUTION, tile.x + 8u * tile.y);
@@ -378,7 +372,6 @@ fn update(@builtin(global_invocation_id) invocation_id: vec3u) {
         clouds = get_clouds_color(pixel, ray_dir, sky_color);
     }
     textureStore(clouds_render_texture, pixel, clouds);
-    // Sky alpha carries the spatial filter weight without blurring the history texture.
     let filter_weight = 1.0 - smoothstep(0.75, 0.95, config.reprojection_strength);
     textureStore(sky_texture, pixel, vec4f(sky_color, filter_weight));
 }

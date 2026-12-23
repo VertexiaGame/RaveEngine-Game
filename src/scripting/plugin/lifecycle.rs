@@ -18,7 +18,6 @@ pub(crate) fn spawn_and_run_callback(
     pending_callback: &Weak<mlua::RegistryKey>,
     source: String,
 ) {
-    // Queued deliveries must not keep disconnected handlers registered.
     let Some(callback_key) = pending_callback.upgrade() else {
         return;
     };

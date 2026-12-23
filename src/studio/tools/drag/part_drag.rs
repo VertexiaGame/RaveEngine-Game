@@ -27,12 +27,13 @@ pub fn handle_part_drag_start(
         ),
         Or<(
             With<Brick>,
+            With<crate::common::game::tools::Tool>,
             With<crate::common::game::assets::components::Image>,
             With<crate::common::game::assets::components::Mesh>,
             With<crate::common::game::assets::components::Sound>,
         )>,
     >,
-    parent_global_query: Query<&GlobalTransform>,
+    parent_global_query: DragParents,
     brick_parents: Query<(), With<Brick>>,
     billboards: Query<&ChildOf, With<crate::studio::sound_icons::SpatialSoundBillboard>>,
     selection: Res<Selection>,
@@ -97,6 +98,7 @@ pub fn handle_part_drag(
         ),
         Or<(
             With<Brick>,
+            With<crate::common::game::tools::Tool>,
             With<crate::common::game::assets::components::Image>,
             With<crate::common::game::assets::components::Mesh>,
             With<crate::common::game::assets::components::Sound>,

@@ -169,8 +169,6 @@ pub(crate) fn sync_local_player(
                 "Local player match verified! Inserting LocalPlayer and spawning camera on entity: {:?}",
                 entity
             );
-            // A remote body may already exist if Player arrived before the local ID.
-            // Initialize the physics and render poses together before publishing input.
             let pose = Transform {
                 translation: network.translation,
                 rotation: network.rotation,
@@ -196,6 +194,7 @@ pub(crate) fn sync_local_player(
                 CollisionLayers::from_bits(0b0010, 0b0011),
                 LockedAxes::ROTATION_LOCKED,
                 CustomPositionIntegration,
+                ActiveCollisionHooks::MODIFY_CONTACTS,
                 Friction::new(player.friction),
                 Restitution::new(player.bounciness),
                 GravityScale(crate::server::player::gravity_scale_for_avian(

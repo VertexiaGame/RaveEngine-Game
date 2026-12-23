@@ -20,7 +20,7 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             let is_spawn = class_name == "SpawnLocation";
             let replicate = matches!(
                 class_name.as_str(),
-                "Part" | "Image" | "Mesh" | "Texture" | "Sound"
+                "Part" | "Image" | "Mesh" | "Texture" | "Sound" | "Tool"
             );
             if !replicate
                 && !matches!(
@@ -63,6 +63,11 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                     }
                     cmd.id()
                 }
+                "Tool" => world.spawn((
+                    Name::new(class_name), crate::common::game::tools::Tool::default(),
+                    lightyear::prelude::DisableReplicateHierarchy,
+                    crate::common::net::components::NetworkTransform { scale: Vec3::ONE, ..default() },
+                )).id(),
                 "Folder" => world
                     .spawn((Name::new(class_name), Transform::default()))
                     .id(),

@@ -223,7 +223,6 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
 
     let spawn_location = if version >= 17 && read_u8(r)? != 0 {
         let enabled = read_u8(r)? != 0;
-        // VRTX 17 reserved these bytes for earlier spawn settings.
         r.read_exact(&mut [0; 8])?;
         Some(crate::common::game::bricks::components::SpawnLocation { enabled })
     } else {
@@ -272,7 +271,7 @@ fn read_script(r: &mut impl Read, version: u32) -> std::io::Result<VrtxScript> {
     })
 }
 
-fn read_image(r: &mut impl Read) -> std::io::Result<VrtxImage> {
+fn read_image(r: &mut impl Read, version: u32) -> std::io::Result<VrtxImage> {
     let name = read_string_u16(r)?;
     let asset_id = read_u32(r)?;
 
@@ -296,11 +295,19 @@ fn read_image(r: &mut impl Read) -> std::io::Result<VrtxImage> {
 
     let transform = read_transform(r)?;
 
+    let parent_brick_index = if version >= IMAGE_BRICK_INDEX_VERSION {
+        let index = read_u32(r)?;
+        (index != u32::MAX).then_some(index)
+    } else {
+        None
+    };
+
     Ok(VrtxImage {
         name,
         asset_id,
         face,
         parent_name,
+        parent_brick_index,
         transform,
     })
 }
@@ -487,7 +494,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
             let image_count = read_u32(&mut reader)?;
             images.reserve(image_count as usize);
             for _ in 0..image_count {
-                images.push(read_image(&mut reader)?);
+                images.push(read_image(&mut reader, version)?);
             }
         }
 
@@ -526,6 +533,36 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
             VrtxPlayers::default()
         };
 
+        let mut tools = Vec::new();
+        if version >= TOOLS_VERSION {
+            for _ in 0..read_u32(&mut reader)? {
+                let name = read_string_u32(&mut reader)?;
+                let transform = read_transform(&mut reader)?;
+                let flags = read_u8(&mut reader)?;
+
+                let bricks = (0..read_u32(&mut reader)?)
+                    .map(|_| read_brick(&mut reader, version))
+                    .collect::<std::io::Result<_>>()?;
+                let meshes = (0..read_u32(&mut reader)?)
+                    .map(|_| read_mesh(&mut reader))
+                    .collect::<std::io::Result<_>>()?;
+                let mut settings = crate::common::game::tools::Tool {
+                    disable_step_pickup: flags & 2 != 0,
+                    ..default()
+                };
+                let mut scripts = Vec::new();
+                if version >= TOOL_GRIP_VERSION {
+                    settings.enabled = flags & 4 == 0;
+                    settings.grip = read_transform(&mut reader)?;
+                    settings.grip.scale = Vec3::ONE;
+                    for _ in 0..read_u32(&mut reader)? {
+                        scripts.push(read_script(&mut reader, version)?);
+                    }
+                }
+                tools.push(VrtxTool { name, transform, settings, starter_pack: flags & 1 != 0, bricks, meshes, scripts });
+            }
+        }
+
         debug!(
             "load_from_file: Successfully parsed {} bricks, {} scripts, {} images, {} meshes, {} textures and {} sounds from standard VRTX file",
             bricks.len(),
@@ -543,6 +580,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
             players,
             camera_transform,
             bricks,
+            tools,
             scripts,
             images,
             meshes,

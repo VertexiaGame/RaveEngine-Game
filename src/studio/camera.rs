@@ -57,7 +57,6 @@ pub fn setup_studio(
         GizmoCamera,
     ));
 
-    // The Studio chrome and popups use the full window, independently of the scene cameras.
     commands.spawn((
         Camera2d,
         Camera {

@@ -5,12 +5,14 @@ use crate::common::game::bricks::data::{BrickData, BrickSpawnerCount, spawn_from
 use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 use crate::studio::tools::Selection;
 use crate::studio::ui::CopiedEntityBuffer;
+use crate::studio::ui::assets::StudioTextures;
+use crate::studio::ui::tool_objects::{ToolScene, insert_tool};
 use crate::studio::ui::{components, visuals as theme};
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-pub(super) const PART_ITEMS: [(&str, BrickShape, bool); 6] = [
+const PART_ITEMS: [(&str, BrickShape, bool); 6] = [
     ("Block", BrickShape::Block, false),
     ("Sphere", BrickShape::Sphere, false),
     ("Cylinder", BrickShape::Cylinder, false),
@@ -69,7 +71,28 @@ impl ScriptKind {
     }
 }
 
-enum AddItem {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum AddParent {
+    Workspace,
+    OtherService,
+    StarterPack,
+    Tool,
+    Part { accepts_decal: bool },
+}
+
+pub(super) fn selected_container(
+    scene: &ToolScene,
+    selection: &Selection,
+) -> Option<(AddParent, Entity)> {
+    let entity = selection.entity?;
+    if scene.is_starter_pack(entity) {
+        return Some((AddParent::StarterPack, entity));
+    }
+    scene.tool_owner(entity).map(|tool| (AddParent::Tool, tool))
+}
+
+pub(super) enum AddItem {
+    Tool,
     Part(BrickShape, bool),
     Script(ScriptKind),
     Image,
@@ -79,8 +102,33 @@ enum AddItem {
     Texture,
 }
 
-fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) -> Option<AddItem> {
-    let search_id = ui.make_persistent_id("add_search");
+impl AddParent {
+    fn accepts(self, item: &AddItem) -> bool {
+        match self {
+            Self::OtherService => false,
+            Self::StarterPack => matches!(item, AddItem::Tool),
+            Self::Tool => matches!(
+                item,
+                AddItem::Part(_, false) | AddItem::Mesh | AddItem::Script(ScriptKind::Server)
+            ),
+            Self::Workspace => !matches!(item, AddItem::Decal | AddItem::Texture),
+            Self::Part { accepts_decal } => match item {
+                AddItem::Tool => false,
+                AddItem::Decal => accepts_decal,
+                _ => true,
+            },
+        }
+    }
+}
+
+pub(super) fn draw_add_items(
+    ui: &mut egui::Ui,
+    parent: AddParent,
+    is_logged_in: bool,
+    icons: &StudioTextures,
+) -> Option<AddItem> {
+    ui.set_min_width(205.0);
+    let search_id = ui.make_persistent_id(("add_search", parent));
     let opening = ui.ctx().read_response(search_id).is_none();
     let mut search = if opening {
         String::new()
@@ -92,7 +140,7 @@ fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) ->
         egui::TextEdit::singleline(&mut search)
             .id(search_id)
             .hint_text("Search objects")
-            .desired_width(168.0),
+            .desired_width(190.0),
     );
     if opening {
         input.request_focus();
@@ -105,7 +153,7 @@ fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) ->
     let query = search.to_lowercase();
     let parts = PART_ITEMS.map(|(label, shape, is_spawn)| {
         let keywords = if is_spawn { "part spawnpoint" } else { "part" };
-        (label, keywords, AddItem::Part(shape, is_spawn), true)
+        (label, keywords, AddItem::Part(shape, is_spawn), false)
     });
     let scripts = ScriptKind::ALL.map(|kind| {
         let keywords = if matches!(kind, ScriptKind::Server) {
@@ -113,23 +161,31 @@ fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) ->
         } else {
             ""
         };
-        (kind.label(), keywords, AddItem::Script(kind), true)
+        (kind.label(), keywords, AddItem::Script(kind), false)
     });
     let assets = [
-        ("Image", "", AddItem::Image, is_logged_in),
-        ("Mesh", "meshpart", AddItem::Mesh, is_logged_in),
-        ("Sound", "audio", AddItem::Sound, is_logged_in),
-        ("Texture", "", AddItem::Texture, true),
+        ("Image", "", AddItem::Image, true),
+        ("Decal", "image", AddItem::Decal, true),
+        ("Mesh", "meshpart", AddItem::Mesh, true),
+        ("Sound", "audio", AddItem::Sound, true),
+        ("Texture", "", AddItem::Texture, false),
     ];
-    let decal = accepts_decal.then_some(("Decal", "image", AddItem::Decal, is_logged_in));
-
+    let tool = ("Tool", "gameplay inventory", AddItem::Tool, false);
+    let [block, sphere, cylinder, wedge, corner_wedge, spawn] = parts;
+    let entries = if parent == AddParent::StarterPack {
+        [tool, spawn, block, sphere, cylinder, wedge, corner_wedge]
+    } else {
+        [block, sphere, cylinder, wedge, corner_wedge, tool, spawn]
+    };
+    let height = (ui.ctx().content_rect().height() * 0.55).min(390.0);
     egui::ScrollArea::vertical()
-        .max_height(240.0)
+        .id_salt(parent)
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([true, false])
         .show(ui, |ui| {
-            let mut found = false;
-            for (label, keywords, item, enabled) in
-                parts.into_iter().chain(scripts).chain(assets).chain(decal)
-            {
+            let mut last_category = None;
+            for (label, keywords, item, requires_login) in entries.into_iter().chain(scripts).chain(assets) {
                 let label_text = label.to_lowercase();
                 if !query
                     .split_whitespace()
@@ -137,16 +193,44 @@ fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) ->
                 {
                     continue;
                 }
-                found = true;
-                if ui
-                    .add_enabled(enabled, egui::Button::new(label))
-                    .on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP)
-                    .clicked()
-                {
+                let category = match item {
+                    AddItem::Part(_, false) => "Parts",
+                    AddItem::Part(_, true) | AddItem::Tool => "Gameplay",
+                    AddItem::Script(_) => "Scripts",
+                    _ => "Assets",
+                };
+                if last_category != Some(category) {
+                    ui.label(
+                        egui::RichText::new(category)
+                            .color(theme::MUTED)
+                            .size(12.0)
+                            .strong(),
+                    );
+                    last_category = Some(category);
+                }
+                let icon = match item {
+                    AddItem::Tool | AddItem::Part(..) => icons.brick_tex,
+                    AddItem::Script(ScriptKind::Server) => icons.script_tex,
+                    AddItem::Script(ScriptKind::Local) => icons.localscript_tex,
+                    AddItem::Script(ScriptKind::Module) => icons.modulescript_tex,
+                    AddItem::Image | AddItem::Decal => icons.image_tex,
+                    AddItem::Mesh => icons.mesh_tex,
+                    AddItem::Sound => icons.sound_tex,
+                    AddItem::Texture => icons.texture_tex,
+                };
+                let compatible = parent.accepts(&item);
+                let mut row = ui.add_enabled(
+                    compatible && (!requires_login || is_logged_in),
+                    egui::Button::image_and_text((icon, egui::vec2(16.0, 16.0)), label),
+                );
+                if compatible && requires_login {
+                    row = row.on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
+                }
+                if row.clicked() {
                     return Some(item);
                 }
             }
-            if !found {
+            if last_category.is_none() {
                 ui.label("No matching objects");
             }
             None
@@ -154,7 +238,7 @@ fn draw_add_items(ui: &mut egui::Ui, accepts_decal: bool, is_logged_in: bool) ->
         .inner
 }
 
-pub fn draw_entity_context_menu(
+pub(in crate::studio::ui) fn draw_entity_context_menu(
     ui: &mut egui::Ui,
     entity: Entity,
     commands: &mut Commands,
@@ -203,64 +287,70 @@ pub fn draw_entity_context_menu(
     count: &mut BrickSpawnerCount,
     studs_enabled: bool,
     is_logged_in: bool,
+    icons: &StudioTextures,
+    tool_scene: &ToolScene,
+    edits: &mut MessageWriter<crate::studio::tools::StudioEditAction>,
 ) {
-    if let Ok((_, _, _, _, _, brick, shape, global, ..)) = entities_query.get(entity)
-        && (brick.is_some() || mesh_assets.contains(entity))
-    {
-        let target_shape = shape.map_or(BrickShape::Block, |shape| shape.shape);
-        let accepts_decal =
-            brick.is_some() && shape.is_some_and(|shape| shape.shape == BrickShape::Block);
-        let (_, added) = egui::containers::menu::SubMenuButton::new("Add")
-            .config(
-                egui::containers::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-            )
-            .ui(ui, |ui| draw_add_items(ui, accepts_decal, is_logged_in));
-        if let Some(item) = added.and_then(|menu| menu.inner) {
-            let data = match item {
-                AddItem::Part(new_shape, is_spawn) => part_above(
-                    global,
-                    target_shape,
-                    new_shape,
-                    is_spawn,
-                    count,
-                    studs_enabled,
-                ),
-                AddItem::Script(kind) => {
-                    let script = kind.spawn(commands, Some(entity));
-                    selection.replace_entities(vec![script]);
-                    ui.close();
-                    return;
-                }
-                AddItem::Image => BrickData {
-                    transform: Transform::from_translation(
-                        part_top(global, target_shape) + Vec3::Y * 0.001,
-                    )
-                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-                    .with_scale(Vec3::new(2.0 * 0.28, 2.0 * 0.28, 0.001)),
-                    image: Some(ImageAsset::default()),
-                    ..BrickData::object("Image", None)
-                },
-                AddItem::Decal => BrickData::decal(entity),
-                AddItem::Mesh => BrickData {
-                    mesh_asset: Some(MeshAsset::default()),
-                    physics: Some(BrickPhysics::default()),
-                    ..BrickData::object("Mesh", Some(entity))
-                },
-                AddItem::Sound => BrickData {
-                    sound_asset: Some(Sound::default()),
-                    ..BrickData::object("Sound", Some(entity))
-                },
-                AddItem::Texture => BrickData::texture(entity),
-            };
-            let entity = spawn_from_data(commands, &data);
-            history.push_command(crate::studio::tools::UndoCommand::Spawn { entity, data });
-            selection.replace_entities(vec![entity]);
-            ui.close();
-            return;
+    if let Ok((_, _, _, _, _, brick, shape, global, ..)) = entities_query.get(entity) {
+        let target = if tool_scene.is_starter_pack(entity) {
+            Some((AddParent::StarterPack, entity))
+        } else if let Some(tool) = tool_scene.tool_owner(entity) {
+            Some((AddParent::Tool, tool))
+        } else if brick.is_some() || mesh_assets.contains(entity) {
+            Some((AddParent::Part {
+                accepts_decal: brick.is_some()
+                    && shape.is_some_and(|shape| shape.shape == BrickShape::Block),
+            }, entity))
+        } else {
+            None
+        };
+        if let Some((parent, target)) = target {
+            insert_from_menu(
+                ui,
+                commands,
+                history,
+                selection,
+                parent,
+                Some(target),
+                global,
+                shape.map_or(BrickShape::Block, |shape| shape.shape),
+                count,
+                studs_enabled,
+                is_logged_in,
+                icons,
+            );
+            if parent == AddParent::StarterPack {
+                return;
+            }
         }
     }
+    if tool_scene.can_set_handle(entity) && ui.button("Set as Handle").clicked() {
+        tool_scene.set_handle(commands, entity);
+        ui.close();
+        return;
+    }
+    if tool_scene.is_tool(entity) {
+        for (label, action) in [
+            ("Cut", crate::studio::tools::StudioEditAction::Cut),
+            ("Copy", crate::studio::tools::StudioEditAction::Copy),
+            (
+                "Duplicate",
+                crate::studio::tools::StudioEditAction::Duplicate,
+            ),
+            ("Delete", crate::studio::tools::StudioEditAction::Delete),
+        ] {
+            if ui.button(label).clicked() {
+                selection.replace_entities(vec![entity]);
+                edits.write(action);
+                ui.close();
+            }
+        }
+        return;
+    }
     let capture = |entity| {
+        if let Some(script) = tool_scene.capture_script(entity) {
+            return Some(script);
+        }
         crate::common::game::bricks::data::capture_brick_data(
             entity,
             entities_query,
@@ -332,6 +422,140 @@ pub fn draw_entity_context_menu(
     }
 }
 
+pub(super) fn insert_from_menu(
+    ui: &mut egui::Ui,
+    commands: &mut Commands,
+    history: &mut crate::studio::tools::UndoRedoHistory,
+    selection: &mut Selection,
+    parent: AddParent,
+    entity: Option<Entity>,
+    global: &GlobalTransform,
+    shape: BrickShape,
+    count: &mut BrickSpawnerCount,
+    studs_enabled: bool,
+    is_logged_in: bool,
+    icons: &StudioTextures,
+) {
+    let (_, added) = egui::containers::menu::SubMenuButton::new("Add")
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| draw_add_items(ui, parent, is_logged_in, icons));
+    if let Some(item) = added.and_then(|menu| menu.inner) {
+        spawn_added_item(
+            ui,
+            commands,
+            history,
+            selection,
+            parent,
+            entity,
+            global,
+            shape,
+            count,
+            studs_enabled,
+            item,
+        );
+    }
+}
+
+pub(super) fn insert_into(
+    ui: &mut egui::Ui,
+    commands: &mut Commands,
+    history: &mut crate::studio::tools::UndoRedoHistory,
+    selection: &mut Selection,
+    parent: AddParent,
+    entity: Entity,
+    count: &mut BrickSpawnerCount,
+    studs_enabled: bool,
+    is_logged_in: bool,
+    icons: &StudioTextures,
+) {
+    if let Some(item) = draw_add_items(ui, parent, is_logged_in, icons) {
+        spawn_added_item(
+            ui,
+            commands,
+            history,
+            selection,
+            parent,
+            Some(entity),
+            &GlobalTransform::IDENTITY,
+            BrickShape::Block,
+            count,
+            studs_enabled,
+            item,
+        );
+    }
+}
+
+pub(super) fn spawn_added_item(
+    ui: &mut egui::Ui,
+    commands: &mut Commands,
+    history: &mut crate::studio::tools::UndoRedoHistory,
+    selection: &mut Selection,
+    parent: AddParent,
+    entity: Option<Entity>,
+    global: &GlobalTransform,
+    shape: BrickShape,
+    count: &mut BrickSpawnerCount,
+    studs_enabled: bool,
+    item: AddItem,
+) {
+    let mut data = match item {
+        AddItem::Tool => {
+            insert_tool(
+                commands,
+                history,
+                selection,
+                entity.filter(|_| parent == AddParent::StarterPack),
+                Vec3::new(0.0, 0.14, 0.0),
+            );
+            ui.close();
+            return;
+        }
+        AddItem::Part(new_shape, is_spawn) => {
+            part_above(global, shape, new_shape, is_spawn, count, studs_enabled)
+        }
+        AddItem::Script(ScriptKind::Server) if parent == AddParent::Tool => {
+            BrickData::tool_script(&Name::new("Script"), &ServerScript { code: "".into(), enabled: true, ..default() }, entity)
+        }
+        AddItem::Script(kind) => {
+            let script = kind.spawn(commands, entity);
+            selection.replace_entities(vec![script]);
+            ui.close();
+            return;
+        }
+        AddItem::Image => BrickData {
+            transform: Transform::from_translation(part_top(global, shape) + Vec3::Y * 0.001)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+                .with_scale(Vec3::new(2.0 * 0.28, 2.0 * 0.28, 0.001)),
+            image: Some(ImageAsset::default()),
+            ..BrickData::object("Image", None)
+        },
+        AddItem::Decal => BrickData::decal(entity.expect("decal parent")),
+        AddItem::Mesh => BrickData {
+            mesh_asset: Some(MeshAsset::default()),
+            physics: Some(BrickPhysics::default()),
+            ..BrickData::object("Mesh", entity)
+        },
+        AddItem::Sound => BrickData {
+            sound_asset: Some(Sound::default()),
+            ..BrickData::object("Sound", entity)
+        },
+        AddItem::Texture => BrickData::texture(entity.expect("texture parent")),
+    };
+    if parent == AddParent::Tool {
+        if data.is_brick {
+            data.transform.translation = Vec3::ZERO;
+        }
+        data.parent = entity;
+    }
+    let entity = spawn_from_data(commands, &data);
+    history.push_command(crate::studio::tools::UndoCommand::Spawn { entity, data });
+    selection.replace_entities(vec![entity]);
+    ui.close();
+}
+
 fn part_top(target: &GlobalTransform, shape: BrickShape) -> Vec3 {
     let axes = target.affine().matrix3;
     let height = Vec3::new(axes.x_axis.y, axes.y_axis.y, axes.z_axis.y)
@@ -376,8 +600,53 @@ fn part_above(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
-    fn labels(ctx: &egui::Context, input: Option<&str>, accepts_decal: bool) -> Vec<String> {
+    #[test]
+    fn adding_a_part_with_the_handle_selected_keeps_it_inside_the_tool() {
+        use crate::common::game::tools::{HANDLE_NAME, StarterPack, Tool, capture_held_tool};
+
+        let mut world = World::new();
+        let pack = world.spawn(StarterPack).id();
+        let tool = world.spawn((Tool::default(), Name::new("Tool"), ChildOf(pack))).id();
+        let offset = Transform::from_xyz(0.5, 1.0, 0.0);
+        let handle = world.spawn((Name::new(HANDLE_NAME), Brick, offset, ChildOf(tool))).id();
+        world.insert_resource(Selection {
+            entity: Some(handle),
+            ..default()
+        });
+        let (parent, target) = world
+            .run_system_once(|scene: ToolScene, selection: Res<Selection>| {
+                selected_container(&scene, &selection).unwrap()
+            })
+            .unwrap();
+        assert!(parent == AddParent::Tool);
+        let mut selection = world.remove_resource::<Selection>().unwrap();
+        let mut history = crate::studio::tools::UndoRedoHistory::default();
+        let mut count = BrickSpawnerCount::default();
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            spawn_added_item(
+                ui,
+                &mut world.commands(),
+                &mut history,
+                &mut selection,
+                parent,
+                Some(target),
+                &GlobalTransform::IDENTITY,
+                BrickShape::Block,
+                &mut count,
+                false,
+                AddItem::Part(BrickShape::Block, false),
+            );
+        });
+        world.flush();
+        let part = selection.entity.unwrap();
+        assert_eq!(world.get::<ChildOf>(part).unwrap().parent(), tool);
+        let model = capture_held_tool(&world, tool).unwrap();
+        assert_eq!(model.bricks.len(), 2);
+    }
+
+    fn labels(ctx: &egui::Context, input: Option<&str>, parent: AddParent) -> Vec<String> {
         let output = ctx.run_ui(
             egui::RawInput {
                 events: input
@@ -387,7 +656,7 @@ mod tests {
                 ..default()
             },
             |ui| {
-                draw_add_items(ui, accepts_decal, true);
+                draw_add_items(ui, parent, true, &StudioTextures::default());
             },
         );
         output
@@ -403,15 +672,84 @@ mod tests {
     #[test]
     fn add_search_keeps_query_and_filters_incompatible_objects() {
         let ctx = egui::Context::default();
-        labels(&ctx, None, true);
-        labels(&ctx, Some("DeCaL"), true);
+        labels(
+            &ctx,
+            None,
+            AddParent::Part {
+                accepts_decal: true,
+            },
+        );
+        labels(
+            &ctx,
+            Some("DeCaL"),
+            AddParent::Part {
+                accepts_decal: true,
+            },
+        );
 
-        let matching = labels(&ctx, None, true);
+        let matching = labels(
+            &ctx,
+            None,
+            AddParent::Part {
+                accepts_decal: true,
+            },
+        );
         assert!(matching.iter().any(|label| label == "Decal"));
         assert!(!matching.iter().any(|label| label == "Block"));
 
-        let incompatible = labels(&ctx, None, false);
-        assert!(incompatible.iter().any(|label| label == "No matching objects"));
-        assert!(!incompatible.iter().any(|label| label == "Decal"));
+        let different_target = labels(&ctx, None, AddParent::StarterPack);
+        assert!(different_target.iter().any(|label| label == "Block"));
+        assert!(different_target.iter().any(|label| label == "Decal"));
+    }
+
+    #[test]
+    fn starter_pack_add_keeps_space_and_paints_the_tool_icon() {
+        let ctx = egui::Context::default();
+        let texture = egui::TextureId::User(9);
+        let icons = StudioTextures {
+            brick_tex: texture,
+            ..default()
+        };
+        let mut heights = Vec::new();
+        let mut output = None;
+        for parent in [AddParent::StarterPack, AddParent::Workspace] {
+            output = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
+                let menu = ui.scope(|ui| draw_add_items(ui, parent, true, &icons));
+                heights.push(menu.response.rect.height());
+            }));
+        }
+        assert!(heights[0] >= 390.0);
+        assert_eq!(heights[0], heights[1]);
+
+        let output = output.unwrap();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(primitives.iter().any(|primitive| {
+            matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)
+        }));
+    }
+
+    #[test]
+    fn add_displays_the_full_list_and_enables_only_compatible_items() {
+        let workspace = labels(&egui::Context::default(), None, AddParent::Workspace);
+        let starter_pack = labels(&egui::Context::default(), None, AddParent::StarterPack);
+        let tool = labels(&egui::Context::default(), None, AddParent::Tool);
+
+        for labels in [&workspace, &starter_pack, &tool] {
+            for item in ["Gameplay", "Tool", "Block", "Mesh", "Decal"] {
+                assert!(labels.iter().any(|label| label == item), "{item} missing");
+            }
+        }
+        let gameplay = starter_pack.iter().position(|label| label == "Gameplay").unwrap();
+        let parts = starter_pack.iter().position(|label| label == "Parts").unwrap();
+        assert!(gameplay < parts);
+
+        let block = AddItem::Part(BrickShape::Block, false);
+        assert!(AddParent::StarterPack.accepts(&AddItem::Tool));
+        assert!(!AddParent::StarterPack.accepts(&block));
+        assert!(!AddParent::StarterPack.accepts(&AddItem::Mesh));
+        assert!(AddParent::Workspace.accepts(&block));
+        assert!(AddParent::Tool.accepts(&block));
+        assert!(!AddParent::Tool.accepts(&AddItem::Tool));
+        assert!(!AddParent::Part { accepts_decal: false }.accepts(&AddItem::Decal));
     }
 }

@@ -206,6 +206,7 @@ pub fn draw_onboarding(
                                 },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players: crate::common::core::vrtx::VrtxPlayers::default(),
+                                tools: Vec::new(),
                                 camera_transform: Transform::from_xyz(-10.0, 10.0, -10.0).looking_at(Vec3::ZERO, Vec3::Y),
                                 bricks,
                                 scripts: Vec::new(),

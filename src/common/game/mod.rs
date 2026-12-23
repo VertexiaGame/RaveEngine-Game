@@ -3,6 +3,7 @@ pub mod bricks;
 pub mod movement;
 pub mod physics;
 pub mod sounds;
+pub mod tools;
 
 use bevy::prelude::*;
 

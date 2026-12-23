@@ -83,7 +83,6 @@ pub(crate) fn apply_local_player_teleport(
         *plan = Default::default();
         *prediction = LocalPredictionState::default();
 
-        // reset interpolation so the player snaps to the destination
         interp.prev = *transform;
         interp.curr = *transform;
         interp.initialized = true;
@@ -287,27 +286,13 @@ pub(crate) fn apply_local_player_movement(
             &mut LinearVelocity,
             &mut Transform,
             &crate::common::game::movement::PlayerMovementPlan,
-            &CollidingEntities,
             &mut LocalInterpState,
             Option<&PlayerLife>,
         ),
         (With<LocalPlayer>, Without<Replicate>),
     >,
-    mut dynamic_bodies: Query<
-        (
-            Entity,
-            &Transform,
-            &RigidBody,
-            &mut LinearVelocity,
-            &mut AngularVelocity,
-            &ComputedMass,
-            &Collider,
-        ),
-        Without<crate::common::game::movement::PlayerMovementPlan>,
-    >,
-    time: Res<Time<Physics>>,
 ) {
-    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding, mut interp, life) in
+    for (mut position, mut rotation, mut lin_vel, mut transform, plan, mut interp, life) in
         &mut local_query
     {
         if life.is_some_and(|life| !life.is_alive()) {
@@ -325,13 +310,6 @@ pub(crate) fn apply_local_player_movement(
             transform.rotation = target_rotation;
             rotation.0 = target_rotation;
         }
-        crate::common::game::movement::push_collided_dynamic_bodies(
-            position.0,
-            Vec2::new(plan.velocity.x, plan.velocity.z),
-            colliding,
-            &mut dynamic_bodies,
-            time.delta_secs(),
-        );
         interp.prev = interp.curr;
         interp.curr = Transform {
             translation: position.0,

@@ -12,6 +12,7 @@ pub struct ServiceEntities {
     pub players: Option<Entity>,
     pub lighting: Option<Entity>,
     pub asset_service: Option<Entity>,
+    pub starter_pack: Option<Entity>,
 }
 
 #[derive(Resource, Default)]
@@ -105,7 +106,6 @@ pub fn run_scheduler_tick(scheduler: &Arc<Mutex<LuaScheduler>>, lua: &Lua) {
     }
 
     for task in ready {
-        // A task earlier in this batch may have just destroyed this script.
         if task.owner.is_some_and(|owner| !owner_exists(owner)) {
             finish_callback_task(scheduler, &task);
             let _ = lua.remove_registry_value(task.thread_key);

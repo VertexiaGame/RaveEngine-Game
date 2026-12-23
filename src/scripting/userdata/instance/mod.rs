@@ -1,5 +1,5 @@
 pub mod core;
-mod cloning;
+pub(crate) mod cloning;
 pub mod events;
 pub mod hierarchy;
 pub(crate) mod player_life;
@@ -68,6 +68,18 @@ impl LuaUserData for Instance {
             if let Some(res) = core::try_get_service(lua, world, key_ref) {
                 return res;
             }
+            if world.get::<crate::common::game::tools::Tool>(this.entity).is_some()
+                || world.get::<crate::common::game::tools::Backpack>(this.entity).is_some()
+                || world.get::<crate::common::game::tools::StarterPack>(this.entity).is_some()
+                || world.get::<crate::common::net::components::Player>(this.entity).is_some()
+                || world.get::<crate::scripting::plugin::player_life::CharacterModel>(this.entity).is_some()
+            {
+                if let Some(entity) = world.get::<Children>(this.entity).into_iter().flat_map(Children::iter)
+                    .find(|&entity| world.get::<Name>(entity).is_some_and(|name| name.as_str() == key_ref))
+                {
+                    return lua.create_userdata(Instance { entity }).map(LuaValue::UserData);
+                }
+            }
             Ok(LuaValue::Nil)
         });
 
@@ -108,6 +120,28 @@ mod tests {
     use crate::scripting::testing::{
         advance, entity_of, eval, global, run_script, spawn_brick, test_vm, test_world,
     };
+
+    #[test]
+    fn starter_pack_is_a_live_service_with_scriptable_tools() {
+        let mut world = test_world();
+        crate::common::game::tools::StarterPack::spawn(&mut world.commands());
+        world.flush();
+        let vm = test_vm(&mut world);
+        assert!(eval::<bool>(&vm, r#"
+            local pack = game:GetService("StarterPack")
+            assert(pack == game.StarterPack and pack == StarterPack)
+            local tool = Instance.new("Tool", pack)
+            local handle = Instance.new("Part", tool)
+            handle.Name = "Handle"
+            tool.Grip = CFrame.new(1, 2, 3)
+            tool.Enabled = false
+            assert(tool:IsA("Tool") and tool.Parent == pack and pack.Tool == tool)
+            assert(tool.Handle == handle and not tool.Enabled and tool.Grip.Position.X == 1)
+            assert(not pcall(function() pack:Destroy() end))
+            tool:Destroy()
+            return #pack:GetChildren() == 0
+        "#));
+    }
 
     #[test]
     fn spawn_location_luau_inherits_part_and_exposes_settings_and_respawn_override() {

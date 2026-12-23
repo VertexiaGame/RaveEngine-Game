@@ -27,10 +27,10 @@ pub(crate) fn teleport_player(world: &mut World, entity: Entity, destination: Ve
     if let Some(mut transform) = player.get_mut::<Transform>() {
         transform.translation = destination;
     }
-    player.insert((Position(destination), LinearVelocity::ZERO)); // move the physics body and clear its velocity
+    player.insert((Position(destination), LinearVelocity::ZERO));
 
     if let Some(mut plan) = player.get_mut::<PlayerMovementPlan>() {
-        *plan = PlayerMovementPlan::default(); // drop movement queued before the teleport
+        *plan = PlayerMovementPlan::default();
     }
     if let Some(mut network) = player.get_mut::<NetworkTransform>() {
         network.translation = destination;
@@ -40,7 +40,6 @@ pub(crate) fn teleport_player(world: &mut World, entity: Entity, destination: Ve
     if let Some(mut state) = player.get_mut::<ServerMoveState>() {
         let last = state.last;
 
-        // validate the next move from the new position
         state.last = Some(ValidatedMove {
             position: destination,
             velocity: Vec3::ZERO,
@@ -92,7 +91,6 @@ pub fn handle_player_moves(
             continue;
         }
 
-        // ignore moves sent before the client teleported
         if message.teleport_epoch != network.teleport_epoch {
             continue;
         }
@@ -175,24 +173,10 @@ pub fn apply_player_movement(
         &mut LinearVelocity,
         &mut Transform,
         &crate::common::game::movement::PlayerMovementPlan,
-        &CollidingEntities,
         &PlayerLife,
     )>,
-    mut dynamic_bodies: Query<
-        (
-            Entity,
-            &Transform,
-            &RigidBody,
-            &mut LinearVelocity,
-            &mut AngularVelocity,
-            &ComputedMass,
-            &Collider,
-        ),
-        Without<crate::common::game::movement::PlayerMovementPlan>,
-    >,
-    time: Res<Time<Physics>>,
 ) {
-    for (mut position, mut rotation, mut lin_vel, mut transform, plan, colliding, life) in &mut players {
+    for (mut position, mut rotation, mut lin_vel, mut transform, plan, life) in &mut players {
         if !life.is_alive() {
             continue;
         }
@@ -208,12 +192,5 @@ pub fn apply_player_movement(
             transform.rotation = target_rotation;
             rotation.0 = target_rotation;
         }
-        crate::common::game::movement::push_collided_dynamic_bodies(
-            position.0,
-            Vec2::new(plan.velocity.x, plan.velocity.z),
-            colliding,
-            &mut dynamic_bodies,
-            time.delta_secs(),
-        );
     }
 }

@@ -45,7 +45,6 @@ pub fn register_require(lua: &Lua) -> LuaResult<()> {
             }
         }
 
-        // Copy the source before running Luau, which can mutate or destroy the instance.
         let code = module.code.clone();
         let name = format!("ModuleScript[{}]", instance.entity);
         let result = compile_script(lua, &code, &name, instance).and_then(|function| {

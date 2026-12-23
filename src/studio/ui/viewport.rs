@@ -24,7 +24,6 @@ impl EditorViewport {
         let scale = ui.pixels_per_point();
         let bounds = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         let pixels = aligned_pixels(bounds, scale)?;
-        // The pane cutout and the camera use the same physical edges.
         let rect = egui::Rect::from_min_max(
             egui::pos2(pixels.min.x as f32 / scale, pixels.min.y as f32 / scale),
             egui::pos2(pixels.max.x as f32 / scale, pixels.max.y as f32 / scale),
@@ -90,6 +89,7 @@ pub(super) fn draw_context_menu(
     ui_res: &mut UiResources,
     ui_state: &mut UiStateResources,
     queries: &UiQueries,
+    icons: &super::assets::StudioTextures,
 ) {
     if let (Some(entity), Some(pos)) =
         (ui_state.context_menu.entity, ui_state.context_menu.position)
@@ -133,6 +133,9 @@ pub(super) fn draw_context_menu(
                 &mut ui_res.count,
                 ui_res.workspace_studs.enabled,
                 ui_state.auth_store.credentials.is_some(),
+                icons,
+                &queries.tool_scene,
+                &mut ui_res.edit_actions,
             );
         });
 

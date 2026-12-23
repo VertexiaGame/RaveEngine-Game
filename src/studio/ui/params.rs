@@ -88,6 +88,7 @@ pub struct UiStateResources<'w> {
 
 #[derive(SystemParam)]
 pub struct UiQueries<'w, 's> {
+    pub tool_scene: super::tool_objects::ToolScene<'w, 's>,
     pub cameraquery: Query<
         'w,
         's,
@@ -161,15 +162,7 @@ pub struct UiQueries<'w, 's> {
         ),
         Without<Camera3d>,
     >,
-    pub replicated_images_query: Query<
-        'w,
-        's,
-        Entity,
-        (
-            With<crate::common::game::assets::components::Image>,
-            With<lightyear::prelude::Replicate>,
-        ),
-    >,
+    pub playtest_replicas: Query<'w, 's, Entity, With<lightyear::prelude::Replicated>>,
     pub studs_query: Query<'w, 's, &'static crate::common::game::bricks::components::BrickStuds>,
     pub brick_materials:
         Query<'w, 's, &'static crate::common::game::bricks::components::BrickMaterial>,

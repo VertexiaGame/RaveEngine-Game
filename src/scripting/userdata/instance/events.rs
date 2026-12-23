@@ -9,8 +9,11 @@ pub(crate) fn try_get_event(
     world: &mut World,
     key: &str,
 ) -> Option<LuaResult<LuaValue>> {
-    let _ = world;
     match key {
+        "Equipped" | "Unequipped" | "Activated" if world.get::<crate::common::game::tools::Tool>(this.entity).is_some() => {
+            let name = match key { "Equipped" => "Equipped", "Unequipped" => "Unequipped", _ => "Activated" };
+            Some(lua.create_userdata(RBXScriptSignal { name, entity: this.entity }).map(LuaValue::UserData))
+        }
         "Touched" => Some(
             (|| -> LuaResult<LuaValue> {
                 lua.create_userdata(RBXScriptSignal {

@@ -21,12 +21,17 @@ pub(super) fn draw_stop_overlay(
         });
 }
 
-fn stop_playtest(
+pub(super) fn stop_playtest(
     ui_res: &mut UiResources,
     ui_state: &mut UiStateResources,
     queries: &mut UiQueries,
 ) {
+    if !ui_state.playtest_state.active {
+        return;
+    }
     ui_state.playtest_state.active = false;
+    *ui_state.selection = crate::studio::tools::Selection::default();
+    crate::scripting::output::end_run();
 
     crate::app::server::bootstrap::request_playtest_server_shutdown();
 
@@ -37,88 +42,20 @@ fn stop_playtest(
         ui_res.commands.entity(e).try_despawn();
     }
 
-    for (entity, _, name, _, _, brick_opt, _, _, _, _, _, _) in queries.entities_query.iter() {
-        let name_str = name.as_str();
-        if brick_opt.is_some() || name_str == "Player" || name_str.starts_with("Player_") {
-            ui_res.commands.entity(entity).try_despawn();
-        }
-    }
-
-    for camera_entity in queries.playtest_cameras.iter() {
-        ui_res.commands.entity(camera_entity).try_despawn();
-    }
-
-    for visual_entity in queries.playtest_visuals.iter() {
-        ui_res.commands.entity(visual_entity).try_despawn();
-    }
-
-    for player_entity in queries.playtest_players.iter() {
-        ui_res.commands.entity(player_entity).try_despawn();
-    }
-
-    for (entity, _, name, child_of_opt, _, brick_opt, _, _, _, _, _, _) in
-        queries.entities_query.iter()
+    for entity in queries
+        .playtest_replicas
+        .iter()
+        .chain(queries.playtest_cameras.iter())
+        .chain(queries.playtest_visuals.iter())
+        .chain(queries.playtest_players.iter())
     {
-        if child_of_opt.is_none() && brick_opt.is_none() {
-            let n = name.as_str();
-            if n == "LocalPlayer" || n.starts_with("Player_") {
-                ui_res.commands.entity(entity).try_despawn();
-            }
-        }
-    }
-
-    for (entity, _, _, _, _, s_opt, l_opt, m_opt, _, _, _, _) in queries.explorer_query.iter() {
-        if s_opt.is_some() || l_opt.is_some() || m_opt.is_some() {
-            ui_res.commands.entity(entity).try_despawn();
-        }
-    }
-
-    for (entity, _, _, _) in queries.image_entities_query.iter() {
         ui_res.commands.entity(entity).try_despawn();
     }
 
-    for (entity, _, _, _, _, _, _, _, _, _, mesh_opt, sound_opt) in queries.explorer_query.iter() {
-        if mesh_opt.is_some() || sound_opt.is_some() {
-            ui_res.commands.entity(entity).try_despawn();
-        }
-    }
-
     let mut named_entities = std::collections::HashMap::new();
-    for brick_data in ui_state.playtest_backup.bricks.drain(..) {
-        let name = brick_data.name.clone();
-        let new_entity =
-            crate::common::game::bricks::data::spawn_from_data(&mut ui_res.commands, &brick_data);
-        named_entities.insert(name, new_entity);
-    }
-
     ui_state
         .playtest_backup
-        .restore_meshes(&mut ui_res.commands, &mut named_entities);
-    for image_data in ui_state.playtest_backup.images.drain(..) {
-        let face = image_data
-            .face
-            .as_deref()
-            .and_then(crate::common::game::assets::components::ImageFace::from_str);
-        let cmd = ui_res.commands.spawn((
-            image_data.transform,
-            Name::new(image_data.name),
-            crate::common::game::assets::components::Image {
-                asset_id: image_data.asset_id,
-                face,
-            },
-            Pickable::default(),
-            Visibility::Visible,
-        ));
-        let new_image_entity = cmd.id();
-        if let Some(ref p_name) = image_data.parent_name {
-            if let Some(&parent_entity) = named_entities.get(p_name) {
-                ui_res
-                    .commands
-                    .entity(parent_entity)
-                    .add_child(new_image_entity);
-            }
-        }
-    }
+        .restore_geometry(&mut ui_res.commands, &mut named_entities);
 
     for script_data in ui_state.playtest_backup.scripts.drain(..) {
         let mut cmd = ui_res.commands.spawn(Name::new(script_data.name));

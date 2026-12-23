@@ -27,7 +27,6 @@ pub fn request_missing(
         people
             .iter()
             .flat_map(AvatarAppearance::needed_assets)
-            // Stowed tools keep their assets ready for the next equip.
             .chain(loadouts.iter().flat_map(|loadout| {
                 loadout.slots().iter().flatten().flat_map(|&id| {
                     [ShopItem::Tool.mesh(id), ShopItem::Tool.texture(id)]

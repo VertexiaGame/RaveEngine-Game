@@ -1,12 +1,16 @@
 use bevy::prelude::*;
 
-pub const FORMAT_VERSION: u32 = 18;
+pub const FORMAT_VERSION: u32 = 21;
+pub(super) const IMAGE_BRICK_INDEX_VERSION: u32 = 21;
+pub const TOOL_GRIP_VERSION: u32 = 20;
+pub const TOOLS_VERSION: u32 = 19;
 pub const EXPLICIT_TEXTURES_VERSION: u32 = 18;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VrtxBrick {
     pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
     pub name: String,
+    #[serde(with = "transform_serde")]
     pub transform: Transform,
     pub shape: crate::common::game::bricks::components::BrickShape,
     pub color: Color,
@@ -20,7 +24,7 @@ pub struct VrtxBrick {
     pub material: crate::common::game::bricks::components::BrickMaterial,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VrtxScript {
     pub name: String,
     pub script_type: u8,
@@ -35,15 +39,30 @@ pub struct VrtxImage {
     pub asset_id: u32,
     pub face: Option<String>,
     pub parent_name: Option<String>,
+    pub parent_brick_index: Option<u32>,
     pub transform: Transform,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl VrtxImage {
+    pub(crate) fn resolve_parent(
+        &self,
+        bricks: &[Entity],
+        named: &std::collections::HashMap<String, Entity>,
+    ) -> Option<Entity> {
+        match self.parent_brick_index {
+            Some(index) => bricks.get(index as usize).copied(),
+            None => self.parent_name.as_ref().and_then(|name| named.get(name)).copied(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VrtxMesh {
     pub name: String,
     pub asset_id: u32,
     pub normalize: bool,
     pub parent_name: Option<String>,
+    #[serde(with = "transform_serde")]
     pub transform: Transform,
     pub physics_enabled: bool,
     pub bounciness: f32,
@@ -180,6 +199,18 @@ impl Default for VrtxLighting {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VrtxTool {
+    pub name: String,
+    #[serde(with = "transform_serde")]
+    pub transform: Transform,
+    pub settings: crate::common::game::tools::Tool,
+    pub starter_pack: bool,
+    pub scripts: Vec<VrtxScript>,
+    pub bricks: Vec<VrtxBrick>,
+    pub meshes: Vec<VrtxMesh>,
+}
+
 #[derive(Debug, Clone)]
 pub struct VrtxFileState {
     pub version: u32,
@@ -189,9 +220,24 @@ pub struct VrtxFileState {
     pub players: VrtxPlayers,
     pub camera_transform: Transform,
     pub bricks: Vec<VrtxBrick>,
+    pub tools: Vec<VrtxTool>,
     pub scripts: Vec<VrtxScript>,
     pub images: Vec<VrtxImage>,
     pub meshes: Vec<VrtxMesh>,
     pub textures: Vec<VrtxTexture>,
     pub sounds: Vec<VrtxSound>,
+}
+
+pub(crate) mod transform_serde {
+    use bevy::prelude::*;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(transform: &Transform, serializer: S) -> Result<S::Ok, S::Error> {
+        (transform.translation, transform.rotation, transform.scale).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Transform, D::Error> {
+        let (translation, rotation, scale) = Deserialize::deserialize(deserializer)?;
+        Ok(Transform { translation, rotation, scale })
+    }
 }

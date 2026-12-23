@@ -9,15 +9,17 @@ use crate::common::game::bricks::components::Brick;
 use crate::studio::tools::Selection;
 use crate::studio::ui::CopiedEntityBuffer;
 use crate::studio::ui::HierarchyDraggedEntity;
+use crate::studio::ui::assets::StudioTextures;
 use crate::studio::ui::panels::context_menu::draw_entity_context_menu;
 use crate::studio::ui::resources::ActiveScriptEditor;
+use crate::studio::ui::tool_objects::ToolScene;
 use crate::studio::ui::visuals as theme;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use std::collections::HashSet;
 
-pub(crate) fn render_flat_row(
+pub(super) fn render_flat_row(
     ui: &mut egui::Ui,
     row: FlatRow,
     cache: &mut ExplorerRowCache,
@@ -83,17 +85,12 @@ pub(crate) fn render_flat_row(
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
     sound_assets: &Query<&crate::common::game::assets::components::Sound>,
     spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
-    brick_tex: egui::TextureId,
-    script_tex: egui::TextureId,
-    localscript_tex: egui::TextureId,
-    modulescript_tex: egui::TextureId,
-    image_tex: egui::TextureId,
-    mesh_tex: egui::TextureId,
-    texture_tex: egui::TextureId,
-    sound_tex: egui::TextureId,
+    icons: &StudioTextures,
     count: &mut crate::common::game::bricks::data::BrickSpawnerCount,
     studs_enabled: bool,
     is_logged_in: bool,
+    scene: &ToolScene,
+    edits: &mut MessageWriter<crate::studio::tools::StudioEditAction>,
 ) -> bool {
     let Ok((_, name, _, _, _, s_opt, l_opt, _m_opt, _, _, _, _)) = explorer_query.get(row.entity)
     else {
@@ -104,14 +101,14 @@ pub(crate) fn render_flat_row(
     let is_selected = selection.entities.contains(&row.entity);
 
     let icon_tex = match row.icon {
-        RowIcon::Script => script_tex,
-        RowIcon::LocalScript => localscript_tex,
-        RowIcon::ModuleScript => modulescript_tex,
-        RowIcon::Brick => brick_tex,
-        RowIcon::Image => image_tex,
-        RowIcon::Texture => texture_tex,
-        RowIcon::Mesh => mesh_tex,
-        RowIcon::Sound => sound_tex,
+        RowIcon::Script => icons.script_tex,
+        RowIcon::LocalScript => icons.localscript_tex,
+        RowIcon::ModuleScript => icons.modulescript_tex,
+        RowIcon::Brick | RowIcon::Tool => icons.brick_tex,
+        RowIcon::Image => icons.image_tex,
+        RowIcon::Texture => icons.texture_tex,
+        RowIcon::Mesh => icons.mesh_tex,
+        RowIcon::Sound => icons.sound_tex,
     };
 
     let is_script_disabled = if let Some(ref s) = s_opt {
@@ -222,7 +219,7 @@ pub(crate) fn render_flat_row(
                 selection.entity = Some(row.entity);
             }
         } else if shift_held {
-            let pool = get_flat_ordered_entities(explorer_query);
+            let pool = get_flat_ordered_entities(explorer_query, scene);
             perform_range_selection(row.entity, &pool, selection);
         } else {
             selection.entity = Some(row.entity);
@@ -280,6 +277,9 @@ pub(crate) fn render_flat_row(
             count,
             studs_enabled,
             is_logged_in,
+            icons,
+            scene,
+            edits,
         );
     });
 
@@ -296,11 +296,21 @@ pub(crate) fn render_flat_row(
     }
 
     if let Some(dragged) = dragged_entity.entity {
-        if dragged != row.entity && !is_descendant(row.entity, dragged, explorer_query) {
-            if response.hovered() {
+        let accepts_drop = if scene.is_tool(row.entity) {
+            explorer_query
+                .get(dragged)
+                .is_ok_and(|row| row.4.is_some() || row.10.is_some())
+        } else {
+            !scene.is_tool(dragged)
+        };
+        if accepts_drop
+            && dragged != row.entity
+            && !is_descendant(row.entity, dragged, explorer_query)
+        {
+            if response.contains_pointer() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            if ui.input(|i| i.pointer.any_released()) && response.hovered() {
+            if ui.input(|i| i.pointer.any_released()) && response.contains_pointer() {
                 let old_parent = explorer_query.get(dragged).ok().and_then(
                     |(_, _, child_of_opt, _, _, _, _, _, _, _, _, _)| {
                         child_of_opt.map(|co| co.parent())
@@ -312,27 +322,31 @@ pub(crate) fn render_flat_row(
                 ) =
                     (entities_query.get(row.entity), entities_query.get(dragged))
                 {
-                    let parent_rotation = parent_global.rotation();
-                    let parent_translation = parent_global.translation();
+                    if scene.is_tool(row.entity) {
+                        (*old_t, child_global.reparented_to(parent_global))
+                    } else {
+                        let parent_rotation = parent_global.rotation();
+                        let parent_translation = parent_global.translation();
 
-                    let child_scale = child_global.scale();
-                    let child_rotation = child_global.rotation();
-                    let child_translation = child_global.translation();
+                        let child_scale = child_global.scale();
+                        let child_rotation = child_global.rotation();
+                        let child_translation = child_global.translation();
 
-                    let local_scale = child_scale;
-                    let local_rotation = parent_rotation.inverse() * child_rotation;
-                    let local_translation = parent_rotation
-                        .inverse()
-                        .mul_vec3(child_translation - parent_translation);
+                        let local_scale = child_scale;
+                        let local_rotation = parent_rotation.inverse() * child_rotation;
+                        let local_translation = parent_rotation
+                            .inverse()
+                            .mul_vec3(child_translation - parent_translation);
 
-                    (
-                        *old_t,
-                        Transform {
-                            translation: local_translation,
-                            rotation: local_rotation,
-                            scale: local_scale,
-                        },
-                    )
+                        (
+                            *old_t,
+                            Transform {
+                                translation: local_translation,
+                                rotation: local_rotation,
+                                scale: local_scale,
+                            },
+                        )
+                    }
                 } else {
                     (Transform::IDENTITY, Transform::IDENTITY)
                 };
@@ -359,7 +373,7 @@ pub(crate) fn render_flat_row(
         }
     }
 
-    response.hovered()
+    response.contains_pointer()
 }
 
 pub(crate) fn draw_player_node(

@@ -64,6 +64,11 @@ pub(crate) fn build_mesh_material(
         ),
         perceptual_roughness: 0.7,
         double_sided: loaded.double_sided,
+        cull_mode: if loaded.double_sided {
+            None
+        } else {
+            Some(bevy::render::render_resource::Face::Back)
+        },
         ..default()
     };
     if let Some(texture_bytes) = &loaded.texture_bytes {

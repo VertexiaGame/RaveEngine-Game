@@ -355,7 +355,7 @@ pub(crate) fn update_image_visuals(
             if parent_shape.is_some_and(|parent_shape| parent_shape.shape != BrickShape::Block) {
                 Visibility::Hidden
             } else {
-                Visibility::Visible
+                Visibility::Inherited
             };
         if let Some(visibility) = visibility.as_deref_mut()
             && *visibility != want_visibility

@@ -55,7 +55,7 @@ impl Plugin for ServerPlugin {
             Startup,
             (
                 setup_server,
-                map::load_map,
+                map::load_map.after(setup_server),
                 gameserver::ensure_gameserver_reporter,
                 gameserver::fetch_server_capacity,
             ),
@@ -81,9 +81,15 @@ impl Plugin for ServerPlugin {
                 player::handle_sound_requests
                     .after(player::life::handle_reset_character)
                     .after(crate::scripting::plugin::trigger_run_service_events),
-                player::tools::handle_tool_toggles
-                    .after(player::life::handle_reset_character)
-                    .after(crate::scripting::plugin::trigger_run_service_events),
+                player::tools::prepare_backpacks
+                    .after(crate::scripting::plugin::player_life::prepare_characters)
+                    .before(crate::scripting::plugin::discover_and_run_server_scripts),
+                (
+                    player::tools::collect_world_tools,
+                    player::tools::handle_tool_toggles,
+                    player::tools::sync_tool_inventories,
+                    player::tools::handle_tool_activation,
+                ).chain().after(crate::scripting::plugin::trigger_run_service_events),
                 avatar::handle_requests,
                 crate::common::game::assets::sounds::advance_sound_positions,
                 crate::common::game::assets::sounds::reset_sound_positions_on_change,
@@ -145,6 +151,8 @@ fn setup_server(mut commands: Commands, settings: Res<ServerSettings>) {
     commands.insert_resource(crate::scripting::vm::server_vm::ServerScriptVM::new());
 
     commands.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
+    crate::common::game::tools::StarterPack::spawn(&mut commands)
+        .insert((Replicate::default(), DisableReplicateHierarchy));
 
     commands.spawn((
         Name::new("Players"),

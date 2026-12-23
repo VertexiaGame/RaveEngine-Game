@@ -168,6 +168,7 @@ pub fn setup_ui_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 pub(super) struct StudioTextures {
     pub thumb_empty_tex: TextureId,
     pub thumb_baseplate_tex: TextureId,

@@ -1,5 +1,6 @@
 use super::sync::selection_bounds;
 use crate::common::game::bricks::components::Brick;
+use crate::common::game::tools::Tool;
 use crate::studio::tools::Selection;
 use bevy::prelude::*;
 fn draw_outline_recursive(
@@ -78,6 +79,7 @@ pub fn draw_selection_outline(
         ),
         With<Brick>,
     >,
+    tools: Query<&Children, With<Tool>>,
     sounds: Query<
         (&GlobalTransform, &crate::common::game::assets::components::Sound),
         (
@@ -103,7 +105,13 @@ pub fn draw_selection_outline(
         return;
     }
     for &selected_entity in &selection.entities {
-        draw_outline_recursive(selected_entity, &bricks, &mut gizmos);
+        if let Ok(children) = tools.get(selected_entity) {
+            for child in children.iter() {
+                draw_outline_recursive(child, &bricks, &mut gizmos);
+            }
+        } else {
+            draw_outline_recursive(selected_entity, &bricks, &mut gizmos);
+        }
         if let Ok((sound_global, sound)) = sounds.get(selected_entity) {
             if !sound.spatial {
                 continue;

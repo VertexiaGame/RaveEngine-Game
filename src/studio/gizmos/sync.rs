@@ -1,6 +1,8 @@
 use super::assets::{configuration_changed, ensure_gizmo_assets};
-use super::components::{GizmoAssets, GizmoConfiguration, ToolGizmo};
+use super::components::{GizmoAssets, GizmoConfiguration, ToolBounds, ToolGizmo};
+use crate::common::game::assets::components::{Image, Mesh as MeshAsset, Sound};
 use crate::common::game::bricks::components::{Brick, BrickShapeComponent};
+use crate::common::game::tools::Tool;
 use crate::studio::tools::{DragState, HoverState, Selection, ToolState};
 use bevy::camera::primitives::Aabb;
 use bevy::picking::mesh_picking::ray_cast::SimplifiedMesh;
@@ -12,17 +14,31 @@ pub(crate) fn update_gizmos(
     physics_state: Res<crate::common::game::physics::PhysicsSimulationState>,
     playtest: Option<Res<crate::client::PlaytestState>>,
     gizmos: Query<Entity, With<ToolGizmo>>,
-    image_children: Query<Option<&ChildOf>, With<crate::common::game::assets::components::Image>>,
+    image_children: Query<Option<&ChildOf>, With<Image>>,
     bricks: Query<(), With<Brick>>,
-    sounds: Query<&crate::common::game::assets::components::Sound>,
+    targets: Query<
+        (),
+        (With<Transform>, Or<(With<Brick>, With<Tool>, With<Image>, With<MeshAsset>, With<Sound>)>),
+    >,
+    tools: Query<(), With<Tool>>,
+    parents: Query<&ChildOf>,
+    sounds: Query<&Sound>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut gizmo_assets: Local<Option<GizmoAssets>>,
     mut previous_configuration: Local<Option<GizmoConfiguration>>,
 ) {
     let playtesting_active = playtest.map_or(false, |p| p.active);
+    let selected_entity = selection
+        .entity
+        .filter(|&entity| targets.contains(entity))
+        .map(|entity| {
+            parents.iter_ancestors(entity)
+                .find(|parent| tools.contains(*parent) && selection.entities.contains(parent))
+                .unwrap_or(entity)
+        });
     let configuration = GizmoConfiguration {
-        selected_entity: selection.entity,
+        selected_entity,
         tool: *tool_state.get(),
         physics_state: *physics_state,
         playtesting: playtesting_active,
@@ -42,7 +58,7 @@ pub(crate) fn update_gizmos(
     if *physics_state == crate::common::game::physics::PhysicsSimulationState::Running {
         return;
     }
-    let Some(selected_entity) = selection.entity else {
+    let Some(selected_entity) = selected_entity else {
         return;
     };
     let tool = *tool_state.get();
@@ -83,6 +99,7 @@ pub(crate) fn update_gizmos(
                         axis,
                         tool,
                         target: selected_entity,
+                        tool_bounds: None,
                     },
                     Pickable::default(),
                     bevy::camera::visibility::RenderLayers::layer(1),
@@ -99,6 +116,7 @@ pub(crate) fn update_gizmos(
                         axis,
                         tool,
                         target: selected_entity,
+                        tool_bounds: None,
                     },
                     Pickable::default(),
                     bevy::camera::visibility::RenderLayers::layer(1),
@@ -121,6 +139,7 @@ pub(crate) fn update_gizmos(
                         axis,
                         tool,
                         target: selected_entity,
+                        tool_bounds: None,
                     },
                     Pickable::default(),
                     bevy::camera::visibility::RenderLayers::layer(1),
@@ -131,7 +150,7 @@ pub(crate) fn update_gizmos(
     }
 }
 pub fn sync_gizmos(
-    mut gizmos: Query<(Entity, &mut Transform, &mut GlobalTransform, &ToolGizmo)>,
+    mut gizmos: Query<(Entity, &mut Transform, &mut GlobalTransform, &mut ToolGizmo)>,
     bricks: Query<
         (
             &GlobalTransform,
@@ -139,6 +158,8 @@ pub fn sync_gizmos(
         ),
         (With<Brick>, Without<ToolGizmo>),
     >,
+    tools: Query<&GlobalTransform, (With<crate::common::game::tools::Tool>, Without<ToolGizmo>)>,
+    children: Query<&Children>,
     images: Query<
         (&GlobalTransform, Option<&ChildOf>),
         (
@@ -179,7 +200,8 @@ pub fn sync_gizmos(
     let group_bounds = (selection.entities.len() > 1)
         .then(|| selection_bounds(&selection.entities, &bricks))
         .flatten();
-    for (entity, mut transform, mut global, gizmo) in &mut gizmos {
+    let mut last_tool = None;
+    for (entity, mut transform, mut global, mut gizmo) in &mut gizmos {
         let (center, face_offset, rotation) = if let Ok((brick_global, shape)) = bricks.get(gizmo.target) {
             let rotation = brick_global.rotation();
             let world_axis = rotation * gizmo.axis;
@@ -197,6 +219,26 @@ pub fn sync_gizmos(
                     projected_radius(brick_global, brick_half_extents(shape), world_axis)),
             };
             (center, face_offset, rotation)
+        } else if let Ok(tool) = tools.get(gizmo.target) {
+            let bounds = match last_tool {
+                Some((target, bounds)) if target == gizmo.target => bounds,
+                _ => {
+                    let bounds = tool_bounds(tool, children.iter_descendants(gizmo.target).filter_map(|part| {
+                        if let Ok((global, shape)) = bricks.get(part) {
+                            return Some((global, Vec3::ZERO, brick_half_extents(shape)));
+                        }
+                        let (global, bounds) = meshes.get(part).ok()?;
+                        let bounds = bounds?;
+                        Some((global, Vec3::from(bounds.center), Vec3::from(bounds.half_extents)))
+                    }));
+                    last_tool = Some((gizmo.target, bounds));
+                    bounds
+                }
+            };
+            if gizmo.tool_bounds != Some(bounds) {
+                gizmo.tool_bounds = Some(bounds);
+            }
+            (bounds.center, gizmo.axis.abs().dot(bounds.half_extents), tool.rotation())
         } else if let Ok((image_global, image_child_of)) = images.get(gizmo.target) {
             if image_child_of.is_some_and(|co| bricks.contains(co.parent())) {
                 continue;
@@ -246,7 +288,7 @@ pub fn sync_gizmos(
         };
         place_gizmo(
             &mut transform,
-            gizmo,
+            &gizmo,
             center,
             face_offset,
             rotation,
@@ -256,6 +298,37 @@ pub fn sync_gizmos(
             &drag_state,
         );
         global.set_if_neq(GlobalTransform::from(*transform));
+    }
+}
+
+fn tool_bounds<'a>(
+    tool: &GlobalTransform,
+    geometry: impl Iterator<Item = (&'a GlobalTransform, Vec3, Vec3)>,
+) -> ToolBounds {
+    let rotation = tool.rotation();
+    let origin = tool.translation();
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for (global, center, half) in geometry {
+        let center = rotation.inverse() * (global.transform_point(center) - origin);
+        let radius = Vec3::new(
+            projected_radius(global, half, rotation * Vec3::X),
+            projected_radius(global, half, rotation * Vec3::Y),
+            projected_radius(global, half, rotation * Vec3::Z),
+        );
+        min = min.min(center - radius);
+        max = max.max(center + radius);
+    }
+    if min.is_finite() && max.is_finite() {
+        ToolBounds {
+            center: origin + rotation * ((min + max) * 0.5),
+            half_extents: (max - min) * 0.5,
+        }
+    } else {
+        ToolBounds {
+            center: origin,
+            half_extents: Vec3::splat(0.3),
+        }
     }
 }
 fn place_gizmo(
@@ -332,6 +405,44 @@ pub(crate) fn selection_bounds<F: bevy::ecs::query::QueryFilter>(
 
 #[cfg(test)]
 #[test]
+fn selecting_a_tool_script_clears_the_gizmos() {
+    use crate::common::game::bricks::data::{BrickData, spawn_from_data};
+    use crate::common::game::physics::PhysicsSimulationState;
+    use crate::scripting::ecs::ServerScript;
+
+    let mut app = App::new();
+    app.init_resource::<Selection>()
+        .insert_resource(State::new(ToolState::Move))
+        .init_resource::<PhysicsSimulationState>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update, update_gizmos);
+    let world = app.world_mut();
+    let tool = world.spawn(Tool::default()).id();
+    let script = spawn_from_data(
+        &mut world.commands(),
+        &BrickData::tool_script(&Name::new("Script"), &ServerScript::default(), Some(tool)),
+    );
+    world.flush();
+    assert_eq!(world.get::<ChildOf>(script).unwrap().parent(), tool);
+    assert!(world.get::<Transform>(script).is_none());
+    assert!(world.get::<Pickable>(script).is_none());
+
+    world.resource_mut::<Selection>().replace_entities(vec![tool]);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&ToolGizmo>().iter(world).count(), 6);
+
+    world.entity_mut(script).insert(Transform::IDENTITY);
+    let mut selection = world.resource_mut::<Selection>();
+    selection.replace_entities(vec![script, tool]);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&ToolGizmo>().iter(world).count(), 0);
+}
+
+#[cfg(test)]
+#[test]
 fn size_handles_follow_the_local_axes_of_a_rotated_cylinder() {
     use crate::common::game::bricks::components::BrickShape;
 
@@ -352,7 +463,7 @@ fn size_handles_follow_the_local_axes_of_a_rotated_cylinder() {
     )).id();
     world.resource_mut::<Selection>().replace_entities(vec![target]);
     let handles = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z]
-        .map(|axis| world.spawn((ToolGizmo { axis, tool: ToolState::Size, target }, Transform::IDENTITY)).id());
+        .map(|axis| world.spawn((ToolGizmo { axis, tool: ToolState::Size, target, tool_bounds: None }, Transform::IDENTITY)).id());
     app.update();
 
     let gap = 0.6 * (center.length() / 17.32);
@@ -363,4 +474,52 @@ fn size_handles_follow_the_local_axes_of_a_rotated_cylinder() {
         let expected = center + rotation * axis * (half + gap);
         assert!(world.get::<GlobalTransform>(entity).unwrap().translation().abs_diff_eq(expected, 1e-4));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tool_and_handle_gizmos_follow_an_offset_handle() {
+    use crate::common::game::tools::Tool;
+    use bevy::transform::TransformPlugin;
+
+    let mut app = App::new();
+    app.add_plugins(TransformPlugin)
+        .init_resource::<Selection>()
+        .init_resource::<HoverState>()
+        .init_resource::<DragState>()
+        .add_systems(
+            PostUpdate,
+            sync_gizmos.after(bevy::transform::TransformSystems::Propagate),
+        );
+    let world = app.world_mut();
+    let root = world.spawn((Tool::default(), Transform::from_xyz(0.0, 0.14, 0.0))).id();
+    let handle = world.spawn((Brick, Transform::from_xyz(1.4, 0.0, 0.0), ChildOf(root))).id();
+    world.resource_mut::<Selection>().replace_entities(vec![root]);
+    let arrow = world.spawn((ToolGizmo {
+        axis: Vec3::X,
+        tool: ToolState::Move,
+        target: root,
+        tool_bounds: None,
+    }, Transform::IDENTITY)).id();
+    let ring = world.spawn((ToolGizmo {
+        axis: Vec3::Y,
+        tool: ToolState::Rotate,
+        target: root,
+        tool_bounds: None,
+    }, Transform::IDENTITY)).id();
+    app.update();
+    let center = Vec3::new(1.4, 0.14, 0.0);
+    let expected_arrow = center + Vec3::X * (brick_half_extents(None).x + 0.6 * center.length() / 17.32);
+    assert!(app.world().get::<GlobalTransform>(arrow).unwrap().translation().abs_diff_eq(expected_arrow, 1e-5));
+    assert_eq!(app.world().get::<GlobalTransform>(ring).unwrap().translation(), center);
+
+    let world = app.world_mut();
+    world.resource_mut::<Selection>().replace_entities(vec![handle]);
+    let mut ring_gizmo = world.get_mut::<ToolGizmo>(ring).unwrap();
+    ring_gizmo.target = handle;
+    ring_gizmo.tool_bounds = None;
+    world.get_mut::<Transform>(handle).unwrap().translation = Vec3::Z;
+    app.update();
+    assert_eq!(app.world().get::<GlobalTransform>(ring).unwrap().translation(), Vec3::new(0.0, 0.14, 1.0));
+    assert_eq!(app.world().get::<Transform>(root).unwrap().translation, Vec3::new(0.0, 0.14, 0.0));
 }

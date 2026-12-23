@@ -205,6 +205,7 @@ impl AccessoryAssets {
             base_color_texture: self.texture.clone(),
             perceptual_roughness: 0.7,
             double_sided: true,
+            cull_mode: None,
             alpha_mode: self.alpha_mode,
             ..default()
         }

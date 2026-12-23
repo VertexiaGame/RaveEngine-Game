@@ -795,6 +795,7 @@ pub(crate) fn parse_godot_vrtx(decompressed: &[u8]) -> std::io::Result<VrtxFileS
             lighting: VrtxLighting::default(),
             players: VrtxPlayers::default(),
             camera_transform,
+            tools: Vec::new(),
             bricks,
             scripts: Vec::new(),
             images: Vec::new(),

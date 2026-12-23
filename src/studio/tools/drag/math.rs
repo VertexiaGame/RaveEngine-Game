@@ -1,6 +1,14 @@
 use bevy::prelude::*;
 use crate::common::game::bricks::components::Brick;
 use crate::studio::tools::state::*;
+
+pub(crate) type DragParents<'w, 's> = Query<'w, 's, (
+    &'static GlobalTransform,
+    Option<&'static ChildOf>,
+    Has<crate::common::game::tools::Tool>,
+    Has<Brick>,
+)>;
+
 pub(crate) fn world_to_local(
     world_translation: Vec3,
     world_rotation: Quat,
@@ -10,11 +18,11 @@ pub(crate) fn world_to_local(
     if let Some(parent) = parent_transform {
         let parent_rotation = parent.rotation;
         let parent_translation = parent.translation;
-        let local_scale = world_scale;
+        let local_scale = world_scale / parent.scale;
         let local_rotation = parent_rotation.inverse() * world_rotation;
         let local_translation = parent_rotation
             .inverse()
-            .mul_vec3(world_translation - parent_translation);
+            .mul_vec3(world_translation - parent_translation) / parent.scale;
         (local_translation, local_rotation, local_scale)
     } else {
         (world_translation, world_rotation, world_scale)
@@ -35,12 +43,13 @@ pub(crate) fn capture_drag_starts(
         ),
         Or<(
             With<Brick>,
+            With<crate::common::game::tools::Tool>,
             With<crate::common::game::assets::components::Image>,
             With<crate::common::game::assets::components::Mesh>,
             With<crate::common::game::assets::components::Sound>,
         )>,
     >,
-    parent_global_query: &Query<&GlobalTransform>,
+    parent_global_query: &DragParents,
 ) -> Vec<DragStartData> {
     let mut entities: Vec<Entity> = selection.entities.clone();
     if !entities.contains(&gizmo_target) {
@@ -53,6 +62,16 @@ pub(crate) fn capture_drag_starts(
         else {
             continue;
         };
+        let parent = child_of_opt.map(ChildOf::parent);
+        let ancestors = || std::iter::successors(parent, |entity| {
+            parent_global_query.get(*entity).ok()?.1.map(ChildOf::parent)
+        });
+        if selection.entities.len() > 1 && ancestors().any(|ancestor| {
+            selection.entities.contains(&ancestor)
+                && parent_global_query.get(ancestor).is_ok_and(|(_, _, tool, _)| tool)
+        }) {
+            continue;
+        }
         if image_opt.is_some()
             && child_of_opt.is_some_and(|parent| {
                 bricks.get(parent.parent()).is_ok_and(|(_, _, _, shape, ..)| shape.is_some())
@@ -60,12 +79,18 @@ pub(crate) fn capture_drag_starts(
         {
             continue;
         }
-        let parent_global = child_of_opt
-            .and_then(|co| parent_global_query.get(co.parent()).ok())
-            .map(|p| Transform {
-                translation: p.translation(),
-                rotation: p.rotation(),
-                scale: p.scale(),
+        let parent_global = parent
+            .and_then(|parent| parent_global_query.get(parent).ok())
+            .map(|(pose, ..)| {
+                let mut transform = pose.compute_transform();
+                if ancestors().last().is_some_and(|root| {
+                    parent_global_query.get(root).is_ok_and(|(_, parent, _, brick)| {
+                        parent.is_none() && brick
+                    })
+                }) {
+                    transform.scale = Vec3::ONE;
+                }
+                transform
             });
         let base_extents = if sound_opt.is_some() {
             Vec3::splat(0.5 * crate::studio::sound_icons::SOUND_ICON_SCALE)
@@ -193,6 +218,69 @@ pub(crate) fn compute_resize(
     );
     (local_translation, local_scale)
 }
+pub(crate) fn rotate_tool(
+    transform: &mut Transform,
+    start: &DragStartData,
+    bounds: crate::studio::gizmos::ToolBounds,
+    rotation: Quat,
+) {
+    let pivot = world_to_local(bounds.center, start.world_rotation, start.world_scale, start.parent_global.as_ref()).0;
+    let offset = start.local_transform.rotation.inverse() * (start.local_transform.translation - pivot);
+    transform.rotate_local(rotation);
+    transform.translation = pivot + transform.rotation * offset;
+}
+
+pub(crate) fn resize_tool(
+    start: &DragStartData,
+    bounds: crate::studio::gizmos::ToolBounds,
+    axis: Vec3,
+    displacement: f32,
+    mirror: bool,
+) -> (Vec3, Vec3) {
+    let parent = start.parent_global.as_ref();
+    let (new_center, scale) = compute_resize(
+        axis,
+        displacement,
+        start.world_scale,
+        bounds.center,
+        start.world_rotation,
+        parent,
+        mirror,
+        bounds.half_extents / start.world_scale.abs().max(Vec3::splat(f32::EPSILON)),
+    );
+    let center = world_to_local(bounds.center, start.world_rotation, start.world_scale, parent).0;
+    let local = start.local_transform;
+    let offset = local.rotation.inverse() * (local.translation - center);
+    (new_center + local.rotation * (offset * (scale / local.scale)), scale)
+}
+
+#[cfg(test)]
+#[test]
+fn tool_rotation_and_resize_use_the_visible_geometry_as_the_pivot() {
+    use crate::studio::gizmos::ToolBounds;
+
+    let start = DragStartData {
+        entity: Entity::PLACEHOLDER,
+        local_transform: Transform::IDENTITY,
+        world_translation: Vec3::ZERO,
+        world_rotation: Quat::IDENTITY,
+        world_scale: Vec3::ONE,
+        world_half_extents: Vec3::ZERO,
+        base_extents: Vec3::ZERO,
+        parent_global: None,
+        sound_volume: None,
+    };
+    let bounds = ToolBounds { center: Vec3::X * 2.0, half_extents: Vec3::splat(0.5) };
+    let mut rotated = Transform::IDENTITY;
+    rotate_tool(&mut rotated, &start, bounds, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    assert!(rotated.transform_point(bounds.center).abs_diff_eq(bounds.center, 1e-5));
+
+    let (translation, scale) = resize_tool(&start, bounds, Vec3::X, 1.0, false);
+    let resized = Transform::from_translation(translation).with_scale(scale);
+    assert_eq!(resized.transform_point(Vec3::X * 1.5), Vec3::X * 1.5);
+    assert_eq!(resized.transform_point(Vec3::X * 2.5), Vec3::X * 3.5);
+}
+
 pub(crate) fn compute_sound_range_resize(
     snapped_displacement: f32,
     start_scale: Vec3,

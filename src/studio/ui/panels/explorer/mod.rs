@@ -5,6 +5,7 @@ use crate::common::game::bricks::components::Brick;
 use crate::studio::tools::Selection;
 use crate::studio::ui::CopiedEntityBuffer;
 use crate::studio::ui::HierarchyDraggedEntity;
+use crate::studio::ui::assets::StudioTextures;
 use crate::studio::ui::resources::ActiveScriptEditor;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
@@ -18,7 +19,7 @@ use rows::explorerlabel;
 use rows::render_flat_row;
 use std::collections::HashSet;
 
-pub fn draw_explorer(
+pub(in crate::studio::ui) fn draw_explorer(
     ui: &mut egui::Ui,
     commands: &mut Commands,
     selection: &mut ResMut<Selection>,
@@ -39,6 +40,7 @@ pub fn draw_explorer(
         ),
         Without<Camera3d>,
     >,
+    tool_scene: &crate::studio::ui::tool_objects::ToolScene,
     entities_query: &Query<
         (
             Entity,
@@ -74,17 +76,7 @@ pub fn draw_explorer(
     dragged_entity: &mut ResMut<HierarchyDraggedEntity>,
     history: &mut ResMut<crate::studio::tools::UndoRedoHistory>,
     active_editor: &mut ResMut<ActiveScriptEditor>,
-    workspace_tex: egui::TextureId,
-    brick_tex: egui::TextureId,
-    players_tex: egui::TextureId,
-    lighting_tex: egui::TextureId,
-    script_tex: egui::TextureId,
-    localscript_tex: egui::TextureId,
-    modulescript_tex: egui::TextureId,
-    image_tex: egui::TextureId,
-    mesh_tex: egui::TextureId,
-    texture_tex: egui::TextureId,
-    sound_tex: egui::TextureId,
+    icons: &StudioTextures,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_colors: &Query<&mut crate::common::game::bricks::components::BrickColor>,
     brick_materials: &Query<&crate::common::game::bricks::components::BrickMaterial>,
@@ -97,6 +89,7 @@ pub fn draw_explorer(
     count: &mut crate::common::game::bricks::data::BrickSpawnerCount,
     studs_enabled: bool,
     is_logged_in: bool,
+    edits: &mut MessageWriter<crate::studio::tools::StudioEditAction>,
 ) {
     if explorer_cache.dirty {
         let mut players: Vec<_> = explorer_query
@@ -114,7 +107,13 @@ pub fn draw_explorer(
     }
 
     let update_rows = |explorer_cache: &mut ExplorerRowCache, expanded: &HashSet<Entity>| {
-        build_explorer_rows(&mut explorer_cache.rows, expanded, explorer_query, ui.ctx());
+        explorer_cache.workspace_end = build_explorer_rows(
+            &mut explorer_cache.rows,
+            expanded,
+            explorer_query,
+            ui.ctx(),
+            tool_scene,
+        );
         explorer_cache.dirty = false;
         explorer_cache.animating = explorer_cache.rows.iter().any(|r| {
             (r.expand_t > 0.02 && r.expand_t < 0.98) || (r.alpha > 0.02 && r.alpha < 0.98)
@@ -127,50 +126,10 @@ pub fn draw_explorer(
         update_rows(explorer_cache, expanded);
     }
 
-    let workspace_id = ui.make_persistent_id("workspace_collapsing_header");
-    let mut workspace_state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        workspace_id,
-        true,
-    );
-    if ui
-        .data_mut(|d| d.remove_temp::<bool>(workspace_id.with("should_toggle")))
-        .unwrap_or(false)
-    {
-        let open = workspace_state.is_open();
-        workspace_state.set_open(!open);
-        workspace_state.store(ui.ctx());
-    }
-
-    let players_id = ui.make_persistent_id("players_collapsing_header");
-    let mut players_state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        players_id,
-        true,
-    );
-    if ui
-        .data_mut(|d| d.remove_temp::<bool>(players_id.with("should_toggle")))
-        .unwrap_or(false)
-    {
-        let open = players_state.is_open();
-        players_state.set_open(!open);
-        players_state.store(ui.ctx());
-    }
-
-    let lighting_id = ui.make_persistent_id("lighting_collapsing_header");
-    let mut lighting_state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        lighting_id,
-        true,
-    );
-    if ui
-        .data_mut(|d| d.remove_temp::<bool>(lighting_id.with("should_toggle")))
-        .unwrap_or(false)
-    {
-        let open = lighting_state.is_open();
-        lighting_state.set_open(!open);
-        lighting_state.store(ui.ctx());
-    }
+    let mut workspace_state = service_state(ui, "workspace_collapsing_header");
+    let mut starter_pack_state = service_state(ui, "starter_pack_collapsing_header");
+    let players_state = service_state(ui, "players_collapsing_header");
+    let lighting_state = service_state(ui, "lighting_collapsing_header");
 
     if selection.is_changed() {
         if let Some(entity) = selection.entity {
@@ -194,7 +153,10 @@ pub fn draw_explorer(
             if parent == current {
                 break;
             }
-            if is_managed_entity(parent, explorer_query) && !expanded.contains(&parent) {
+            if is_managed_entity(parent, explorer_query, tool_scene)
+                && !tool_scene.is_starter_pack(parent)
+                && !expanded.contains(&parent)
+            {
                 expanded.insert(parent);
                 expanded_any = true;
             }
@@ -208,211 +170,285 @@ pub fn draw_explorer(
             .iter()
             .position(|row| row.entity == target)
         {
-            workspace_state.set_open(true);
-            workspace_state.store(ui.ctx());
+            let service =
+                if tool_scene.in_starter_pack(target) || tool_scene.is_starter_pack(target) {
+                    &mut starter_pack_state
+                } else {
+                    &mut workspace_state
+                };
+            service.set_open(true);
+            service.store(ui.ctx());
             scroll_to_row = Some(index);
             explorer_cache.last_scrolled_to = Some(target);
         }
     }
 
+    let workspace_end = explorer_cache.workspace_end;
+    let rows_len = explorer_cache.rows.len();
+    let workspace_id = workspace_state.id();
     let workspace_res = workspace_state.show_header(ui, |ui| {
-        let label_res = explorerlabel(
+        let response = service_label(
             ui,
+            workspace_id,
             selection.workspace_selected,
             "Workspace",
-            Some(workspace_tex),
-            false,
+            icons.workspace_tex,
         );
-        if label_res.clicked() {
-            selection.entity = None;
-            selection.entities.clear();
-            selection.workspace_selected = true;
-            selection.players_selected = false;
-            selection.lighting_selected = false;
+        response.context_menu(|ui| {
+            super::context_menu::insert_from_menu(
+                ui,
+                commands,
+                history,
+                selection,
+                super::context_menu::AddParent::Workspace,
+                None,
+                &GlobalTransform::IDENTITY,
+                crate::common::game::bricks::components::BrickShape::Block,
+                count,
+                studs_enabled,
+                is_logged_in,
+                icons,
+            );
+        });
+        if response.clicked() {
+            *selection.as_mut() = Selection {
+                workspace_selected: true,
+                ..Default::default()
+            };
         }
-        if label_res.double_clicked() {
-            ui.data_mut(|d| d.insert_temp(workspace_id.with("should_toggle"), true));
-        }
+        response.contains_pointer()
     });
+    let starter_pack = tool_scene.starter_pack();
+    let starter_pack_open = starter_pack_state.is_open();
 
     let players_section_height = 28.0 + explorer_cache.players.len() as f32 * EXPLORER_ROW_HEIGHT;
 
     let mut row_hovered = false;
-    let body_res = workspace_res.body(|ui| {
-        if !explorer_cache.rows.is_empty() {
-            let fixed_height = if players_state.is_open() {
+    let mut render_rows =
+        |ui: &mut egui::Ui,
+         range: std::ops::Range<usize>,
+         commands: &mut Commands,
+         selection: &mut ResMut<Selection>,
+         history: &mut ResMut<crate::studio::tools::UndoRedoHistory>,
+         count: &mut crate::common::game::bricks::data::BrickSpawnerCount| {
+            for i in range {
+                let row = explorer_cache.rows[i];
+                row_hovered |= render_flat_row(
+                    ui,
+                    row,
+                    explorer_cache,
+                    expanded,
+                    commands,
+                    selection,
+                    explorer_query,
+                    entities_query,
+                    copiedbuffer,
+                    dragged_entity,
+                    history,
+                    active_editor,
+                    studs_query,
+                    brick_colors,
+                    brick_materials,
+                    mesh_assets,
+                    texture_assets,
+                    sound_assets,
+                    spawn_locations,
+                    icons,
+                    count,
+                    studs_enabled,
+                    is_logged_in,
+                    tool_scene,
+                    edits,
+                );
+            }
+        };
+    let show_rows =
+        |ui: &mut egui::Ui,
+         id,
+         range: std::ops::Range<usize>,
+         height,
+         render: &mut dyn FnMut(&mut egui::Ui, std::ops::Range<usize>)| {
+            if range.is_empty() {
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(id)
+                .auto_shrink([false, true])
+                .max_height(height)
+                .show_rows(ui, EXPLORER_ROW_HEIGHT, range.len(), |ui, visible| {
+                    if let Some(scroll) = scroll_to_row.filter(|index| range.contains(index)) {
+                        let pitch = EXPLORER_ROW_HEIGHT + ui.spacing().item_spacing.y;
+                        let top = ui.max_rect().top()
+                            + (scroll as f32 - (range.start + visible.start) as f32) * pitch;
+                        ui.scroll_to_rect(
+                            egui::Rect::from_min_size(
+                                egui::pos2(ui.max_rect().left(), top),
+                                egui::vec2(1.0, EXPLORER_ROW_HEIGHT),
+                            ),
+                            None,
+                        );
+                    }
+                    render(ui, range.start + visible.start..range.start + visible.end);
+                });
+        };
+    let workspace_drop = workspace_res
+        .body(|ui| {
+            let players_height = if players_state.is_open() {
                 players_section_height
             } else {
                 28.0
-            } + 28.0
-                + 12.0;
-            let rows_height = (ui.available_height() - fixed_height).max(0.0);
-            if rows_height > EXPLORER_ROW_HEIGHT {
-                egui::ScrollArea::vertical()
-                    .id_salt("explorer_workspace_rows")
-                    .auto_shrink([false, true])
-                    .max_height(rows_height)
-                    .show_rows(
-                        ui,
-                        EXPLORER_ROW_HEIGHT,
-                        explorer_cache.rows.len(),
-                        |ui, row_range| {
-                            if let Some(scroll_row) = scroll_to_row {
-                                let row_pitch = EXPLORER_ROW_HEIGHT + ui.spacing().item_spacing.y;
-                                let row_top = ui.max_rect().top()
-                                    + (scroll_row as f32 - row_range.start as f32) * row_pitch;
-                                ui.scroll_to_rect(
-                                    egui::Rect::from_min_size(
-                                        egui::pos2(ui.max_rect().left(), row_top),
-                                        egui::vec2(1.0, EXPLORER_ROW_HEIGHT),
-                                    ),
-                                    None,
-                                );
-                            }
-                            for i in row_range {
-                                let row = explorer_cache.rows[i];
-                                row_hovered |= render_flat_row(
-                                    ui,
-                                    row,
-                                    explorer_cache,
-                                    expanded,
-                                    commands,
-                                    selection,
-                                    explorer_query,
-                                    entities_query,
-                                    copiedbuffer,
-                                    dragged_entity,
-                                    history,
-                                    active_editor,
-                                    studs_query,
-                                    brick_colors,
-                                    brick_materials,
-                                    mesh_assets,
-                                    texture_assets,
-                                    sound_assets,
-                                    spawn_locations,
-                                    brick_tex,
-                                    script_tex,
-                                    localscript_tex,
-                                    modulescript_tex,
-                                    image_tex,
-                                    mesh_tex,
-                                    texture_tex,
-                                    sound_tex,
-                                    count,
-                                    studs_enabled,
-                                    is_logged_in,
-                                );
-                            }
-                        },
-                    );
+            };
+            let pack_rows = if starter_pack_open {
+                (rows_len - workspace_end).min(4) + 1
             } else {
-                for i in 0..explorer_cache.rows.len() {
-                    if ui.next_widget_position().y >= ui.clip_rect().bottom() {
-                        let spacing = ui.spacing().item_spacing.y;
-                        let rows = (explorer_cache.rows.len() - i) as f32;
-                        let height = rows * EXPLORER_ROW_HEIGHT + (rows - 1.0) * spacing;
-                        ui.allocate_space(egui::vec2(ui.available_width(), height));
-                        break;
-                    }
-                    let row = explorer_cache.rows[i];
-                    row_hovered |= render_flat_row(
-                        ui,
-                        row,
-                        explorer_cache,
-                        expanded,
-                        commands,
-                        selection,
-                        explorer_query,
-                        entities_query,
-                        copiedbuffer,
-                        dragged_entity,
-                        history,
-                        active_editor,
-                        studs_query,
-                        brick_colors,
-                        brick_materials,
-                        mesh_assets,
-                        texture_assets,
-                        sound_assets,
-                        spawn_locations,
-                        brick_tex,
-                        script_tex,
-                        localscript_tex,
-                        modulescript_tex,
-                        image_tex,
-                        mesh_tex,
-                        texture_tex,
-                        sound_tex,
-                        count,
-                        studs_enabled,
-                        is_logged_in,
-                    );
-                }
+                1
+            };
+            let pack_height =
+                pack_rows as f32 * (EXPLORER_ROW_HEIGHT + ui.spacing().item_spacing.y);
+            let height = (ui.available_height() - players_height - pack_height - 40.0)
+                .max(EXPLORER_ROW_HEIGHT);
+            show_rows(
+                ui,
+                "explorer_workspace_rows",
+                0..workspace_end,
+                height,
+                &mut |ui, range| render_rows(ui, range, commands, selection, history, count),
+            );
+        })
+        .1
+        .inner;
+    let mut starter_pack_hovered = false;
+    if let Some(pack) = starter_pack {
+        let id = starter_pack_state.id();
+        let header = starter_pack_state.show_header(ui, |ui| {
+            let response = service_label(
+                ui,
+                id,
+                selection.entities.contains(&pack),
+                "StarterPack",
+                icons.workspace_tex,
+            );
+            response.context_menu(|ui| {
+                super::context_menu::insert_from_menu(
+                    ui,
+                    commands,
+                    history,
+                    selection,
+                    super::context_menu::AddParent::StarterPack,
+                    Some(pack),
+                    &GlobalTransform::IDENTITY,
+                    crate::common::game::bricks::components::BrickShape::Block,
+                    count,
+                    studs_enabled,
+                    is_logged_in,
+                    icons,
+                );
+            });
+            if response.clicked() {
+                selection.replace_entities(vec![pack]);
             }
-        }
-    });
-
-    let header_res = body_res.0;
-
-    if dragged_entity.entity.is_some() && header_res.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            response.contains_pointer()
+        });
+        starter_pack_hovered = header
+            .body(|ui| {
+                show_rows(
+                    ui,
+                    "explorer_starter_pack_rows",
+                    workspace_end..rows_len,
+                    4.0 * (EXPLORER_ROW_HEIGHT + ui.spacing().item_spacing.y),
+                    &mut |ui, range| render_rows(ui, range, commands, selection, history, count),
+                );
+            })
+            .1
+            .inner;
     }
 
-    let players_res = players_state.show_header(ui, |ui| {
-        let label_res = explorerlabel(
-            ui,
-            selection.players_selected,
-            "Players",
-            Some(players_tex),
-            false,
-        );
-        if label_res.clicked() {
-            selection.entity = None;
-            selection.entities.clear();
-            selection.workspace_selected = false;
-            selection.players_selected = true;
-            selection.lighting_selected = false;
-        }
-        if label_res.double_clicked() {
-            ui.data_mut(|d| d.insert_temp(players_id.with("should_toggle"), true));
-        }
-    });
+    let players_id = players_state.id();
+    players_state
+        .show_header(ui, |ui| {
+            let response = service_label(
+                ui,
+                players_id,
+                selection.players_selected,
+                "Players",
+                icons.players_tex,
+            );
+            response.context_menu(|ui| {
+                super::context_menu::insert_from_menu(
+                    ui,
+                    commands,
+                    history,
+                    selection,
+                    super::context_menu::AddParent::OtherService,
+                    None,
+                    &GlobalTransform::IDENTITY,
+                    crate::common::game::bricks::components::BrickShape::Block,
+                    count,
+                    studs_enabled,
+                    is_logged_in,
+                    icons,
+                );
+            });
+            if response.clicked() {
+                *selection.as_mut() = Selection {
+                    players_selected: true,
+                    ..Default::default()
+                };
+            }
+        })
+        .body(|ui| {
+            for &child in &explorer_cache.players {
+                draw_player_node(ui, child, selection, explorer_query, icons.players_tex);
+            }
+        });
 
-    players_res.body(|ui| {
-        for &child in &explorer_cache.players {
-            draw_player_node(ui, child, selection, explorer_query, players_tex);
-        }
-    });
-
-    let lighting_res = lighting_state.show_header(ui, |ui| {
-        let label_res = explorerlabel(
-            ui,
-            selection.lighting_selected,
-            "Lighting",
-            Some(lighting_tex),
-            false,
-        );
-        if label_res.clicked() {
-            selection.entity = None;
-            selection.entities.clear();
-            selection.workspace_selected = false;
-            selection.players_selected = false;
-            selection.lighting_selected = true;
-        }
-        if label_res.double_clicked() {
-            ui.data_mut(|d| d.insert_temp(lighting_id.with("should_toggle"), true));
-        }
-    });
-
-    lighting_res.body(|_| {});
+    let lighting_id = lighting_state.id();
+    lighting_state
+        .show_header(ui, |ui| {
+            let response = service_label(
+                ui,
+                lighting_id,
+                selection.lighting_selected,
+                "Lighting",
+                icons.lighting_tex,
+            );
+            response.context_menu(|ui| {
+                super::context_menu::insert_from_menu(
+                    ui,
+                    commands,
+                    history,
+                    selection,
+                    super::context_menu::AddParent::OtherService,
+                    None,
+                    &GlobalTransform::IDENTITY,
+                    crate::common::game::bricks::components::BrickShape::Block,
+                    count,
+                    studs_enabled,
+                    is_logged_in,
+                    icons,
+                );
+            });
+            if response.clicked() {
+                *selection.as_mut() = Selection {
+                    lighting_selected: true,
+                    ..Default::default()
+                };
+            }
+        })
+        .body(|_| {});
 
     if ui.input(|i| i.pointer.any_released()) {
         if let Some(dragged) = dragged_entity.entity {
             let released_in_panel = ui
                 .input(|i| i.pointer.latest_pos())
                 .is_some_and(|p| ui.max_rect().contains(p));
-            if released_in_panel && !row_hovered {
+            let parent =
+                starter_pack.filter(|_| starter_pack_hovered && tool_scene.is_tool(dragged));
+            if (parent.is_some()
+                || workspace_drop
+                || released_in_panel && !row_hovered && !starter_pack_hovered)
+                && !tool_scene.is_starter_pack(dragged)
+            {
                 let old_parent = explorer_query.get(dragged).ok().and_then(
                     |(_, _, child_of_opt, _, _, _, _, _, _, _, _, _)| {
                         child_of_opt.map(|co| co.parent())
@@ -434,13 +470,17 @@ pub fn draw_explorer(
                     if entities_query.get(dragged).is_ok() {
                         d_cmd.insert(new_transform);
                     }
-                    d_cmd.remove::<ChildOf>();
+                    if let Some(parent) = parent {
+                        d_cmd.insert(ChildOf(parent));
+                    } else {
+                        d_cmd.remove::<ChildOf>();
+                    }
                 }
 
                 history.push_command(crate::studio::tools::UndoCommand::ParentChange {
                     entity: dragged,
                     old_parent,
-                    new_parent: None,
+                    new_parent: parent,
                     old_transform,
                     new_transform,
                 });
@@ -448,4 +488,32 @@ pub fn draw_explorer(
         }
         dragged_entity.entity = None;
     }
+}
+
+fn service_state(ui: &egui::Ui, key: &str) -> egui::collapsing_header::CollapsingState {
+    let id = ui.make_persistent_id(key);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    if ui
+        .data_mut(|data| data.remove_temp::<bool>(id.with("should_toggle")))
+        .unwrap_or(false)
+    {
+        state.set_open(!state.is_open());
+        state.store(ui.ctx());
+    }
+    state
+}
+
+fn service_label(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    selected: bool,
+    label: &str,
+    icon: egui::TextureId,
+) -> egui::Response {
+    let response = explorerlabel(ui, selected, label, Some(icon), false);
+    if response.double_clicked() {
+        ui.data_mut(|data| data.insert_temp(id.with("should_toggle"), true));
+    }
+    response
 }

@@ -358,6 +358,8 @@ use bevy::prelude::*;
         let material = store.accessory(ShopItem::Hat, 16).unwrap().material();
         assert_eq!(material.alpha_mode, AlphaMode::Opaque);
         assert!(material.base_color_texture.is_none());
+        assert!(material.double_sided);
+        assert!(material.cull_mode.is_none());
     }
 
     fn ingest_texture(store: &mut ClientAvatarStore, key: &str, bytes: &[u8]) {

@@ -213,6 +213,7 @@ pub fn handle_auth_results(
                         CollisionLayers::from_bits(0b0010, 0b0011),
                         LockedAxes::ROTATION_LOCKED,
                         CustomPositionIntegration,
+                        ActiveCollisionHooks::MODIFY_CONTACTS,
                     ))
                     .insert((
                         Friction::new(friction),

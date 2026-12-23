@@ -1,11 +1,12 @@
 use super::cloning::clone_instance;
+use crate::common::game::tools::{Backpack, StarterPack, Tool};
 use super::core::{Instance, class_name_of, is_service, last_boolean_arg, last_string_arg};
 use crate::common::game::assets::components::{Image, Mesh, Sound, Texture, TexturePixels};
 use crate::common::game::bricks::components::{Brick, SpawnLocation};
 use crate::scripting::ecs::{
     DetachedInstance, LocalScript, ModuleScript, ServerScript, WorkspaceRoot,
 };
-use crate::scripting::services::workspace::WorkspaceService;
+use crate::scripting::services::{starter_pack::StarterPackService, workspace::WorkspaceService};
 use crate::scripting::vm::server_vm::WorldRef;
 use crate::server::player::spawn::MapSpawnLocation;
 use avian3d::prelude::{ColliderDisabled, RigidBodyDisabled};
@@ -20,6 +21,7 @@ pub(crate) fn is_workspace(world: &World, entity: Entity) -> bool {
 
 fn is_managed(world: &World, entity: Entity) -> bool {
     world.get::<Brick>(entity).is_some()
+        || world.get::<Tool>(entity).is_some()
         || world.get::<ServerScript>(entity).is_some()
         || world.get::<LocalScript>(entity).is_some()
         || world.get::<ModuleScript>(entity).is_some()
@@ -30,7 +32,6 @@ fn is_managed(world: &World, entity: Entity) -> bool {
 }
 
 fn is_implicit_workspace_child(world: &World, entity: Entity) -> bool {
-    // Older maps and replicated entities can live at the ECS root.
     world.get::<ChildOf>(entity).is_none()
         && world.get::<DetachedInstance>(entity).is_none()
         && !is_workspace(world, entity)
@@ -85,6 +86,7 @@ fn descendants(world: &World, entity: Entity) -> impl Iterator<Item = Entity> {
 fn parent_value(lua: &Lua, world: &World, entity: Entity) -> LuaResult<LuaValue> {
     match parent_of(world, entity) {
         Some(parent) if is_workspace(world, parent) => lua.create_userdata(WorkspaceService),
+        Some(parent) if world.get::<StarterPack>(parent).is_some() => lua.create_userdata(StarterPackService),
         Some(entity) => lua.create_userdata(Instance { entity }),
         None => return Ok(LuaValue::Nil),
     }
@@ -116,7 +118,7 @@ pub(crate) fn try_get_hierarchy(
                         .app_data_ref::<WorldRef>()
                         .ok_or_else(|| LuaError::runtime("Instance world is unavailable"))?;
                     let world = unsafe { &mut *world_ref.0 };
-                    if is_service(world, entity) {
+                    if is_service(world, entity) || world.get::<Backpack>(entity).is_some() {
                         return Err(LuaError::runtime("Cannot destroy a service"));
                     }
                     if world.get_entity(entity).is_ok() {
@@ -246,6 +248,10 @@ pub(crate) fn resolve_parent(world: &World, value: &LuaValue) -> LuaResult<Optio
             super::find_service_entity(world, "Workspace")
                 .ok_or_else(|| LuaError::runtime("Workspace is unavailable"))?
         }
+        LuaValue::UserData(value) if value.is::<StarterPackService>() => {
+            super::find_service_entity(world, "StarterPack")
+                .ok_or_else(|| LuaError::runtime("StarterPack is unavailable"))?
+        }
         LuaValue::UserData(value) if value.is::<Instance>() => value.borrow::<Instance>()?.entity,
         _ => return Err(LuaError::runtime("Parent expects an Instance or nil")),
     };
@@ -260,7 +266,7 @@ pub(crate) fn set_parent(
     entity: Entity,
     parent: Option<Entity>,
 ) -> LuaResult<()> {
-    if is_service(world, entity) {
+    if is_service(world, entity) || world.get::<Backpack>(entity).is_some() {
         return Err(LuaError::runtime("Cannot reparent a service"));
     }
     let mut ancestor = parent;
@@ -271,7 +277,22 @@ pub(crate) fn set_parent(
         ancestor = world.get::<ChildOf>(current).map(ChildOf::parent);
     }
 
-    let detached = parent.is_none_or(|parent| world.get::<DetachedInstance>(parent).is_some());
+    let mut current = Some(entity);
+    let mut tool_tree = false;
+    while let Some(ancestor) = current {
+        if world.get::<Tool>(ancestor).is_some() {
+            tool_tree = true;
+            break;
+        }
+        current = world.get::<ChildOf>(ancestor).map(ChildOf::parent);
+    }
+
+    let detached = parent.is_none_or(|parent| {
+        world.get::<DetachedInstance>(parent).is_some()
+            || (world.get::<Tool>(entity).is_some() && (world.get::<StarterPack>(parent).is_some()
+                || world.get::<Backpack>(parent).is_some()
+                || world.get::<crate::scripting::plugin::player_life::CharacterModel>(parent).is_some()))
+    });
     let was_detached = world.get::<DetachedInstance>(entity).is_some();
     let mut instance = world.entity_mut(entity);
     instance.remove::<MapSpawnLocation>();
@@ -280,7 +301,7 @@ pub(crate) fn set_parent(
     } else {
         instance.remove::<ChildOf>();
     }
-    if detached == was_detached {
+    if !detached && !was_detached {
         return Ok(());
     }
 
@@ -290,7 +311,7 @@ pub(crate) fn set_parent(
             pending.extend(children.iter());
         }
         if detached {
-            detach(world.entity_mut(entity), None);
+            detach_instance(world.entity_mut(entity), None, tool_tree);
         } else if let Some(state) = world.entity_mut(entity).take::<DetachedInstance>() {
             let mut instance = world.entity_mut(entity);
             if let Some(replicate) = state.replication {
@@ -303,8 +324,6 @@ pub(crate) fn set_parent(
                 instance.remove::<ColliderDisabled>();
             }
             instance.insert(state.visibility.unwrap_or_default());
-            // Discovery tracks changed scripts so that attaching a staged
-            // clone makes it eligible to start.
             if let Some(mut script) = instance.get_mut::<ServerScript>() {
                 script.set_changed();
             }
@@ -316,7 +335,11 @@ pub(crate) fn set_parent(
     Ok(())
 }
 
-pub(crate) fn detach(mut instance: EntityWorldMut, replication: Option<Replicate>) {
+pub(crate) fn detach(instance: EntityWorldMut, replication: Option<Replicate>) {
+    detach_instance(instance, replication, false);
+}
+
+fn detach_instance(mut instance: EntityWorldMut, replication: Option<Replicate>, tool_tree: bool) {
     if instance.contains::<DetachedInstance>() {
         return;
     }
@@ -325,7 +348,13 @@ pub(crate) fn detach(mut instance: EntityWorldMut, replication: Option<Replicate
     let spawn_location = instance.contains::<SpawnLocation>();
     let restore_body = has_physics && !spawn_location && !instance.contains::<RigidBodyDisabled>();
     let restore_collider = has_physics && !instance.contains::<ColliderDisabled>();
-    let replication = instance.take::<Replicate>().or(replication);
+    let replication = if tool_tree && let Some(previous) = instance.get::<Replicate>().cloned() {
+        instance.insert(Replicate::manual(Vec::new()));
+        Some(previous)
+    } else {
+        instance.take::<Replicate>().or(replication)
+    };
+    instance.remove::<lightyear::prelude::ReplicateLike>();
     instance.insert((
         Visibility::Hidden,
         DetachedInstance {
@@ -336,6 +365,9 @@ pub(crate) fn detach(mut instance: EntityWorldMut, replication: Option<Replicate
         },
     ));
     if has_physics {
+        if tool_tree {
+            crate::common::game::physics::bricks::clear_tool_part_physics(&mut instance);
+        }
         instance.insert((RigidBodyDisabled, ColliderDisabled));
     }
 }

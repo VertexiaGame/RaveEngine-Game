@@ -1,12 +1,10 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// Identifies the Workspace independently of the names of its contents.
 #[derive(Component)]
 #[require(Transform, Visibility)]
 pub(crate) struct WorkspaceRoot;
 
-/// Runtime state suspended while this instance has no in-world ancestor.
 #[derive(Component, Default)]
 pub(crate) struct DetachedInstance {
     pub replication: Option<lightyear::prelude::Replicate>,

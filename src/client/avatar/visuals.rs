@@ -7,9 +7,10 @@ use super::image::body_mat;
 use super::store::{AccessoryAssets, ClientAvatarStore};
 use crate::client::player::animation::{
     AvatarAnimState, AvatarLimb, AvatarLimbKind, AvatarRig, TOOL_ARM_POSE, TOOL_ARM_POSE_OFFSET,
-    TOOL_FORWARD_SHIFT,
+    TOOL_FORWARD_SHIFT, left_hand_grip,
 };
 use crate::client::{CharacterVisualsSpawned, PlayerVisualChild};
+use crate::common::game::tools::{EquippedTool, ToolModel, spawn_tool_model};
 use crate::common::net::avatar::{AvatarAppearance, ShopItem};
 
 pub(crate) struct WornAccessory {
@@ -26,6 +27,7 @@ pub struct AvatarVisualState {
     pub version_seen: u64,
     root: Option<Entity>,
     tool_visual: Option<WornAccessory>,
+    authored_tool: Option<i32>,
     skins: Option<Skins>,
 }
 
@@ -44,6 +46,7 @@ pub fn apply_look(
     people: Query<(Entity, &AvatarAppearance), (Without<Replicate>, With<CharacterVisualsSpawned>)>,
     roots: Query<(Entity, &PlayerVisualChild), With<AvatarAnimState>>,
     rigs: Query<&AvatarRig>,
+    equipped: Query<Ref<EquippedTool>>,
     limbs: Query<&AvatarLimb>,
     mut states: Query<&mut AvatarVisualState>,
     mut body_meshes: BodyMeshes,
@@ -65,8 +68,14 @@ pub fn apply_look(
             commands.entity(player).insert(AvatarVisualState::default());
             continue;
         };
+        let equipped = equipped.get(player).ok().filter(|tool| tool.id == person.tool);
+        let model_changed = equipped.as_ref().is_some_and(|tool| tool.is_changed());
+        let model = equipped.as_ref().and_then(|tool| tool.model.as_ref());
+        let authored_id = model.filter(|_| person.tool < 0).map(|_| person.tool);
         let root_changed = state.root != Some(root);
         if !root_changed
+            && !model_changed
+            && state.authored_tool == authored_id
             && state.applied.as_ref() == Some(person)
             && state.version_seen == store.version
         {
@@ -96,7 +105,19 @@ pub fn apply_look(
             state.skins = Some(skins);
         }
         sync_hats(person, &mut state, rig, &store, &mut mats, &mut commands);
-        sync_tool(person, rig, &mut state, &store, &mut mats, &mut commands);
+        if let Some(model) = model.filter(|_| person.tool < 0) {
+            if model_changed || state.authored_tool != authored_id || state.tool.is_none() {
+                despawn_tool(&mut state, &mut commands);
+                if let Some(arm) = left_arm(rig) {
+                    state.tool = Some(spawn_tool_model(
+                        &mut commands, model, ToolModel::Held, Some((arm, left_hand_grip())),
+                    ).0);
+                    state.authored_tool = authored_id;
+                }
+            }
+        } else {
+            sync_tool(person, rig, &mut state, &store, &mut mats, &mut commands);
+        }
 
         state.applied = Some(person.clone());
         state.version_seen = store.version;
@@ -291,22 +312,12 @@ pub(crate) fn sync_tool(
             return;
         }
         despawn_tool(state, commands);
-        let Some(arm_index) = AvatarLimbKind::ALL
-            .iter()
-            .position(|kind| *kind == AvatarLimbKind::LeftArm)
-        else {
+        let Some((arm, grip)) = tool_grip(rig) else {
             return;
         };
-        let arm = rig.limbs[arm_index];
         if commands.get_entity(arm).is_err() {
             return;
         }
-        let held_position = AvatarLimbKind::LeftArm.pivot() + TOOL_ARM_POSE_OFFSET;
-        let grip_rotation = Quat::from_rotation_x(-TOOL_ARM_POSE.x);
-        let grip = Transform::from_translation(
-            grip_rotation * (Vec3::Z * TOOL_FORWARD_SHIFT - held_position),
-        )
-        .with_rotation(grip_rotation);
         let instance = commands
             .spawn((
                 Name::new(format!("Tool{id}")),
@@ -330,9 +341,25 @@ pub(crate) fn sync_tool(
     }
 }
 
+fn left_arm(rig: &AvatarRig) -> Option<Entity> {
+    AvatarLimbKind::ALL.iter().position(|kind| *kind == AvatarLimbKind::LeftArm)
+        .map(|index| rig.limbs[index])
+        .filter(|&arm| arm != Entity::PLACEHOLDER)
+}
+
+fn tool_grip(rig: &AvatarRig) -> Option<(Entity, Transform)> {
+    let arm = left_arm(rig)?;
+    let held_position = AvatarLimbKind::LeftArm.pivot() + TOOL_ARM_POSE_OFFSET;
+    let rotation = Quat::from_rotation_x(-TOOL_ARM_POSE.x);
+    let grip = Transform::from_translation(rotation * (Vec3::Z * TOOL_FORWARD_SHIFT - held_position))
+        .with_rotation(rotation);
+    Some((arm, grip))
+}
+
 fn despawn_tool(state: &mut AvatarVisualState, commands: &mut Commands) {
     if let Some(tool) = state.tool.take() {
         commands.entity(tool).try_despawn();
     }
     state.tool_visual = None;
+    state.authored_tool = None;
 }

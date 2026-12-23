@@ -35,7 +35,7 @@ pub(crate) struct Humanoid {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ForceField;
 
-pub(super) fn prepare_characters(world: &mut World) {
+pub(crate) fn prepare_characters(world: &mut World) {
     let mut existing = world.query::<(Entity, &CharacterModel)>();
     let removed: Vec<_> = existing
         .iter(world)
@@ -210,7 +210,7 @@ fn dispatch<T: IntoLua + Copy>(
     });
 }
 
-fn dispatch_args(
+pub(crate) fn dispatch_args(
     world: &mut World,
     entity: Entity,
     event: &'static str,

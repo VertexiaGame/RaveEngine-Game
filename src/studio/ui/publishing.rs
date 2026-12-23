@@ -1,3 +1,4 @@
+use crate::studio::ui::tool_objects;
 use super::{UiQueries, UiResources, UiStateResources};
 use crate::studio::auth::StoredCredentials;
 use bevy::prelude::*;
@@ -27,6 +28,7 @@ pub(super) fn draw_publishing(
             if let Some(req) = publish_request {
                 let build_result: Result<Vec<u8>, String> = (|| {
                     let mut bricks_data = Vec::new();
+                    let mut brick_indices = bevy::ecs::entity::EntityHashMap::default();
                     for (
                         entity,
                         transform,
@@ -42,7 +44,7 @@ pub(super) fn draw_publishing(
                         phys_opt,
                     ) in queries.entities_query.iter()
                     {
-                        if brick_opt.is_some() {
+                        if brick_opt.is_some() && !queries.tool_scene.owns(entity) {
                             let shape = shape_opt.as_ref().map(|s| s.shape).unwrap_or(
                                 crate::common::game::bricks::components::BrickShape::Block,
                             );
@@ -76,6 +78,7 @@ pub(super) fn draw_publishing(
                                 (true, 0.3, true, 0.3, 1.0, 1.0)
                             };
                             let spawn_location = queries.spawn_locations.get(entity).ok().copied();
+                            brick_indices.insert(entity, bricks_data.len() as u32);
                             bricks_data.push(crate::common::core::vrtx::VrtxBrick {
                                 spawn_location,
                                 name: name.to_string(),
@@ -101,6 +104,7 @@ pub(super) fn draw_publishing(
                     for (_entity, name, child_of_opt, _, _, s_opt, l_opt, m_opt, _, _, _, _) in
                         queries.explorer_query.iter()
                     {
+                        if queries.tool_scene.owns_script(_entity) { continue; }
                         let mut script_type_opt = None;
                         let mut code = String::new();
                         let mut enabled = true;
@@ -157,6 +161,8 @@ pub(super) fn draw_publishing(
                                 asset_id: image.asset_id,
                                 face: image.face.as_ref().map(|f| f.as_str().to_string()),
                                 parent_name,
+                                parent_brick_index: child_of_opt
+                                    .and_then(|parent| brick_indices.get(&parent.parent()).copied()),
                                 transform,
                             });
                         }
@@ -165,7 +171,7 @@ pub(super) fn draw_publishing(
                     for (_entity, name, child_of_opt, _, _, _, _, _, _, _, mesh_opt, _) in
                         queries.explorer_query.iter()
                     {
-                        if let Some(mesh) = mesh_opt {
+                        if let Some(mesh) = mesh_opt.filter(|_| !queries.tool_scene.owns(_entity)) {
                             let mut parent_name = None;
                             if let Some(child_of) = child_of_opt {
                                 if let Ok((_, p_name, _, _, _, _, _, _, _, _, _, _)) =
@@ -308,6 +314,7 @@ pub(super) fn draw_publishing(
                         ),
                         players,
                         camera_transform: cam_transform,
+                        tools: tool_objects::snapshot(queries, &ui_res.brick_colors),
                         bricks: bricks_data,
                         scripts: scripts_data,
                         images: images_data,

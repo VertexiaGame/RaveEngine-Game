@@ -149,7 +149,6 @@ fn write_brick(w: &mut impl Write, brick: &VrtxBrick, version: u32) -> std::io::
         write_u8(w, u8::from(brick.spawn_location.is_some()))?;
         if let Some(spawn) = brick.spawn_location {
             write_u8(w, u8::from(spawn.enabled))?;
-            // Preserve the VRTX 17 record layout with neutral, unprotected defaults.
             w.write_all(&[1, 194, 0, 0, 0, 0, 0, 0])?;
         }
     }
@@ -173,7 +172,7 @@ fn write_script(w: &mut impl Write, script: &VrtxScript, version: u32) -> std::i
     Ok(())
 }
 
-fn write_image(w: &mut impl Write, image: &VrtxImage) -> std::io::Result<()> {
+fn write_image(w: &mut impl Write, image: &VrtxImage, version: u32) -> std::io::Result<()> {
     write_string_u16(w, &image.name)?;
     write_u32(w, image.asset_id)?;
 
@@ -189,7 +188,11 @@ fn write_image(w: &mut impl Write, image: &VrtxImage) -> std::io::Result<()> {
         write_u16(w, 0)?;
     }
 
-    write_transform(w, &image.transform)
+    write_transform(w, &image.transform)?;
+    if version >= IMAGE_BRICK_INDEX_VERSION {
+        write_u32(w, image.parent_brick_index.unwrap_or(u32::MAX))?;
+    }
+    Ok(())
 }
 
 fn write_mesh(w: &mut impl Write, mesh: &VrtxMesh) -> std::io::Result<()> {
@@ -279,7 +282,7 @@ fn write_state_to(mut writer: &mut impl Write, state: &VrtxFileState) -> std::io
     if state.version >= 8 {
         write_u32(&mut writer, state.images.len() as u32)?;
         for image in &state.images {
-            write_image(&mut writer, image)?;
+            write_image(&mut writer, image, state.version)?;
         }
     }
 
@@ -315,6 +318,31 @@ fn write_state_to(mut writer: &mut impl Write, state: &VrtxFileState) -> std::io
         )?;
         write_f32(&mut writer, state.players.friction)?;
         write_f32(&mut writer, state.players.bounciness)?;
+    }
+
+    if state.version >= TOOLS_VERSION {
+        write_u32(writer, state.tools.len() as u32)?;
+        for tool in &state.tools {
+            write_string_u32(writer, &tool.name)?;
+            write_transform(writer, &tool.transform)?;
+            let flags = u8::from(tool.starter_pack) | (u8::from(tool.settings.disable_step_pickup) << 1) | (u8::from(!tool.settings.enabled) << 2);
+            write_u8(writer, flags)?;
+            write_u32(writer, tool.bricks.len() as u32)?;
+            for part in &tool.bricks {
+                write_brick(writer, part, state.version)?;
+            }
+            write_u32(writer, tool.meshes.len() as u32)?;
+            for mesh in &tool.meshes {
+                write_mesh(writer, mesh)?;
+            }
+            if state.version >= TOOL_GRIP_VERSION {
+                write_transform(writer, &tool.settings.grip)?;
+                write_u32(writer, tool.scripts.len() as u32)?;
+                for script in &tool.scripts {
+                    write_script(writer, script, state.version)?;
+                }
+            }
+        }
     }
 
     writer.flush()?;

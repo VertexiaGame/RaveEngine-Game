@@ -122,10 +122,13 @@ pub(crate) fn duplicate_selection(
         .into_iter()
         .filter_map(|entity| Some((entity, capture(entity)?)))
         .collect();
-    let included_children: bevy::ecs::entity::EntityHashSet = originals
-        .iter()
-        .flat_map(|(_, data)| data.visual_children.iter().map(|child| child.entity))
-        .collect();
+    let mut included_children = bevy::ecs::entity::EntityHashSet::default();
+    let mut descendants: Vec<_> = originals.iter().map(|(_, data)| data).collect();
+    while let Some(data) = descendants.pop() {
+        included_children.extend(data.visual_children.iter().map(|child| child.entity));
+        included_children.extend(data.owned_children.iter().map(|(entity, _)| *entity));
+        descendants.extend(data.owned_children.iter().map(|(_, child)| child));
+    }
     let mut copied_entities = bevy::ecs::entity::EntityHashMap::default();
     let mut copies = Vec::new();
     for (original, mut data) in originals {

@@ -16,20 +16,6 @@ pub(super) fn draw_docks(
 ) -> layout::LayoutResult {
     #[allow(deprecated)]
     let workspace_rect = ctx.available_rect();
-    let StudioTextures {
-        workspace_tex,
-        brick_tex,
-        players_tex,
-        lighting_tex,
-        script_tex,
-        localscript_tex,
-        modulescript_tex,
-        image_tex,
-        mesh_tex,
-        texture_tex,
-        sound_tex,
-        ..
-    } = *icons;
 
     ui_res.explorer_cache.dirty |= !queries.explorer_changes.is_empty()
         || !queries.removed_names.is_empty()
@@ -59,22 +45,13 @@ pub(super) fn draw_docks(
                             &mut ui_res.commands,
                             &mut ui_state.selection,
                             &queries.explorer_query,
+                            &queries.tool_scene,
                             &queries.entities_query,
                             &mut ui_state.copiedbuffer,
                             &mut ui_state.dragged_entity,
                             &mut ui_res.history,
                             &mut ui_state.active_editor,
-                            workspace_tex,
-                            brick_tex,
-                            players_tex,
-                            lighting_tex,
-                            script_tex,
-                            localscript_tex,
-                            modulescript_tex,
-                            image_tex,
-                            mesh_tex,
-                            texture_tex,
-                            sound_tex,
+                            icons,
                             &queries.studs_query,
                             &ui_res.brick_colors,
                             &queries.brick_materials,
@@ -87,6 +64,7 @@ pub(super) fn draw_docks(
                             &mut ui_res.count,
                             ui_res.workspace_studs.enabled,
                             ui_state.auth_store.credentials.is_some(),
+                            &mut ui_res.edit_actions,
                         );
                     });
                 }
@@ -138,6 +116,9 @@ fn draw_properties(
         .id_salt("properties_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            if super::tool_objects::draw_properties(ui, ui_res, ui_state, queries) {
+                return;
+            }
             if has_entity_properties {
                 let current_uid = ui_state
                     .auth_store

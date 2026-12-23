@@ -1,3 +1,7 @@
+use crate::common::game::movement::{
+    OccludedPlayerContacts, PlayerContactHooks, find_occluded_player_contacts,
+    push_collided_dynamic_bodies,
+};
 use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -14,8 +18,6 @@ fn apply_surface_velocities(
     mut contacts: ResMut<ContactGraph>,
     mut updates: Local<Vec<(ContactId, Vec3)>>,
 ) {
-    // Visit only contacts on active conveyors. Looking up current pairs also
-    // covers a surface that starts moving while its riders are already touching it.
     for (surface, velocity, body, colliders) in &surfaces {
         if !body.is_static() || velocity.0 == Vec3::ZERO {
             continue;
@@ -83,9 +85,10 @@ impl Plugin for PhysicsSimulationPlugin {
                 restitution_iterations: 2,
                 ..default()
             })
-            .add_plugins(PhysicsPlugins::default())
+            .add_plugins(PhysicsPlugins::default().with_collision_hooks::<PlayerContactHooks>())
             .insert_resource(Gravity(Vec3::new(0.0, -186.9 * 0.28, 0.0)))
             .init_resource::<PhysicsSimulationState>()
+            .init_resource::<OccludedPlayerContacts>()
             .add_message::<PhysicsSimulationAction>()
             .add_systems(Startup, setup_physics)
             .add_systems(
@@ -106,6 +109,12 @@ impl Plugin for PhysicsSimulationPlugin {
                     wake_bodies_on_moving_surfaces
                         .after(PhysicsStepSystems::First)
                         .before(PhysicsStepSystems::BroadPhase),
+                    find_occluded_player_contacts
+                        .after(PhysicsStepSystems::BroadPhase)
+                        .before(PhysicsStepSystems::NarrowPhase),
+                    push_collided_dynamic_bodies
+                        .after(PhysicsStepSystems::NarrowPhase)
+                        .before(PhysicsStepSystems::Solver),
                     apply_surface_velocities
                         .after(PhysicsStepSystems::NarrowPhase)
                         .before(PhysicsStepSystems::Solver),

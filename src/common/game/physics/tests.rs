@@ -24,6 +24,59 @@ fn physics_schedule_initializes_without_ambiguity_errors() {
 }
 
 #[test]
+fn thin_wall_blocks_fast_player_pushes_without_disabling_direct_pushes() {
+    use crate::common::game::movement::{HARD_SPEED_LIMIT, PlayerMovementPlan};
+
+    for blocked in [true, false] {
+        let mut app = server_physics_test_app();
+        app.insert_resource(Gravity(Vec3::ZERO));
+        let world = app.world_mut();
+        if blocked {
+            world.spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.02, 4.0, 4.0),
+                Transform::from_xyz(0.31, 0.0, 0.0),
+                CollisionLayers::from_bits(0b0001, u32::MAX),
+            ));
+        }
+        let velocity = Vec3::X * HARD_SPEED_LIMIT;
+        let player = world.spawn((
+            RigidBody::Kinematic,
+            Collider::cuboid(0.56, 1.4, 0.3276),
+            Transform::IDENTITY,
+            CollisionLayers::from_bits(0b0010, 0b0011),
+            CustomPositionIntegration,
+            ActiveCollisionHooks::MODIFY_CONTACTS,
+            CollidingEntities::default(),
+            LinearVelocity(velocity),
+            PlayerMovementPlan { velocity, ..default() },
+        )).id();
+        let initial = Vec3::new(0.64, 0.0, 0.04);
+        let object = world.spawn((
+            RigidBody::Dynamic,
+            Collider::cuboid(0.6, 0.6, 0.6),
+            Transform::from_translation(initial),
+            CollisionLayers::from_bits(0b0001, u32::MAX),
+        )).id();
+
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let world = app.world();
+        let position = world.get::<Position>(object).unwrap().0;
+        if blocked {
+            assert!(position.distance(initial) < 1e-4);
+            assert!(world.get::<LinearVelocity>(object).unwrap().0.length() < 1e-4);
+            assert!(world.get::<AngularVelocity>(object).unwrap().0.length() < 1e-4);
+            assert!(!world.get::<CollidingEntities>(player).unwrap().0.contains(&object));
+        } else {
+            assert!(position.x > initial.x + 0.01);
+        }
+    }
+}
+
+#[test]
 fn anchored_part_velocity_moves_a_sleeping_part_on_top() {
     use crate::scripting::testing::{entity_of, eval, run_script, test_vm};
 
@@ -154,7 +207,6 @@ fn moving_a_brick_preserves_the_physics_managed_collider_scale() {
     )).id();
     app.update();
 
-    // Effective scale can differ from local scale when a collider has a parent.
     let effective_scale = Vec3::splat(2.0);
     app.world_mut().get_mut::<Collider>(brick).unwrap().set_scale(effective_scale, 10);
     app.world_mut().get_mut::<Transform>(brick).unwrap().translation = Vec3::X;

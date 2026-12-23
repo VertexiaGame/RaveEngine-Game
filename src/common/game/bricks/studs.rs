@@ -87,8 +87,6 @@ impl MaterialExtension for ShadowOpacityExtension {
 }
 
 pub fn setup_studs(mut commands: Commands, asset_server: Res<AssetServer>) {
-    // Studs pack normal XY, height, and ambient shading in RGBA.
-    // Inlets pack ambient shading and height in RG.
     commands.insert_resource(StudsAssets {
         stud: asset_server.load("content/game/studs/stud_detail.png"),
         inlet: asset_server.load("content/game/studs/inlet_detail.png"),

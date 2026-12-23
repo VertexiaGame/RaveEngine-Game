@@ -7,6 +7,7 @@ pub mod gizmos;
 pub mod picking;
 pub mod publish;
 pub mod sound_icons;
+mod tool_preview;
 pub mod tools;
 pub mod ui;
 
@@ -58,6 +59,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<avatar_display::AvatarUi>()
             .add_systems(FixedFirst, limit_preview_physics_catch_up)
             .add_systems(Startup, (auth::init_studio_auth, edit::init_edit_studio_target).chain())
+            .add_systems(Startup, ui::tool_objects::setup_starter_pack)
             .add_systems(
                 PreUpdate,
                 crate::studio::camera::disable_camera_on_ui_interaction
@@ -178,6 +180,12 @@ impl Plugin for StudioPlugin {
             .add_systems(Update, ui::resources::cleanup_play_processes_on_exit)
             .add_systems(
                 PostUpdate,
+                tool_preview::sync_tool_preview
+                    .after(bevy_egui::EguiPostUpdateSet::EndPass)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
                 camera::sync_editor_viewport
                     .after(bevy_egui::EguiPostUpdateSet::EndPass)
                     .before(bevy::camera::CameraUpdateSystems),
@@ -212,8 +220,6 @@ fn limit_preview_physics_catch_up(
         return;
     }
 
-    // This is the first of at most two full ticks in a local preview frame.
-    // Retain the fractional time so normal fixed stepping stays smooth.
     let timestep = time.timestep();
     let overstep = time.overstep();
     let pending = overstep.as_nanos() / timestep.as_nanos();

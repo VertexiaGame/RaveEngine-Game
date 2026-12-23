@@ -5,6 +5,13 @@ pub struct ToolGizmo {
     pub axis: Vec3,
     pub tool: ToolState,
     pub target: Entity,
+    pub(crate) tool_bounds: Option<ToolBounds>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ToolBounds {
+    pub center: Vec3,
+    pub half_extents: Vec3,
 }
 pub struct GizmoAssets {
     pub(crate) materials: [Handle<StandardMaterial>; 3],

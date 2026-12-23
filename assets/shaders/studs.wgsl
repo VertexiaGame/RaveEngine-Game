@@ -37,7 +37,6 @@ fn surface_height(uv: vec2<f32>, mip: f32, inlet: bool) -> f32 {
 }
 
 fn parallax_uv(uv: vec2<f32>, shift: vec2<f32>, mip: f32, inlet: bool) -> vec2<f32> {
-    // Raised studs start above the brick face. Recessed inlets start at the face.
     let front = uv + select(shift, vec2<f32>(0.0), inlet);
     let step = shift / 3.0;
     var previous_gap = 1.0 - surface_height(front, mip, inlet);
@@ -45,7 +44,6 @@ fn parallax_uv(uv: vec2<f32>, shift: vec2<f32>, mip: f32, inlet: bool) -> vec2<f
         return front;
     }
 
-    // Interpolate at the first intersection to avoid visible jumps between layers.
     for (var layer = 1u; layer <= 3u; layer += 1u) {
         let current = front - f32(layer) * step;
         let gap = (1.0 - f32(layer) / 3.0) - surface_height(current, mip, inlet);
@@ -68,7 +66,6 @@ fn sample_stud_plane(
     normal: vec3<f32>,
     to_eye: vec3<f32>,
 ) -> StudDetail {
-    // At grazing angles a stud can cover less than a few pixels even nearby.
     let footprint = max(dot(dx, dx), dot(dy, dy));
     let strength = fade * (1.0 - smoothstep(0.04, 0.25, footprint));
     if (strength <= 0.0005) {
@@ -79,9 +76,7 @@ fn sample_stud_plane(
     let angle = max(max(abs(dot(to_eye, normal)), length(projected_eye)), 0.0001);
     let shift = projected_eye * ((0.12 * strength * strength) / angle);
     var sample_uv = uv;
-    // Spend height samples only when the projected displacement can affect a pixel.
     if (dot(shift, shift) > max(0.000025, 0.0625 * footprint)) {
-        // Use a single filtered mip for the search. Detail uses the full gradients.
         let texels = f32(textureDimensions(stud_detail).x);
         let mip = log2(max(1.0, 0.5 * texels * sqrt(footprint)));
         sample_uv = parallax_uv(uv, shift, mip, inlet);
@@ -92,7 +87,6 @@ fn sample_stud_plane(
         return StudDetail(vec3<f32>(0.0), (shade - 1.0) * strength);
     }
 
-    // RG stores the normal slopes, B the original height, and A the ambient shading.
     let sample = textureSampleGrad(stud_detail, stud_sampler, sample_uv, dx, dy);
     let slope = sample.rg * 2.0 - 1.0;
     return StudDetail(
@@ -147,7 +141,6 @@ fn apply_stud_detail(
                 dot(r0, in.world_normal), local_y, dot(r2, in.world_normal)
             );
             let squared = local_normal * local_normal;
-            // Cut off negligible contributions continuously so axis-aligned pixels sample one plane.
             let weight = max(squared * squared - vec3<f32>(0.015), vec3<f32>(0.0));
             let weights = weight / max(weight.x + weight.y + weight.z, 0.0001);
             let center = vec2<f32>(0.5);
@@ -194,7 +187,6 @@ fn fragment(
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 
-    // Evaluate gradients before branching on distance, facing, or plane weight.
     let dx_world = dpdx(in.world_position.xyz);
     let dy_world = dpdy(in.world_position.xyz);
     var dx_uv_b = vec2<f32>(0.0);

@@ -151,8 +151,8 @@ pub(crate) fn spawn_tracked(
     let entity = spawn_from_data_with_children(commands, data, |old, new| {
         child_remaps.push((old, new));
     });
-    for (child, &(_, new)) in data.visual_children.iter_mut().zip(&child_remaps) {
-        child.entity = new;
+    for &(old, new) in &child_remaps {
+        data.remap(old, new);
     }
     (entity, child_remaps)
 }
@@ -163,14 +163,22 @@ pub(crate) fn delete_with_visual_children(
     mut capture: impl FnMut(Entity) -> Option<BrickData>,
 ) -> Vec<UndoCommand> {
     let mut undo = Vec::new();
-    let mut targets: std::collections::VecDeque<_> = entities.into_iter().collect();
+    let mut targets: Vec<_> = entities.into_iter().map(|entity| (entity, capture(entity))).collect();
+    targets.sort_by_key(|(_, data)| data.as_ref().is_none_or(|data| data.tool.is_none()));
+    let mut targets = std::collections::VecDeque::from(targets);
     let mut deleted = bevy::ecs::entity::EntityHashSet::default();
-    while let Some(entity) = targets.pop_front() {
+    while let Some((entity, data)) = targets.pop_front() {
         if !deleted.insert(entity) {
             continue;
         }
-        if let Some(mut data) = capture(entity) {
-            targets.extend(data.visual_children.drain(..).map(|child| child.entity));
+        if let Some(mut data) = data {
+            targets.extend(data.visual_children.drain(..).map(|child| (child.entity, capture(child.entity))));
+            let mut owned: Vec<_> = data.owned_children.iter().collect();
+            while let Some((entity, child)) = owned.pop() {
+                deleted.insert(*entity);
+                deleted.extend(child.visual_children.iter().map(|visual| visual.entity));
+                owned.extend(child.owned_children.iter());
+            }
             undo.push(UndoCommand::Delete { entity, data });
         }
         commands.entity(entity).try_despawn();
@@ -364,6 +372,9 @@ mod group_tests {
 
     fn data(name: &str, parent: Option<Entity>) -> BrickData {
         BrickData {
+            server_script: None,
+            tool: None,
+            owned_children: Vec::new(),
             global_transform: None,
             spawn_location: None,
             texture: None,

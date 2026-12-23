@@ -18,13 +18,15 @@ impl CopiedEntityBuffer {
         let Some(mut data) = self.0.clone() else {
             return;
         };
-        if data.texture.is_some() || (data.image.is_some() && data.parent.is_some()) {
+        if data.texture.is_some()
+            || ((data.image.is_some() || data.server_script.is_some()) && data.parent.is_some())
+        {
             let Some(parent) = data.parent else { return };
             if commands.get_entity(parent).is_err() {
                 return;
             }
-        } else {
-            if data.parent.take().is_some() {
+        } else if data.server_script.is_none() {
+            if data.tool.is_none() && data.parent.take().is_some() {
                 if let Some(global) = data.global_transform {
                     data.transform = global.compute_transform();
                 }

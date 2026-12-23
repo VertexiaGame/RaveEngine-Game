@@ -5,6 +5,7 @@ use crate::common::game::assets::meshes::PreserveMeshTransform;
 use crate::common::game::bricks::components::{
     Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShapeComponent, BrickStuds, SpawnLocation,
 };
+use crate::common::game::tools::{Tool, WorldToolPlacement};
 use crate::common::net::components::NetworkTransform;
 use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 use crate::scripting::plugin::player_life::ForceField;
@@ -23,7 +24,18 @@ pub(super) fn clone_instance(lua: &Lua, world: &mut World, root: Entity) -> LuaR
         return Ok(LuaValue::Nil);
     }
 
-    // Collect original IDs and their parent indices before mutating the world.
+    let originals = instance_tree(world, root, MAX_ENTITY_SPAWNS_PER_TICK as usize)
+        .ok_or_else(|| LuaError::runtime("entity spawn limit exceeded for this tick"))?;
+    try_spawn_entities(lua, originals.len() as u32)?;
+
+    let clone_root = clone_tree(world, &originals);
+    match lua.create_userdata(Instance { entity: clone_root }) {
+        Ok(handle) => Ok(LuaValue::UserData(handle)),
+        Err(error) => { world.despawn(clone_root); Err(error) }
+    }
+}
+
+pub(crate) fn instance_tree(world: &World, root: Entity, limit: usize) -> Option<Vec<(Entity, Option<usize>)>> {
     let mut originals = vec![(root, None)];
     let mut index = 0;
     while let Some(&(parent, _)) = originals.get(index) {
@@ -32,20 +44,18 @@ pub(super) fn clone_instance(lua: &Lua, world: &mut World, root: Entity) -> LuaR
                 if is_engine_owned(world, child) {
                     continue;
                 }
-                if originals.len() >= MAX_ENTITY_SPAWNS_PER_TICK as usize {
-                    return Err(LuaError::runtime(
-                        "entity spawn limit exceeded for this tick",
-                    ));
+                if originals.len() >= limit {
+                    return None;
                 }
                 originals.push((child, Some(index)));
             }
         }
         index += 1;
     }
-    try_spawn_entities(lua, originals.len() as u32)?;
+    Some(originals)
+}
 
-    // Allow only persistent instance data. Derived render/physics and network
-    // state, script connections and ownership must be fresh for the new IDs.
+pub(crate) fn clone_tree(world: &mut World, originals: &[(Entity, Option<usize>)]) -> Entity {
     let mut builder = EntityCloner::build_opt_in(world);
     builder.without_required_components(|builder| {
         builder
@@ -60,20 +70,13 @@ pub(super) fn clone_instance(lua: &Lua, world: &mut World, root: Entity) -> LuaR
                 SpawnLocation,
                 CollisionLayers,
             )>()
-            .allow::<(ForceField, ModuleScript)>();
+            .allow::<(ForceField, ModuleScript, Tool, WorldToolPlacement)>();
     });
     let mut cloner = builder.finish();
 
     let clone_root = world.spawn_empty().id();
-    let handle = match lua.create_userdata(Instance { entity: clone_root }) {
-        Ok(handle) => handle,
-        Err(error) => {
-            world.despawn(clone_root);
-            return Err(error);
-        }
-    };
     let mut copies = Vec::with_capacity(originals.len());
-    for (original, parent) in originals {
+    for &(original, parent) in originals {
         let clone = parent.map_or(clone_root, |_| world.spawn_empty().id());
         cloner.clone_entity(world, original, clone);
         finish_clone(world, original, clone);
@@ -82,7 +85,7 @@ pub(super) fn clone_instance(lua: &Lua, world: &mut World, root: Entity) -> LuaR
         }
         copies.push(clone);
     }
-    Ok(LuaValue::UserData(handle))
+    clone_root
 }
 
 fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
@@ -107,9 +110,17 @@ fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
             || mesh.is_some()
             || world.get::<Image>(clone).is_some()
             || world.get::<Texture>(clone).is_some()
-            || world.get::<Sound>(clone).is_some());
+            || world.get::<Sound>(clone).is_some()
+            || world.get::<Tool>(clone).is_some());
     let mut instance = world.entity_mut(clone);
-    instance.insert_if_new(Transform::default());
+    if instance.contains::<Tool>() {
+        instance.insert(lightyear::prelude::DisableReplicateHierarchy);
+    }
+    if server.is_some() || local.is_some() || instance.contains::<ModuleScript>() {
+        instance.remove::<(Transform, GlobalTransform)>();
+    } else {
+        instance.insert_if_new(Transform::default());
+    }
     if let Some(script) = server {
         instance.insert(script);
     }
@@ -124,7 +135,7 @@ fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
         instance.insert_if_new(BrickPhysics::default());
         instance.insert(PreserveMeshTransform(mesh));
     }
-    if (is_brick || mesh.is_some())
+    if (is_brick || mesh.is_some() || instance.contains::<Tool>())
         && let Some(&transform) = instance.get::<Transform>()
     {
         instance.insert(NetworkTransform {

@@ -1,5 +1,6 @@
 use super::filter::is_managed_entity;
 use crate::common::game::bricks::components::Brick;
+use crate::studio::ui::tool_objects::ToolScene;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use std::collections::HashSet;
@@ -9,6 +10,7 @@ pub(crate) const EXPLORER_ROW_HEIGHT: f32 = 22.0;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum RowIcon {
     Brick,
+    Tool,
     Image,
     Texture,
     Mesh,
@@ -31,6 +33,7 @@ pub(crate) struct FlatRow {
 
 pub struct ExplorerRowCache {
     pub(crate) rows: Vec<FlatRow>,
+    pub(crate) workspace_end: usize,
     pub(crate) players: Vec<Entity>,
     pub(crate) dirty: bool,
     pub(crate) animating: bool,
@@ -42,6 +45,7 @@ impl Default for ExplorerRowCache {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
+            workspace_end: 0,
             players: Vec::new(),
             dirty: true,
             animating: false,
@@ -72,85 +76,21 @@ pub(crate) fn build_explorer_rows(
         Without<Camera3d>,
     >,
     ctx: &egui::Context,
-) {
+    scene: &ToolScene,
+) -> usize {
     rows.clear();
-    let mut roots = Vec::new();
-    for (
-        entity,
-        name,
-        parent_opt,
-        _,
-        brick_opt,
-        s_opt,
-        l_opt,
-        m_opt,
-        image_opt,
-        texture_opt,
-        mesh_opt,
-        sound_opt,
-    ) in explorer_query
-    {
-        let is_managed = name.as_str() == "Baseplate"
-            || brick_opt.is_some()
-            || s_opt.is_some()
-            || l_opt.is_some()
-            || m_opt.is_some()
-            || image_opt.is_some()
-            || texture_opt.is_some()
-            || mesh_opt.is_some()
-            || sound_opt.is_some();
-        if is_managed {
-            let is_root = if let Some(parent_comp) = parent_opt {
-                let parent = parent_comp.parent();
-                if let Ok((
-                    _,
-                    p_name,
-                    _,
-                    _,
-                    p_brick_opt,
-                    ps_opt,
-                    pl_opt,
-                    pm_opt,
-                    p_image_opt,
-                    p_texture_opt,
-                    p_mesh_opt,
-                    p_sound_opt,
-                )) = explorer_query.get(parent)
-                {
-                    !(p_name.as_str() == "Baseplate"
-                        || p_brick_opt.is_some()
-                        || ps_opt.is_some()
-                        || pl_opt.is_some()
-                        || pm_opt.is_some()
-                        || p_image_opt.is_some()
-                        || p_texture_opt.is_some()
-                        || p_mesh_opt.is_some()
-                        || p_sound_opt.is_some())
-                } else {
-                    true
-                }
-            } else {
-                true
-            };
-            if is_root {
-                roots.push((entity, name.as_str()));
+    let mut workspace_end = None;
+    for root in ordered_roots(explorer_query, scene) {
+        if scene.is_starter_pack(root) {
+            workspace_end = Some(rows.len());
+            for (child, _) in ordered_children(root, explorer_query, scene) {
+                push_node_recursive(child, 0, 1.0, explorer_query, rows, expanded, ctx, scene);
             }
-        }
-    }
-
-    roots.sort_by(|a, b| {
-        if a.1 == "Baseplate" {
-            std::cmp::Ordering::Less
-        } else if b.1 == "Baseplate" {
-            std::cmp::Ordering::Greater
         } else {
-            a.1.cmp(&b.1)
+            push_node_recursive(root, 0, 1.0, explorer_query, rows, expanded, ctx, scene);
         }
-    });
-
-    for (root_entity, _) in roots {
-        push_node_recursive(root_entity, 0, 1.0, explorer_query, rows, expanded, ctx);
     }
+    workspace_end.unwrap_or(rows.len())
 }
 
 pub(crate) fn push_node_recursive(
@@ -177,34 +117,18 @@ pub(crate) fn push_node_recursive(
     rows: &mut Vec<FlatRow>,
     expanded: &HashSet<Entity>,
     ctx: &egui::Context,
+    scene: &ToolScene,
 ) {
-    let Ok((
-        _,
-        _,
-        _,
-        children_opt,
-        _,
-        s_opt,
-        l_opt,
-        m_opt,
-        image_opt,
-        texture_opt,
-        mesh_opt,
-        sound_opt,
-    )) = explorer_query.get(entity)
+    let Ok((_, _, _, _, _, s_opt, l_opt, m_opt, image_opt, texture_opt, mesh_opt, sound_opt)) =
+        explorer_query.get(entity)
     else {
         return;
     };
-    let mut children = children_opt
-        .into_iter()
-        .flat_map(|children| children.iter())
-        .filter_map(|child| {
-            let (_, name, ..) = explorer_query.get(child).ok()?;
-            is_managed_entity(child, explorer_query).then_some((child, name.as_str()))
-        })
-        .peekable();
+    let children = ordered_children(entity, explorer_query, scene);
 
-    let icon = if image_opt.is_some() {
+    let icon = if scene.is_tool(entity) {
+        RowIcon::Tool
+    } else if image_opt.is_some() {
         RowIcon::Image
     } else if texture_opt.is_some() {
         RowIcon::Texture
@@ -222,7 +146,7 @@ pub(crate) fn push_node_recursive(
         RowIcon::Brick
     };
 
-    let has_children = children.peek().is_some();
+    let has_children = !children.is_empty();
     let is_expanded = has_children && expanded.contains(&entity);
     let expand_t = if has_children {
         ctx.animate_bool_with_time(
@@ -256,8 +180,6 @@ pub(crate) fn push_node_recursive(
         } else {
             child_parent_alpha
         };
-        let mut children: Vec<_> = children.collect();
-        children.sort_by_key(|&(_, name)| name);
         for (child, _) in children {
             push_node_recursive(
                 child,
@@ -267,9 +189,51 @@ pub(crate) fn push_node_recursive(
                 rows,
                 expanded,
                 ctx,
+                scene,
             );
         }
     }
+}
+
+fn ordered_roots(
+    explorer_query: &Query<
+        (
+            Entity,
+            &Name,
+            Option<&ChildOf>,
+            Option<&Children>,
+            Option<&Brick>,
+            Option<&crate::scripting::ecs::ServerScript>,
+            Option<&crate::scripting::ecs::LocalScript>,
+            Option<&crate::scripting::ecs::ModuleScript>,
+            Option<&crate::common::game::assets::components::Image>,
+            Option<&crate::common::game::assets::components::Texture>,
+            Option<&crate::common::game::assets::components::Mesh>,
+            Option<&crate::common::game::assets::components::Sound>,
+        ),
+        Without<Camera3d>,
+    >,
+    scene: &ToolScene,
+) -> Vec<Entity> {
+    let mut roots: Vec<_> = explorer_query
+        .iter()
+        .filter_map(|(entity, name, parent, ..)| {
+            (is_managed_entity(entity, explorer_query, scene)
+                && parent.is_none_or(|parent| {
+                    !is_managed_entity(parent.parent(), explorer_query, scene)
+                }))
+            .then_some((entity, name.as_str()))
+        })
+        .collect();
+    roots.sort_by_key(|&(entity, name)| {
+        (
+            scene.is_starter_pack(entity),
+            name != "Baseplate",
+            name,
+            entity,
+        )
+    });
+    roots.into_iter().map(|(entity, _)| entity).collect()
 }
 
 pub(crate) fn get_flat_ordered_entities(
@@ -290,84 +254,11 @@ pub(crate) fn get_flat_ordered_entities(
         ),
         Without<Camera3d>,
     >,
+    scene: &ToolScene,
 ) -> Vec<Entity> {
     let mut flat = Vec::new();
-    let mut roots = Vec::new();
-    for (
-        entity,
-        name,
-        parent_opt,
-        _,
-        brick_opt,
-        s_opt,
-        l_opt,
-        m_opt,
-        image_opt,
-        texture_opt,
-        mesh_opt,
-        sound_opt,
-    ) in explorer_query
-    {
-        let is_managed = name.as_str() == "Baseplate"
-            || brick_opt.is_some()
-            || s_opt.is_some()
-            || l_opt.is_some()
-            || m_opt.is_some()
-            || image_opt.is_some()
-            || texture_opt.is_some()
-            || mesh_opt.is_some()
-            || sound_opt.is_some();
-        if is_managed {
-            let is_root = if let Some(parent_comp) = parent_opt {
-                let parent = parent_comp.parent();
-                if let Ok((
-                    _,
-                    p_name,
-                    _,
-                    _,
-                    p_brick_opt,
-                    ps_opt,
-                    pl_opt,
-                    pm_opt,
-                    p_image_opt,
-                    p_texture_opt,
-                    p_mesh_opt,
-                    p_sound_opt,
-                )) = explorer_query.get(parent)
-                {
-                    !(p_name.as_str() == "Baseplate"
-                        || p_brick_opt.is_some()
-                        || ps_opt.is_some()
-                        || pl_opt.is_some()
-                        || pm_opt.is_some()
-                        || p_image_opt.is_some()
-                        || p_texture_opt.is_some()
-                        || p_mesh_opt.is_some()
-                        || p_sound_opt.is_some())
-                } else {
-                    true
-                }
-            } else {
-                true
-            };
-            if is_root {
-                roots.push((entity, name.as_str()));
-            }
-        }
-    }
-
-    roots.sort_by(|a, b| {
-        if a.1 == "Baseplate" {
-            std::cmp::Ordering::Less
-        } else if b.1 == "Baseplate" {
-            std::cmp::Ordering::Greater
-        } else {
-            a.1.cmp(&b.1)
-        }
-    });
-
-    for (root_entity, _) in roots {
-        traverse_node_recursive(root_entity, explorer_query, &mut flat);
+    for root in ordered_roots(explorer_query, scene) {
+        traverse_node_recursive(root, explorer_query, &mut flat, scene);
     }
     flat
 }
@@ -392,26 +283,42 @@ pub(crate) fn traverse_node_recursive(
         Without<Camera3d>,
     >,
     flat: &mut Vec<Entity>,
+    scene: &ToolScene,
 ) {
     flat.push(entity);
-    if let Ok((_, _, _, Some(children_comp), _, _, _, _, _, _, _, _)) = explorer_query.get(entity) {
-        let mut sorted_children: Vec<Entity> = children_comp
-            .iter()
-            .filter(|&child| is_managed_entity(child, explorer_query))
-            .collect();
-        sorted_children.sort_by(|&a, &b| {
-            let name_a = explorer_query
-                .get(a)
-                .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-                .unwrap_or("");
-            let name_b = explorer_query
-                .get(b)
-                .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str())
-                .unwrap_or("");
-            name_a.cmp(name_b)
-        });
-        for child in sorted_children {
-            traverse_node_recursive(child, explorer_query, flat);
-        }
+    for (child, _) in ordered_children(entity, explorer_query, scene) {
+        traverse_node_recursive(child, explorer_query, flat, scene);
     }
+}
+
+fn ordered_children<'a>(
+    entity: Entity,
+    explorer_query: &'a Query<
+        (
+            Entity,
+            &Name,
+            Option<&ChildOf>,
+            Option<&Children>,
+            Option<&Brick>,
+            Option<&crate::scripting::ecs::ServerScript>,
+            Option<&crate::scripting::ecs::LocalScript>,
+            Option<&crate::scripting::ecs::ModuleScript>,
+            Option<&crate::common::game::assets::components::Image>,
+            Option<&crate::common::game::assets::components::Texture>,
+            Option<&crate::common::game::assets::components::Mesh>,
+            Option<&crate::common::game::assets::components::Sound>,
+        ),
+        Without<Camera3d>,
+    >,
+    scene: &ToolScene,
+) -> Vec<(Entity, &'a str)> {
+    let mut children = Vec::new();
+    if let Ok((_, _, _, Some(entities), ..)) = explorer_query.get(entity) {
+        children.extend(entities.iter().filter_map(|child| {
+            let (_, name, ..) = explorer_query.get(child).ok()?;
+            is_managed_entity(child, explorer_query, scene).then_some((child, name.as_str()))
+        }));
+        children.sort_by_key(|&(_, name)| name);
+    }
+    children
 }

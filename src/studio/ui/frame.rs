@@ -113,7 +113,7 @@ pub fn studio_ui(
     layout.save(ctx);
 
     if let Some(canvas) = editor_viewport.canvas.filter(|_| !onboarding_active) {
-        viewport::draw_context_menu(ctx, canvas, &mut ui_res, &mut ui_state, &queries);
+        viewport::draw_context_menu(ctx, canvas, &mut ui_res, &mut ui_state, &queries, &icons);
         let pointer_over_ui = !editor_viewport.allows_pointer(ctx) || panel_layout.dragging;
         let anchor = viewport::camera_controls_anchor(canvas);
         indicator::draw_indicator(

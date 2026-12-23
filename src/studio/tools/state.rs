@@ -54,8 +54,7 @@ pub struct DragStartData {
 pub struct DragState {
     pub active: bool,
     pub gizmo_entity: Option<Entity>,
-    pub start_translation: Option<Vec3>,
-    pub start_scale: Option<Vec3>,
+    pub(crate) tool_bounds: Option<crate::studio::gizmos::ToolBounds>,
     pub start_cursor: Option<Vec2>,
     pub start_rotation_angle: Option<f32>,
     pub accumulated_displacement: f32,

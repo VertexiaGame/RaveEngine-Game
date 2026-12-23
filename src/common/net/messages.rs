@@ -14,7 +14,7 @@ pub struct PlayerMoveMessage {
     pub yaw: f32,
     pub in_first_person: bool,
     pub in_shift_lock: bool,
-    pub teleport_epoch: u32, // last teleport applied by the client
+    pub teleport_epoch: u32,
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
@@ -25,7 +25,13 @@ pub struct ResetCharacterRequest {
 #[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
 pub struct ToggleToolRequest {
     pub generation: u32,
-    pub slot: u8,
+    pub slot: u32,
+}
+
+#[derive(Message, Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct ActivateToolRequest {
+    pub generation: u32,
+    pub tool: i32,
 }
 
 #[derive(Message, Serialize, Deserialize, Debug, Clone)]

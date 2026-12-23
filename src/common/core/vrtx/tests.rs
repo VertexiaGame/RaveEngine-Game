@@ -145,6 +145,7 @@ fn sample_state() -> VrtxFileState {
             -0.3,
             0.1,
         )),
+        tools: Vec::new(),
         bricks: vec![
             VrtxBrick {
                 spawn_location: None,
@@ -208,6 +209,7 @@ fn sample_state() -> VrtxFileState {
                 asset_id: 123,
                 face: None,
                 parent_name: None,
+                parent_brick_index: None,
                 transform: Transform::from_xyz(4.0, 1.5, 2.0).with_scale(Vec3::new(2.0, 2.0, 0.01)),
             },
             VrtxImage {
@@ -215,6 +217,7 @@ fn sample_state() -> VrtxFileState {
                 asset_id: 456,
                 face: Some("top".to_string()),
                 parent_name: Some("Baseplate".to_string()),
+                parent_brick_index: None,
                 transform: Transform::from_xyz(0.0, 0.5, 0.0),
             },
         ],
@@ -337,6 +340,34 @@ fn spawn_location_round_trip_preserves_settings_and_legacy_bricks() {
 }
 
 #[test]
+fn authored_tools_round_trip_with_mixed_geometry_and_legacy_maps_stay_readable() {
+    let mut state = sample_state();
+    let mut tool = crate::common::game::tools::new_tool(Transform::from_xyz(2.0, 3.0, 4.0), true);
+    tool.settings.disable_step_pickup = true;
+    tool.settings.enabled = false;
+    tool.settings.grip = Transform::from_xyz(0.1, 0.2, 0.3).with_rotation(Quat::from_rotation_y(0.75));
+    tool.scripts.push(VrtxScript {
+        name: "Use".into(), script_type: 0, code: "print('tool')".into(), parent_name: None, enabled: true,
+    });
+    tool.bricks[0].transform.translation = Vec3::new(0.1, 0.3, -0.2);
+    let mut mesh = state.meshes[0].clone();
+    mesh.parent_name = None;
+    tool.meshes.push(mesh);
+    state.tools = vec![tool.clone()];
+    assert_eq!(round_trip(&state).tools, vec![tool]);
+
+    state.version = 19;
+    let legacy = round_trip(&state);
+    assert!(legacy.tools[0].starter_pack);
+    assert!(legacy.tools[0].settings.enabled);
+    assert_eq!(legacy.tools[0].settings.grip, Transform::IDENTITY);
+    assert!(legacy.tools[0].scripts.is_empty());
+
+    state.version = 18;
+    assert!(round_trip(&state).tools.is_empty());
+}
+
+#[test]
 fn scripts_round_trip_preserves_all_properties() {
     let state = sample_state();
     let loaded = round_trip(&state);
@@ -405,7 +436,8 @@ fn players_round_trip_with_defaults_is_stable() {
 
 #[test]
 fn images_round_trip_preserves_all_properties() {
-    let state = sample_state();
+    let mut state = sample_state();
+    state.images[1].parent_brick_index = Some(0);
     let loaded = round_trip(&state);
 
     assert_eq!(loaded.images.len(), 2);
@@ -414,12 +446,14 @@ fn images_round_trip_preserves_all_properties() {
     assert_eq!(loaded.images[0].asset_id, 123);
     assert_eq!(loaded.images[0].face, None);
     assert_eq!(loaded.images[0].parent_name, None);
+    assert_eq!(loaded.images[0].parent_brick_index, None);
     assert_transform_eq(&loaded.images[0].transform, &state.images[0].transform);
 
     assert_eq!(loaded.images[1].name, "Decal");
     assert_eq!(loaded.images[1].asset_id, 456);
     assert_eq!(loaded.images[1].face, Some("top".to_string()));
     assert_eq!(loaded.images[1].parent_name, Some("Baseplate".to_string()));
+    assert_eq!(loaded.images[1].parent_brick_index, Some(0));
     assert_transform_eq(&loaded.images[1].transform, &state.images[1].transform);
 }
 
@@ -531,6 +565,7 @@ fn empty_state_round_trip() {
         lighting: VrtxLighting::default(),
         players: VrtxPlayers::default(),
         camera_transform: Transform::IDENTITY,
+        tools: Vec::new(),
         bricks: Vec::new(),
         scripts: Vec::new(),
         images: Vec::new(),

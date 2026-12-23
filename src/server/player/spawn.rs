@@ -11,7 +11,6 @@ use rand::RngExt;
 use rand::seq::IteratorRandom;
 use std::collections::HashSet;
 
-/// Map parts at the ECS root represent direct children of Workspace.
 #[derive(Component)]
 pub(crate) struct MapSpawnLocation;
 
@@ -73,7 +72,6 @@ pub(crate) fn is_in_workspace(
 
 impl SpawnLocations<'_, '_> {
     fn world_affine(&self, entity: Entity, local: &Transform) -> Affine3A {
-        // Read current transforms even if a script moved the part this frame.
         let mut affine = local.compute_affine();
         let mut ancestor = entity;
         while let Ok(parent) = self.parents.get(ancestor) {
@@ -132,7 +130,6 @@ impl SpawnLocations<'_, '_> {
             && affine.matrix3.x_axis.y.abs() * half.x < 0.001
             && affine.matrix3.z_axis.y.abs() * half.z < 0.001
         {
-            // Leave room for the player collider at any pad yaw.
             let inset = PLAYER_HALF_WIDTH.hypot(PLAYER_HALF_DEPTH);
             for (axis, extent) in [
                 (affine.matrix3.x_axis, half.x),
@@ -171,8 +168,6 @@ impl SpawnLocations<'_, '_> {
             return candidate;
         }
 
-        // Prefer the center to an obstructed random point. Clear the top of
-        // stacked parts until the entire player fits in the next gap.
         center_obstacles.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let mut position = center;
         for (bottom, top) in center_obstacles {

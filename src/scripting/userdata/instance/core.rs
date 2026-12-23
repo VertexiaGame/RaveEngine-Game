@@ -1,3 +1,4 @@
+use crate::common::game::tools::{Backpack, StarterPack, Tool};
 use crate::common::game::bricks::components::Brick;
 use crate::common::net::components::{
     AssetServiceContainer, LightingServiceContainer, Player, PlayersServiceContainer,
@@ -31,6 +32,15 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     }
     if world.get::<CharacterRootPart>(entity).is_some() {
         return "Part";
+    }
+    if world.get::<Tool>(entity).is_some() {
+        return "Tool";
+    }
+    if world.get::<Backpack>(entity).is_some() {
+        return "Backpack";
+    }
+    if world.get::<StarterPack>(entity).is_some() {
+        return "StarterPack";
     }
     if world.get::<WorkspaceRoot>(entity).is_some() {
         return "Workspace";
@@ -130,6 +140,7 @@ pub fn find_service_entity(world: &World, service_name: &str) -> Option<Entity> 
         "Lighting" => (world.component_id::<LightingServiceContainer>(), |cache| {
             cache.lighting
         }),
+        "StarterPack" => (world.component_id::<StarterPack>(), |cache| cache.starter_pack),
         "AssetService" => (world.component_id::<AssetServiceContainer>(), |cache| {
             cache.asset_service
         }),
@@ -154,6 +165,7 @@ pub fn find_service_entity(world: &World, service_name: &str) -> Option<Entity> 
 
 pub(super) fn is_service(world: &World, entity: Entity) -> bool {
     world.get::<WorkspaceRoot>(entity).is_some()
+        || world.get::<StarterPack>(entity).is_some()
         || world.get::<PlayersServiceContainer>(entity).is_some()
         || world.get::<LightingServiceContainer>(entity).is_some()
         || world.get::<AssetServiceContainer>(entity).is_some()
@@ -162,6 +174,7 @@ pub(super) fn is_service(world: &World, entity: Entity) -> bool {
 pub(super) fn is_engine_owned(world: &World, entity: Entity) -> bool {
     use crate::scripting::plugin::player_life::{CharacterModel, CharacterRootPart, Humanoid};
     is_service(world, entity)
+        || world.get::<Backpack>(entity).is_some()
         || world.get::<Player>(entity).is_some()
         || world.get::<CharacterModel>(entity).is_some()
         || world.get::<CharacterRootPart>(entity).is_some()
@@ -169,12 +182,15 @@ pub(super) fn is_engine_owned(world: &World, entity: Entity) -> bool {
 }
 
 pub(crate) fn try_get_service(lua: &Lua, world: &World, key: &str) -> Option<LuaResult<LuaValue>> {
-    if !matches!(key, "Workspace" | "Players" | "Lighting" | "AssetService") {
+    if !matches!(key, "Workspace" | "Players" | "Lighting" | "AssetService" | "StarterPack") {
         return None;
     }
     Some(match find_service_entity(world, key) {
         Some(_) if key == "Workspace" => lua
             .create_userdata(crate::scripting::services::workspace::WorkspaceService)
+            .map(LuaValue::UserData),
+        Some(_) if key == "StarterPack" => lua
+            .create_userdata(crate::scripting::services::starter_pack::StarterPackService)
             .map(LuaValue::UserData),
         Some(entity) => lua
             .create_userdata(Instance { entity })

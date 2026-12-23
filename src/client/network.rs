@@ -82,7 +82,7 @@ pub(crate) fn on_player_removed(
         trigger.entity
     );
     if let Ok(mut entity_cmd) = commands.get_entity(trigger.entity) {
-        entity_cmd.despawn();
+        entity_cmd.try_despawn();
     }
 }
 
@@ -127,7 +127,7 @@ pub(crate) fn send_player_moves(
         yaw: camera_settings.yaw,
         in_first_person: camera_settings.current_distance <= 0.6,
         in_shift_lock: camera_settings.shift_lock,
-        teleport_epoch: interp.teleport_epoch, // send the epoch that matches the local position
+        teleport_epoch: interp.teleport_epoch,
     };
 
     let now = std::time::Instant::now();

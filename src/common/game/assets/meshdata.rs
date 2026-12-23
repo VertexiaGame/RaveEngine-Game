@@ -300,8 +300,8 @@ fn append_triangles(
             out.positions.push(positions[index]);
             let normal = normals
                 .get(index)
-                .copied()
-                .filter(|normal| normal.iter().all(|value| value.is_finite()));
+                .and_then(|&normal| Vec3::from(normal).try_normalize())
+                .map(|normal| normal.to_array());
             out.normals.push(normal.unwrap_or(fallback));
             if include_uvs {
                 let uv = uvs
@@ -565,18 +565,24 @@ fn bake_node_scale(data: &mut LoadedMeshData, node_scale: Vec3) {
     if node_scale == Vec3::ONE {
         return;
     }
-    let safe_scale = node_scale.max(Vec3::splat(1e-8));
-    let inv = Vec3::ONE / safe_scale;
-    for p in &mut data.positions {
-        p[0] *= safe_scale.x;
-        p[1] *= safe_scale.y;
-        p[2] *= safe_scale.z;
+    let safe_scale = Vec3::from_array(
+        node_scale.to_array().map(|axis| axis.abs().max(1e-8).copysign(axis)),
+    );
+    let inv = safe_scale.recip();
+    for position in &mut data.positions {
+        *position = (Vec3::from(*position) * safe_scale).to_array();
     }
-    for n in &mut data.normals {
-        let v = Vec3::new(n[0], n[1], n[2]) * inv;
-        let len = v.length();
-        if len > 1e-8 {
-            *n = [v.x / len, v.y / len, v.z / len];
+    for normal in &mut data.normals {
+        if let Some(transformed) = (Vec3::from(*normal) * inv).try_normalize() {
+            *normal = transformed.to_array();
+        }
+    }
+    if safe_scale.x.is_sign_negative()
+        ^ safe_scale.y.is_sign_negative()
+        ^ safe_scale.z.is_sign_negative()
+    {
+        for triangle in data.indices.chunks_exact_mut(3) {
+            triangle.swap(1, 2);
         }
     }
 }
@@ -704,6 +710,15 @@ mod tests {
         assert!((loaded.rotation.y - 0.70710677).abs() < 1e-4);
         assert_eq!(loaded.mesh.indices.len(), 3);
         assert_vec3_eq(mesh_bounds(&loaded.mesh), Vec3::new(2.0, 2.0, 0.0));
+
+        let mirrored_json = json.replace("[2.0, 2.0, 2.0]", "[-2.0, 2.0, 2.0]");
+        let mirrored = load_glb(&build_glb(&mirrored_json, &triangle_bin())).unwrap();
+        assert_vec3_eq(mirrored.size, loaded.size);
+        let [a, b, c] = [0, 1, 2].map(|i| {
+            Vec3::from(mirrored.mesh.positions[mirrored.mesh.indices[i] as usize])
+        });
+        let normal = Vec3::from(mirrored.mesh.normals[0]);
+        assert!((b - a).cross(c - a).dot(normal) > 0.0);
     }
 
     #[test]

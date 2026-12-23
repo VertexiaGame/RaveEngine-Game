@@ -69,13 +69,15 @@ pub fn load_fallback_map(commands: &mut Commands) {
     ));
 }
 
-pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
+pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>, packs: Query<Entity, With<crate::common::game::tools::StarterPack>>) {
     let mut loaded = false;
     info!("Loading map: {}", settings.map_path);
 
+    let starter_pack = packs.iter().next().unwrap_or_else(|| crate::common::game::tools::StarterPack::spawn(&mut commands).id());
     let loaded_state = VrtxFileState::load_from_file(&settings.map_path).ok();
 
     if let Some(state) = loaded_state {
+        super::player::tools::load_tools(&mut commands, starter_pack, state.tools);
         commands.insert_resource(avian3d::prelude::Gravity(state.gravity));
         if let Ok(mut shared) = crate::studio::tools::SHARED_PLAYERS_SERVICE.write() {
             *shared = crate::studio::tools::PlayersService {
@@ -89,9 +91,11 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
         }
         let mut named_entities =
             std::collections::HashMap::with_capacity(state.bricks.len() + state.meshes.len());
+        let mut brick_entities = Vec::with_capacity(state.bricks.len());
         for brick in state.bricks {
             let name = brick.name.clone();
             let entity = spawn_brick_entity(&mut commands, brick);
+            brick_entities.push(entity);
             named_entities.insert(name, entity);
         }
         let mut mesh_entities: Vec<(Entity, u32, Option<String>)> = Vec::with_capacity(state.meshes.len());
@@ -146,6 +150,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
             }
         }
         for image in state.images {
+            let parent = image.resolve_parent(&brick_entities, &named_entities);
             let face = image
                 .face
                 .as_deref()
@@ -167,10 +172,8 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>) {
                 Replicate::default(),
             ));
             let new_image_entity = cmd.id();
-            if let Some(ref p_name) = image.parent_name {
-                if let Some(&parent_entity) = named_entities.get(p_name) {
-                    commands.entity(parent_entity).add_child(new_image_entity);
-                }
+            if let Some(parent) = parent {
+                commands.entity(parent).add_child(new_image_entity);
             }
         }
         for script in state.scripts {
@@ -333,7 +336,7 @@ pub fn spawn_brick_entity(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::core::vrtx::{FORMAT_VERSION, VrtxImage, VrtxMesh, VrtxScript, VrtxSettings};
+    use crate::common::core::vrtx::{EXPLICIT_TEXTURES_VERSION, FORMAT_VERSION, VrtxImage, VrtxMesh, VrtxScript, VrtxSettings};
     use crate::scripting::testing::{eval, test_vm};
 
     #[test]
@@ -341,7 +344,7 @@ mod tests {
         use crate::common::game::assets::components::{Mesh, Texture};
 
         let directory = std::env::temp_dir();
-        for version in [FORMAT_VERSION - 1, FORMAT_VERSION] {
+        for version in [EXPLICIT_TEXTURES_VERSION - 1, EXPLICIT_TEXTURES_VERSION, FORMAT_VERSION] {
             let path = directory.join(format!("vrtx_texture_{}_{version}.vrtx", std::process::id()));
             let map_path = path.to_str().unwrap();
             let state = VrtxFileState {
@@ -356,6 +359,7 @@ mod tests {
                 lighting: default(),
                 players: default(),
                 camera_transform: Transform::IDENTITY,
+                tools: Vec::new(),
                 bricks: Vec::new(),
                 scripts: Vec::new(),
                 images: Vec::new(),
@@ -392,7 +396,7 @@ mod tests {
             let world = app.world_mut();
             let mesh = world.query_filtered::<Entity, With<Mesh>>().single(world).unwrap();
             let mut textures = world.query::<(&Texture, &ChildOf, &Replicate)>();
-            if version == FORMAT_VERSION {
+            if version >= EXPLICIT_TEXTURES_VERSION {
                 assert_eq!(textures.iter(world).count(), 0);
             } else {
                 let (texture, parent, _) = textures.single(world).unwrap();
@@ -416,6 +420,7 @@ mod tests {
             lighting: default(),
             players: default(),
             camera_transform: Transform::IDENTITY,
+            tools: Vec::new(),
             bricks: Vec::new(),
             scripts: vec![VrtxScript {
                 name: "3".into(),
@@ -430,6 +435,7 @@ mod tests {
                 transform: Transform::IDENTITY,
                 face: None,
                 parent_name: Some("TeaPart".into()),
+                parent_brick_index: None,
             }],
             meshes: vec![VrtxMesh {
                 name: "TeaPart".into(),

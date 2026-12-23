@@ -303,7 +303,6 @@ fn history_weight(previous: Mat4, current: Mat4, samples: f32, strength: f32) ->
         .max(delta.y_axis.length())
         .max(delta.z_axis.length());
     let motion = (rotation / 1.0e-3).max(delta.w_axis.length() / 0.5);
-    // A freshly restored frame should count as one sample, even at high strength.
     (strength * (1.0 - motion).clamp(0.0, 1.0)).min(samples / (samples + 1.0))
 }
 

@@ -435,7 +435,6 @@ impl StudioLayout {
         let pos = clamp_floating_position(panel.float_pos, workspace);
         let is_viewport = kind == PanelKind::Viewport;
         egui::Area::new(Id::new((kind.id(), "floating_area")))
-            // The camera is behind the UI. Other floating panels must cover its cutout.
             .order(if is_viewport {
                 egui::Order::Background
             } else {
@@ -448,7 +447,6 @@ impl StudioLayout {
             .fade_in(!is_viewport)
             .show(ctx, |ui| {
                 let window_pos = ui.min_rect().min;
-                // A filled window shadow would be visible through a transparent scene surface.
                 let frame = components::raised_frame(ui.style())
                     .inner_margin(ui.spacing().menu_margin)
                     .shadow(egui::epaint::Shadow::NONE);

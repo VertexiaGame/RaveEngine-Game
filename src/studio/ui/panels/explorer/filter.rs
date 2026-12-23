@@ -4,6 +4,7 @@ use crate::studio::ui::CopiedEntityBuffer;
 use crate::studio::ui::HierarchyDraggedEntity;
 use crate::studio::ui::panels::context_menu::draw_entity_context_menu;
 use crate::studio::ui::resources::ActiveScriptEditor;
+use crate::studio::ui::tool_objects::ToolScene;
 use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -28,9 +29,25 @@ pub(crate) fn is_managed_entity(
         ),
         Without<Camera3d>,
     >,
+    scene: &ToolScene,
 ) -> bool {
-    if let Ok((_, name, _, _, brick_opt, s_opt, l_opt, m_opt, image_opt, texture_opt, mesh_opt, sound_opt)) =
-        query.get(entity)
+    if scene.is_tool(entity) || scene.is_starter_pack(entity) {
+        return true;
+    }
+    if let Ok((
+        _,
+        name,
+        _,
+        _,
+        brick_opt,
+        s_opt,
+        l_opt,
+        m_opt,
+        image_opt,
+        texture_opt,
+        mesh_opt,
+        sound_opt,
+    )) = query.get(entity)
     {
         name.as_str() == "Baseplate"
             || brick_opt.is_some()
@@ -87,7 +104,11 @@ pub(crate) fn is_descendant(
     false
 }
 
-pub(crate) fn perform_range_selection(entity: Entity, pool: &[Entity], selection: &mut ResMut<Selection>) {
+pub(crate) fn perform_range_selection(
+    entity: Entity,
+    pool: &[Entity],
+    selection: &mut ResMut<Selection>,
+) {
     if pool.is_empty() {
         return;
     }

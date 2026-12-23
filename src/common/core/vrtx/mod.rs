@@ -7,7 +7,7 @@ pub mod writer;
 
 pub use types::{
     EXPLICIT_TEXTURES_VERSION, FORMAT_VERSION, VrtxBrick, VrtxFileState, VrtxImage, VrtxLighting, VrtxMesh, VrtxPlayers,
-    VrtxScript, VrtxSettings, VrtxSound, VrtxTexture,
+    VrtxScript, VrtxSettings, VrtxSound, VrtxTexture, VrtxTool,
 };
 
 impl VrtxFileState {

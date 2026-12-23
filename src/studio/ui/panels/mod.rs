@@ -6,8 +6,8 @@ pub mod properties;
 pub mod settings;
 pub mod top_bar;
 
-pub use context_menu::draw_entity_context_menu;
-pub use explorer::draw_explorer;
+pub(super) use context_menu::draw_entity_context_menu;
+pub(super) use explorer::draw_explorer;
 pub use onboarding::draw_onboarding;
 pub use output::{OutputPanelState, OutputTab, draw_output};
 pub use properties::{

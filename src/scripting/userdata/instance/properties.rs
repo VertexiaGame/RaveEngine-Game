@@ -1,3 +1,4 @@
+use crate::common::game::tools::Tool;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use mlua::prelude::*;
@@ -25,6 +26,14 @@ pub(crate) fn try_get_property(
     key: &str,
 ) -> Option<LuaResult<LuaValue>> {
     match key {
+        "Grip" if world.get::<Tool>(this.entity).is_some() => {
+            let grip = world.get::<Tool>(this.entity)?.grip;
+            Some(lua.create_userdata(CFrame { position: grip.translation / 0.28, rotation: grip.rotation }).map(LuaValue::UserData))
+        }
+        "Enabled" | "DisableStepPickup" if world.get::<Tool>(this.entity).is_some() => {
+            let tool = world.get::<Tool>(this.entity)?;
+            Some(Ok(LuaValue::Boolean(if key == "Enabled" { tool.enabled } else { tool.disable_step_pickup })))
+        }
         "Name" => Some(
             (|| -> LuaResult<LuaValue> {
                 let name = world
@@ -306,6 +315,23 @@ pub(crate) fn try_set_property(
     value: LuaValue,
 ) -> Option<LuaResult<()>> {
     match key {
+        "Grip" if world.get::<Tool>(this.entity).is_some() => Some((|| {
+            let LuaValue::UserData(value) = value else { return Err(LuaError::runtime("Grip expects a CFrame")) };
+            let grip = value.borrow::<CFrame>()?;
+            if !grip.position.is_finite() || !grip.rotation.is_finite() || grip.rotation.length_squared() <= f32::EPSILON {
+                return Err(LuaError::runtime("Grip expects a finite CFrame"));
+            }
+            world.get_mut::<Tool>(this.entity).unwrap().grip = Transform::from_translation(grip.position * 0.28)
+                .with_rotation(grip.rotation.normalize());
+            Ok(())
+        })()),
+        "Enabled" | "DisableStepPickup" if world.get::<Tool>(this.entity).is_some() => {
+            Some(world.get_mut::<Tool>(this.entity).map(|mut tool| {
+                let LuaValue::Boolean(flag) = value else { return Err(LuaError::runtime(format!("{key} expects a boolean"))) };
+                if key == "Enabled" { tool.enabled = flag; } else { tool.disable_step_pickup = flag; }
+                Ok(())
+            })?)
+        }
         "Name" => Some(
             (|| -> LuaResult<()> {
                 if let LuaValue::String(s) = value {
@@ -326,7 +352,6 @@ pub(crate) fn try_set_property(
                             Vec3::ZERO
                         };
 
-                        // server players need a physics and network update
                         if world
                             .get::<crate::server::player::ServerMoveState>(this.entity)
                             .is_some()

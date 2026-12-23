@@ -56,6 +56,9 @@ enum VisualChildAsset {
 
 #[derive(Clone, Debug)]
 pub struct BrickData {
+    pub server_script: Option<crate::common::core::vrtx::VrtxScript>,
+    pub tool: Option<crate::common::game::tools::Tool>,
+    pub owned_children: Vec<(Entity, BrickData)>,
     pub global_transform: Option<GlobalTransform>,
     pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
     pub transform: Transform,
@@ -79,6 +82,15 @@ pub struct BrickData {
 }
 
 impl BrickData {
+    pub(crate) fn tool_script(name: &Name, script: &crate::scripting::ecs::ServerScript, parent: Option<Entity>) -> Self {
+        Self {
+            server_script: Some(crate::common::core::vrtx::VrtxScript {
+                name: name.to_string(), script_type: 0, code: script.code.clone(), enabled: script.enabled, parent_name: None,
+            }),
+            ..Self::object(name.to_string(), parent)
+        }
+    }
+
     pub(crate) fn texture(parent: Entity) -> Self {
         Self {
             texture: Some(Texture { asset_id: 0, is_decal: true }),
@@ -95,6 +107,9 @@ impl BrickData {
 
     pub(crate) fn object(name: impl Into<String>, parent: Option<Entity>) -> Self {
         Self {
+            server_script: None,
+            tool: None,
+            owned_children: Vec::new(),
             global_transform: None,
             spawn_location: None,
             transform: Transform::IDENTITY,
@@ -118,7 +133,6 @@ impl BrickData {
     }
 
     pub fn export_transform(&self) -> Transform {
-        // VRTX brick records live at the map root.
         if self.spawn_location.is_some() && self.parent.is_some() {
             if let Some(global) = self.global_transform {
                 return global.compute_transform();
@@ -128,6 +142,12 @@ impl BrickData {
     }
 
     pub fn remap(&mut self, old: Entity, new: Entity) {
+        for (entity, data) in &mut self.owned_children {
+            if *entity == old {
+                *entity = new;
+            }
+            data.remap(old, new);
+        }
         if let Some(p) = &mut self.parent {
             if *p == old {
                 *p = new;
@@ -150,11 +170,25 @@ pub(crate) fn spawn_from_data_with_children(
     data: &BrickData,
     mut child_spawned: impl FnMut(Entity, Entity),
 ) -> Entity {
-    let mut spawned = commands.spawn((
-        data.transform,
-        Name::new(data.name.clone()),
-        Pickable::default(),
-    ));
+    spawn_tree(commands, data, data.parent, false, &mut child_spawned)
+}
+
+fn spawn_tree(
+    commands: &mut Commands,
+    data: &BrickData,
+    parent: Option<Entity>,
+    owned_geometry: bool,
+    child_spawned: &mut impl FnMut(Entity, Entity),
+) -> Entity {
+    let mut spawned = commands.spawn(Name::new(data.name.clone()));
+    if let Some(script) = &data.server_script {
+        spawned.insert(crate::scripting::ecs::ServerScript { code: script.code.clone(), enabled: script.enabled, ..default() });
+    } else {
+        spawned.insert((data.transform, Pickable::default()));
+    }
+    if let Some(tool) = data.tool {
+        spawned.insert(tool);
+    }
     if let Some(spawn_location) = data.spawn_location {
         spawned.insert(spawn_location);
     }
@@ -176,12 +210,15 @@ pub(crate) fn spawn_from_data_with_children(
     }
     if let Some(ref mesh_asset) = data.mesh_asset {
         spawned.insert(*mesh_asset);
+        if owned_geometry {
+            spawned.insert(crate::common::game::assets::meshes::PreserveMeshTransform(*mesh_asset));
+        }
     }
     if let Some(texture) = data.texture {
         spawned.insert(texture);
     }
     if let Some(image) = data.image {
-        spawned.insert((image, Visibility::Visible));
+        spawned.insert((image, Visibility::Inherited));
     }
     if let Some(ref sound_asset) = data.sound_asset {
         spawned.insert(*sound_asset);
@@ -212,17 +249,42 @@ pub(crate) fn spawn_from_data_with_children(
                 spawned.insert(texture);
             }
             VisualChildAsset::Image(image, transform) => {
-                spawned.insert((image, transform, Pickable::default(), Visibility::Visible));
+                spawned.insert((image, transform, Pickable::default(), Visibility::Inherited));
             }
         }
         child_spawned(child.entity, spawned.id());
     }
-    if let Some(parent) = data.parent {
+    for (old, child) in &data.owned_children {
+        let entity = spawn_tree(commands, child, Some(new_entity), true, child_spawned);
+        child_spawned(*old, entity);
+    }
+    if let Some(parent) = parent {
         if let Ok(mut p_cmd) = commands.get_entity(parent) {
             p_cmd.add_child(new_entity);
         }
     }
     new_entity
+}
+
+pub(crate) fn capture_tool_tree(
+    entity: Entity,
+    settings: crate::common::game::tools::Tool,
+    hierarchy: &Query<&Children>,
+    capture: impl Fn(Entity) -> Option<BrickData>,
+) -> Option<BrickData> {
+    let mut data = capture(entity)?;
+    data.tool = Some(settings);
+    let mut queue = vec![(entity, &mut data)];
+    while let Some((parent, parent_data)) = queue.pop() {
+        if let Ok(children) = hierarchy.get(parent) {
+            parent_data.owned_children = children.iter()
+                .filter(|&child| !parent_data.visual_children.iter().any(|visual| visual.entity == child))
+                .filter_map(|child| capture(child).map(|data| (child, data)))
+                .collect();
+            queue.extend(parent_data.owned_children.iter_mut().map(|(child, data)| (*child, data)));
+        }
+    }
+    Some(data)
 }
 
 pub fn capture_brick_data(
@@ -274,6 +336,9 @@ pub fn capture_brick_data(
             .map(|s| s.shape)
             .unwrap_or(BrickShape::Block);
         Some(BrickData {
+            server_script: None,
+            tool: None,
+            owned_children: Vec::new(),
             global_transform: Some(*global),
             spawn_location: spawn_locations.get(entity).ok().copied(),
             transform: *transform,

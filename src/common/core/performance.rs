@@ -472,7 +472,6 @@ pub fn apply_graphics_settings(
             continue;
         }
 
-        // These Bevy passes assume viewport coordinates and render target coordinates match.
         let full_target = camera.viewport.is_none();
         let want_taa = settings.taa && full_target;
         let want_ssao = settings.ssao && full_target;

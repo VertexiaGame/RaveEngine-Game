@@ -1,6 +1,6 @@
 use crate::client::LocalPlayer;
 use crate::client::avatar::image::decode_ui_image;
-use crate::common::net::messages::{GameChannel, ToggleToolRequest};
+use crate::common::net::messages::{ActivateToolRequest, GameChannel, ToggleToolRequest};
 use crate::common::net::player_life::PlayerLife;
 use crate::common::net::tool_loadout::{TOOL_HOTBAR_SLOTS, ToolLoadout};
 use bevy::prelude::*;
@@ -34,6 +34,7 @@ const SLOT_KEYS: [(KeyCode, KeyCode); TOOL_HOTBAR_SLOTS] = [
 pub(crate) struct ToolHudTextures {
     icons: Option<[Option<egui::TextureId>; 2]>,
     thumbnails: ToolThumbnails,
+    backpack_open: bool,
 }
 
 pub(crate) fn draw_tool_hud(
@@ -42,13 +43,16 @@ pub(crate) fn draw_tool_hud(
     mut textures: Local<ToolHudTextures>,
     keys: Res<ButtonInput<KeyCode>>,
     menu: Res<MainMenuState>,
+    mouse: Res<ButtonInput<MouseButton>>,
     players: Query<(&PlayerLife, Option<&ToolLoadout>), With<LocalPlayer>>,
-    mut senders: Query<&mut MessageSender<ToggleToolRequest>, With<Connected>>,
+    mut senders: Query<(&mut MessageSender<ToggleToolRequest>, &mut MessageSender<ActivateToolRequest>), With<Connected>>,
 ) {
     let Some((life, loadout)) = players.iter().next() else {
         return;
     };
-    let slots = loadout.map_or([None; TOOL_HOTBAR_SLOTS], |loadout| *loadout.slots());
+    let slots: [Option<i32>; TOOL_HOTBAR_SLOTS] = std::array::from_fn(|slot| {
+        loadout.and_then(|loadout| loadout.slots().get(slot).copied().flatten())
+    });
     let equipped = loadout.and_then(ToolLoadout::equipped_slot);
     let [shield, backpack] = *textures.icons.get_or_insert_with(|| {
         [SHIELD_PNG, BACKPACK_PNG].map(|bytes| {
@@ -57,7 +61,7 @@ pub(crate) fn draw_tool_hud(
         })
     });
     let thumbnails = slots
-        .map(|id| id.and_then(|id| textures.thumbnails.texture(id, &mut contexts, &mut images)));
+        .map(|id| id.filter(|&id| id > 0).and_then(|id| textures.thumbnails.texture(id, &mut contexts, &mut images)));
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -108,6 +112,11 @@ pub(crate) fn draw_tool_hud(
                 egui::vec2(38.0, 43.0) * scale,
             );
 
+            if ui.interact(bag_rect, ui.id().with("backpack"), egui::Sense::click())
+                .on_hover_text("Backpack").clicked() && can_toggle
+            {
+                textures.backpack_open = !textures.backpack_open;
+            }
             let mut clicked = None;
             for (slot, (id, thumbnail)) in slots.into_iter().zip(thumbnails).enumerate() {
                 let center = row_center
@@ -127,18 +136,51 @@ pub(crate) fn draw_tool_hud(
                     }
                 }
                 paint_slot(ui.painter(), rect, slot, thumbnail, selected, scale);
+                if let Some(name) = loadout.and_then(|loadout| loadout.name(slot)) {
+                    let label_rect = rect.shrink(5.0 * scale);
+                    ui.painter().with_clip_rect(label_rect).text(
+                        label_rect.center(), egui::Align2::CENTER_CENTER, name,
+                        egui::FontId::proportional(12.0 * scale), egui::Color32::WHITE,
+                    );
+                }
             }
             clicked
         })
         .inner;
 
-    if let Some(slot) = clicked.or(shortcut)
-        && let Some(mut sender) = senders.iter_mut().next()
-    {
-        sender.send::<GameChannel>(ToggleToolRequest {
-            generation: life.generation(),
-            slot: slot as u8,
-        });
+    let mut backpack_slot = None;
+    if textures.backpack_open && can_toggle {
+        egui::Window::new("Backpack")
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -135.0 * scale))
+            .collapsible(false)
+            .open(&mut textures.backpack_open)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    if let Some(loadout) = loadout.filter(|loadout| loadout.slots().iter().any(Option::is_some)) {
+                        for (slot, &id) in loadout.slots().iter().enumerate() {
+                            if let Some(id) = id {
+                                let name = loadout.name(slot).map(str::to_owned).unwrap_or_else(|| format!("Gear {id}"));
+                                if ui.selectable_label(equipped == Some(slot), name).clicked() {
+                                    backpack_slot = Some(slot);
+                                }
+                            }
+                        }
+                    } else {
+                        ui.label("Backpack is empty");
+                    }
+                });
+            });
+    }
+
+    if let Some((mut toggles, mut activations)) = senders.iter_mut().next() {
+        if let Some(slot) = clicked.or(backpack_slot).or(shortcut) {
+            toggles.send::<GameChannel>(ToggleToolRequest { generation: life.generation(), slot: slot as u32 });
+        } else if can_toggle && !textures.backpack_open && !ctx.egui_wants_pointer_input()
+            && mouse.just_pressed(MouseButton::Left)
+            && let Some(tool) = loadout.and_then(ToolLoadout::equipped_id).filter(|id| *id < 0)
+        {
+            activations.send::<GameChannel>(ActivateToolRequest { generation: life.generation(), tool });
+        }
     }
 }
 

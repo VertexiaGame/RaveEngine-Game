@@ -118,6 +118,26 @@ fn tool_arm_shoulder_offset(offset: Vec3) -> Vec3 {
     locomotion_offset + shoulder - rotation * shoulder
 }
 
+fn avatar_limb_transform(kind: AvatarLimbKind, angles: Vec2, offset: Vec3) -> Transform {
+    let offset = if kind == AvatarLimbKind::LeftArm {
+        tool_arm_shoulder_offset(offset)
+    } else {
+        offset
+    };
+    Transform::from_translation(kind.pivot() + offset)
+        .with_rotation(Quat::from_euler(EulerRot::XYZ, angles.x, 0.0, angles.y))
+}
+
+pub(crate) fn raised_left_arm() -> Transform {
+    avatar_limb_transform(AvatarLimbKind::LeftArm, TOOL_ARM_POSE, TOOL_ARM_POSE_OFFSET)
+}
+
+pub(crate) fn left_hand_grip() -> Transform {
+    Transform::from_xyz(0.0, -1.8, 0.0)
+        .with_rotation(Quat::from_rotation_x(-TOOL_ARM_POSE.x))
+        .with_scale(Vec3::splat(1.0 / AVATAR_STUD_SCALE))
+}
+
 fn limb_pose_target(kind: AvatarLimbKind, locomotion: AvatarLocomotion, phase: f32, t: f32) -> Vec2 {
     match locomotion {
         AvatarLocomotion::Idle => {
@@ -272,7 +292,7 @@ pub fn pose_avatar_limbs(
         }
         let tool_equipped = people
             .get(visual_child.parent)
-            .is_ok_and(|person| person.tool > 0);
+            .is_ok_and(|person| person.tool != 0);
         let mut bob = 0.0;
         if anim.locomotion == AvatarLocomotion::Walk {
             bob = (anim.phase * 2.0).sin() * 0.004;
@@ -290,13 +310,9 @@ pub fn pose_avatar_limbs(
             limb.offset.x = damp(limb.offset.x, offset_target.x, tween_rate, delta_secs);
             limb.offset.y = damp(limb.offset.y, offset_target.y, tween_rate, delta_secs);
             limb.offset.z = damp(limb.offset.z, offset_target.z, tween_rate, delta_secs);
-            let offset = match kind {
-                AvatarLimbKind::LeftArm => tool_arm_shoulder_offset(limb.offset),
-                _ => limb.offset,
-            };
-            limb_transform.translation = kind.pivot() + offset;
-            limb_transform.rotation =
-                Quat::from_euler(EulerRot::XYZ, limb.current.x, 0.0, limb.current.y);
+            let pose = avatar_limb_transform(*kind, limb.current, limb.offset);
+            limb_transform.translation = pose.translation;
+            limb_transform.rotation = pose.rotation;
         }
     }
 }

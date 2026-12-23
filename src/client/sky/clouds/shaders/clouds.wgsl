@@ -33,7 +33,6 @@ fn upsample_clouds(uv: vec2f) -> vec4f {
     let offset = fract(grid);
     let wx = catmull_rom_weights(offset.x);
     let wy = catmull_rom_weights(offset.y);
-    // The two positive weights on each axis share one hardware bilinear sample.
     let center_weight = vec2f(wx.y + wx.z, wy.y + wy.z);
     let center = base + 0.5 + vec2f(wx.z, wy.z) / center_weight;
     let x = vec3f(base.x - 0.5, center.x, base.x + 2.5) / dimensions.x;
@@ -51,8 +50,6 @@ fn upsample_clouds(uv: vec2f) -> vec4f {
     return result;
 }
 
-// Average the nine interleaved ray depths with four bilinear reads.
-// At fractional positions the outer texels contribute 1-f and f.
 fn resolve_clouds(uv: vec2f, filter_weight: f32) -> vec4f {
     if filter_weight <= 0.0 {
         return upsample_clouds(uv);

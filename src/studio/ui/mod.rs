@@ -13,6 +13,7 @@ mod publishing;
 mod script_editor;
 mod viewport;
 mod workspace;
+pub(crate) mod tool_objects;
 
 pub use crate::common::core::performance::GraphicsSettings;
 pub use assets::{StudioUiAssets, StudioUiTextureIds, setup_ui_assets};

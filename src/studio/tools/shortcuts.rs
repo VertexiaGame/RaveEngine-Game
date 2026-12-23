@@ -178,6 +178,9 @@ pub fn handle_studio_edit_actions(
         Query<&crate::common::game::assets::components::Texture>,
         Query<&ImageAsset>,
         Query<&crate::common::game::bricks::components::SpawnLocation>,
+        Query<&crate::common::game::tools::Tool>,
+        Query<(), With<crate::common::game::tools::StarterPack>>,
+        Query<(&crate::scripting::ecs::ServerScript, Option<&ChildOf>)>,
     ),
 
     mut camera_query: Query<
@@ -196,8 +199,16 @@ pub fn handle_studio_edit_actions(
     hierarchy: Query<&Children>,
     named: Query<&Name>,
 ) {
-    let (studs, colors, materials, meshes, sounds, textures, images, spawns) = data_queries;
-    let capture = |entity| {
+    use crate::common::game::bricks::data::BrickData;
+    let (studs, colors, materials, meshes, sounds, textures, images, spawns, tools, starter_pack, scripts) = data_queries;
+    let capture_part = |entity| {
+        if let Ok((script, parent)) = scripts.get(entity) {
+            return Some(BrickData::tool_script(
+                named.get(entity).ok()?,
+                script,
+                parent.map(ChildOf::parent),
+            ));
+        }
         capture_brick_data(
             entity,
             &entities_query,
@@ -210,6 +221,14 @@ pub fn handle_studio_edit_actions(
             |entity| images.get(entity).ok().copied(),
             &spawns,
         )
+    };
+    let capture = |entity| {
+        if starter_pack.contains(entity) { return None; }
+        if let Ok(&settings) = tools.get(entity) {
+            crate::common::game::bricks::data::capture_tool_tree(entity, settings, &hierarchy, capture_part)
+        } else {
+            capture_part(entity)
+        }
     };
     for &edit in edits.read() {
         if *physics_state == PhysicsSimulationState::Running
@@ -234,12 +253,12 @@ pub fn handle_studio_edit_actions(
                         || data.sound_asset.is_some()
                         || data.texture.is_some()
                         || data.image.is_some()
+                        || data.tool.is_some()
+                        || data.server_script.is_some()
                 }) else {
                     continue;
                 };
-                // The build clipboard records the object and its visual children. Keep a
-                // hierarchy intact if cutting it would remove children undo cannot restore.
-                if cutting
+                if cutting && data.tool.is_none()
                     && hierarchy.iter_descendants(entity).any(|child| {
                         named.contains(child)
                             && !data
@@ -278,7 +297,7 @@ pub fn handle_studio_edit_actions(
                 if !selection.entities.is_empty() {
                     let undo = delete_with_visual_children(
                         &mut commands,
-                        selection.entities.drain(..),
+                        selection.entities.drain(..).filter(|&entity| !starter_pack.contains(entity)),
                         capture,
                     );
                     *selection = Selection::default();
@@ -331,6 +350,40 @@ mod tests {
             .flat_map(Children::iter)
             .filter_map(|child| world.get::<ImageAsset>(child).copied())
             .collect()
+    }
+
+    #[test]
+    fn tool_copy_and_undo_preserve_the_handle_and_starter_pack_parent() {
+        use crate::common::game::tools::{StarterPack, Tool, ToolModel, new_tool, spawn_tool_model};
+
+        let mut app = studio_edits();
+        let world = app.world_mut();
+        let pack = world.spawn((Name::new("StarterPack"), StarterPack)).id();
+        let tool = new_tool(Transform::IDENTITY, true);
+        let (root, _) = spawn_tool_model(&mut world.commands(), &tool, ToolModel::Studio, Some((pack, tool.transform)));
+        world.flush();
+        world.resource_mut::<Selection>().replace_entities(vec![root]);
+        world.write_message(StudioEditAction::Copy);
+        world.write_message(StudioEditAction::Paste);
+        app.update();
+
+        let world = app.world_mut();
+        let copied = world.resource::<Selection>().entity.unwrap();
+        assert_ne!(copied, root);
+        assert_eq!(world.get::<ChildOf>(copied).unwrap().parent(), pack);
+        let handle = world.get::<Children>(copied).unwrap()[0];
+        assert_eq!(world.get::<Name>(handle).unwrap().as_str(), "Handle");
+        world.resource_mut::<Selection>().replace_entities(vec![handle, copied]);
+        world.write_message(StudioEditAction::Delete);
+        world.write_message(UndoRedoAction::Undo);
+        app.update();
+
+        let world = app.world_mut();
+        let tools: Vec<_> = world.query_filtered::<(Entity, &Children), With<Tool>>().iter(world).collect();
+        assert_eq!(tools.len(), 2);
+        assert!(tools.iter().all(|(entity, children)| {
+            world.get::<ChildOf>(*entity).unwrap().parent() == pack && children.len() == 1
+        }));
     }
 
     #[test]

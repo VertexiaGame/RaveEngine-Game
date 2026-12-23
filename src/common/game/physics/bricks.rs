@@ -1,6 +1,8 @@
 use crate::common::game::assets::MeshAssetCache;
 use crate::common::game::assets::components::Mesh as MeshComponent;
+use crate::scripting::ecs::DetachedInstance;
 use avian3d::prelude::*;
+use bevy::ecs::world::EntityWorldMut;
 use bevy::prelude::*;
 use super::state::{
     BRICK_ANGULAR_DAMPING, BRICK_LINEAR_DAMPING, PhysicsAttached, PhysicsSimulationAction,
@@ -208,24 +210,30 @@ pub(crate) fn attach_brick_physics(
     true
 }
 
+type BrickPhysicsBody = (
+    RigidBody,
+    Collider,
+    Friction,
+    Restitution,
+    Mass,
+    LinearVelocity,
+    AngularVelocity,
+    GravityScale,
+    CollisionLayers,
+    LinearDamping,
+    AngularDamping,
+    SleepingDisabled,
+    SleepThreshold,
+    PhysicsAttached,
+    AppliedLocalColliderScale,
+);
+
 pub(crate) fn detach_brick_physics(commands: &mut Commands, entity: Entity) {
-    commands.entity(entity).remove::<(
-        RigidBody,
-        Collider,
-        Friction,
-        Restitution,
-        Mass,
-        LinearVelocity,
-        AngularVelocity,
-        GravityScale,
-        CollisionLayers,
-        LinearDamping,
-        AngularDamping,
-        SleepingDisabled,
-        SleepThreshold,
-        PhysicsAttached,
-        AppliedLocalColliderScale,
-    )>().remove::<AppliedMeshCollider>();
+    commands.entity(entity).remove::<(BrickPhysicsBody, AppliedMeshCollider)>();
+}
+
+pub(crate) fn clear_tool_part_physics(entity: &mut EntityWorldMut) {
+    entity.remove::<(BrickPhysicsBody, AppliedMeshCollider, Position, Rotation, TransformBackup)>();
 }
 
 pub(crate) fn handle_physics_simulation_actions(
@@ -245,10 +253,13 @@ pub(crate) fn handle_physics_simulation_actions(
             Option<&Mesh3d>,
             Option<&MeshComponent>,
         ),
-        Or<(
-            With<crate::common::game::bricks::components::Brick>,
-            With<MeshComponent>,
-        )>,
+        (
+            Or<(
+                With<crate::common::game::bricks::components::Brick>,
+                With<MeshComponent>,
+            )>,
+            Without<DetachedInstance>,
+        ),
     >,
     mesh_assets: Res<Assets<Mesh>>,
     mesh_cache: Res<MeshAssetCache>,
@@ -384,6 +395,7 @@ pub(crate) fn handle_newly_spawned_bricks(
                 With<MeshComponent>,
             )>,
             Without<PhysicsAttached>,
+            Without<DetachedInstance>,
         ),
     >,
 ) {
@@ -449,6 +461,7 @@ pub(crate) fn sync_brick_physics_after_changes(
             )>,
             With<PhysicsAttached>,
             With<Collider>,
+            Without<DetachedInstance>,
             Or<(
                 Changed<Transform>,
                 Changed<crate::common::game::bricks::components::BrickShapeComponent>,
@@ -490,8 +503,6 @@ pub(crate) fn sync_brick_physics_after_changes(
             .as_ref()
             .map(|r| r.is_changed())
             .unwrap_or(false);
-        // Avian owns the effective collider scale, which can include a parent's
-        // scale. Compare local edits to the last local scale applied here.
         let needs_update = shape_changed
             || phys_changed
             || (applied_scale.0 - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;

@@ -90,7 +90,7 @@ pub(in crate::studio::ui) fn draw_top_bar(
                     ui.horizontal(|ui| {
                         components::toolbar_separator(ui);
                         let add = components::toolbar_button(ui, icons.add_tex, "Add", false);
-                        ribbon::insert_palette(ui, &add, res, state, queries, icons, auth_creds);
+                        ribbon::insert_palette(&add, res, state, queries, icons, auth_creds);
                     });
                     ui.horizontal(|ui| {
                         components::toolbar_separator(ui);

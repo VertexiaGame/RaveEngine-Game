@@ -45,7 +45,6 @@ pub fn register_task(lua: &Lua) -> mlua::Result<()> {
             check_capacity(&scheduler)?;
             scheduler.in_flight += 1;
         }
-        // Nested resumes share the caller's execution and entity budgets.
         let result = thread.resume::<LuaValue>(args);
         let mut scheduler = scheduler_ref.0.lock().unwrap();
         scheduler.in_flight -= 1;

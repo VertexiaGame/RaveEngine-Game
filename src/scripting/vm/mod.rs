@@ -59,7 +59,7 @@ pub fn create_vm() -> LuaVMs {
 fn register_game_globals(lua: &Lua) -> mlua::Result<()> {
     use crate::scripting::services::{
         asset_service::AssetService, lighting::LightingService, players::PlayersService,
-        run_service::RunService, workspace::WorkspaceService,
+        run_service::RunService, starter_pack::StarterPackService, workspace::WorkspaceService,
     };
 
     lua.globals().set("workspace", WorkspaceService)?;
@@ -68,6 +68,7 @@ fn register_game_globals(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set("RunService", RunService)?;
     lua.globals().set("Lighting", LightingService)?;
     lua.globals().set("AssetService", AssetService)?;
+    lua.globals().set("StarterPack", StarterPackService)?;
 
     let game_table = lua.create_table()?;
     game_table.set("Workspace", WorkspaceService)?;
@@ -76,6 +77,7 @@ fn register_game_globals(lua: &Lua) -> mlua::Result<()> {
     game_table.set("RunService", RunService)?;
     game_table.set("Lighting", LightingService)?;
     game_table.set("AssetService", AssetService)?;
+    game_table.set("StarterPack", StarterPackService)?;
 
     game_table.set(
         "GetService",
@@ -97,6 +99,7 @@ fn register_game_globals(lua: &Lua) -> mlua::Result<()> {
                 "RunService" => lua.create_userdata(RunService).map(LuaValue::UserData),
                 "Lighting" => lua.create_userdata(LightingService).map(LuaValue::UserData),
                 "AssetService" => lua.create_userdata(AssetService).map(LuaValue::UserData),
+                "StarterPack" => lua.create_userdata(StarterPackService).map(LuaValue::UserData),
                 _ => Err(mlua::Error::RuntimeError(format!(
                     "Unknown service '{}'",
                     name

@@ -116,11 +116,13 @@ pub(crate) fn cache_service_entities(
     players: Query<Entity, With<PlayersServiceContainer>>,
     lighting: Query<Entity, With<LightingServiceContainer>>,
     assets: Query<Entity, With<AssetServiceContainer>>,
+    starter_pack: Query<Entity, With<crate::common::game::tools::StarterPack>>,
 ) {
     cache.workspace = workspace.iter().next();
     cache.players = players.iter().next();
     cache.lighting = lighting.iter().next();
     cache.asset_service = assets.iter().next();
+    cache.starter_pack = starter_pack.iter().next();
 }
 
 pub(crate) fn sweep_stale_connections(world: &mut World) {
