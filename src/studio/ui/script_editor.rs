@@ -6,6 +6,9 @@ use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 use bevy::prelude::*;
 use bevy_egui::egui;
 
+mod completion;
+mod symbols;
+
 #[derive(Clone, Default)]
 struct ScriptDiagnostics {
     last_change: Option<f64>,
@@ -163,6 +166,7 @@ fn draw_code(
     source: &mut String,
     numbers: &mut Option<(usize, String)>,
 ) {
+    let completion = completion::EditorCompletion::begin(ui.ctx(), id, source);
     let code_font = egui::TextStyle::Monospace.resolve(ui.style());
     let syntax = egui_extras::syntax_highlighting::CodeTheme::from_memory(ui.ctx(), ui.style())
         .with_font_id(code_font.clone());
@@ -193,16 +197,16 @@ fn draw_code(
                             .extend(),
                         );
                         components::toolbar_separator(ui);
-                        ui.add(
-                            egui::TextEdit::multiline(source)
-                                .id(id)
-                                .font(code_font)
-                                .code_editor()
-                                .margin(egui::Margin::ZERO)
-                                .frame(egui::Frame::NONE)
-                                .desired_width(f32::INFINITY)
-                                .layouter(&mut highlight),
-                        );
+                        let output = egui::TextEdit::multiline(source)
+                            .id(id)
+                            .font(code_font.clone())
+                            .code_editor()
+                            .margin(egui::Margin::ZERO)
+                            .frame(egui::Frame::NONE)
+                            .desired_width(f32::INFINITY)
+                            .layouter(&mut highlight)
+                            .show(ui);
+                        completion.finish(ui, id, source, output, &code_font);
                     });
                 });
         });
@@ -355,7 +359,128 @@ pub(crate) fn line_numbers(cache: &mut Option<(usize, String)>, total_lines: usi
 
 #[cfg(test)]
 mod tests {
-    use super::line_numbers;
+    use super::{draw_code, line_numbers};
+    use bevy_egui::egui;
+
+    fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn completes_a_script_member_with_keyboard_and_undoes_the_edit() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("test_script");
+        let mut source = "local title = \"☀\"\nColor3".to_owned();
+        let mut numbers = None;
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let mut frame = |events| {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                        draw_code(ui, id, &mut source, &mut numbers);
+                    });
+                },
+            );
+            source.clone()
+        };
+        frame(Vec::new());
+        frame(vec![egui::Event::Text(".from".into())]);
+        frame(vec![key_event(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
+        assert!(
+            frame(vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)])
+                .ends_with("Color3.fromHex")
+        );
+        assert!(
+            frame(vec![key_event(egui::Key::Z, egui::Modifiers::COMMAND)]).ends_with("Color3.from")
+        );
+        frame(vec![egui::Event::Text("R".into())]);
+        frame(vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)]);
+        assert!(
+            frame(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)])
+                .ends_with("Color3.fromR\n")
+        );
+        frame(vec![egui::Event::Text("pri".into())]);
+        frame(Vec::new());
+        let popup = ctx
+            .memory(|memory| memory.area_rect(id.with("completion_popup")))
+            .unwrap();
+        let pos = popup.center();
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(frame(Vec::new()).ends_with("\nprint"));
+    }
+
+    #[test]
+    fn completes_the_whole_token_and_skips_luau_comments_and_strings() {
+        use super::completion::EditorCompletion;
+
+        for (initial, typed, expected) in [
+            (
+                "local title = \"☀\"\nreceivable()",
+                "pr",
+                "local title = \"☀\"\nprint()",
+            ),
+            ("--[=[\n", "pri", "--[=[\npri"),
+            ("local message = [=[\n", "pri", "local message = [=[\npri"),
+            (
+                "game . Players",
+                " : GetPlayerF",
+                "game . Players : GetPlayerFromCharacter",
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let id = egui::Id::new("test_script");
+            let caret = initial.find("receivable").unwrap_or(initial.len());
+            let cursor = egui::text::CCursor::new(initial[..caret].chars().count());
+            let mut state = egui::text_edit::TextEditState::default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+            state.store(&ctx, id);
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            let mut source = initial.to_owned();
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Text(typed.into())],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                        draw_code(ui, id, &mut source, &mut None);
+                    });
+                },
+            );
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)],
+                    ..Default::default()
+                },
+                |ui| {
+                    EditorCompletion::begin(ui.ctx(), id, &mut source);
+                },
+            );
+            assert_eq!(source, expected);
+        }
+    }
 
     #[test]
     fn reuses_line_numbers_for_the_same_count() {

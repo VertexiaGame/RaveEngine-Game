@@ -18,6 +18,10 @@ pub struct LuaVMs {
 }
 
 pub fn create_vm() -> LuaVMs {
+    create_vm_with(|_| {})
+}
+
+pub(crate) fn create_vm_with(configure: impl FnOnce(&Lua)) -> LuaVMs {
     let lua = Lua::new_with(
         StdLib::ALL_SAFE & !StdLib::OS & !StdLib::DEBUG,
         LuaOptions::default(),
@@ -45,6 +49,7 @@ pub fn create_vm() -> LuaVMs {
     ));
     lua.set_app_data(ModuleCacheRef(module_cache));
 
+    configure(&lua);
     crate::scripting::runtime::globals::setup_globals(&lua).unwrap();
     crate::scripting::runtime::require::register_require(&lua).unwrap();
     register_game_globals(&lua).unwrap();

@@ -1,9 +1,14 @@
+use crate::scripting::userdata::instance::properties::{CLASS_NAME, NAME};
 use mlua::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct WorkspaceService;
 
+crate::scripting::binding_names!(FIELDS { GRAVITY = "Gravity" });
+
 impl LuaUserData for WorkspaceService {
+    crate::scripting::userdata::members::instance_members!(FIELDS, &[]);
+
     fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(LuaMetaMethod::Eq, |_, _, other: LuaAnyUserData| {
             Ok(other.is::<WorkspaceService>())
@@ -16,7 +21,7 @@ impl LuaUserData for WorkspaceService {
             let world = unsafe { &*world_ref.0 };
 
             match key.to_str()?.as_ref() {
-                "Gravity" => {
+                GRAVITY => {
                     let g = world
                         .get_resource::<avian3d::prelude::Gravity>()
                         .map(|g| -g.0.y / 0.28)
@@ -24,8 +29,7 @@ impl LuaUserData for WorkspaceService {
                     let g = (g * 100.0).round() / 100.0;
                     Ok(LuaValue::Number(g as f64))
                 }
-                "ClassName" => Ok(LuaValue::String(lua.create_string("Workspace")?)),
-                "Name" => Ok(LuaValue::String(lua.create_string("Workspace")?)),
+                CLASS_NAME | NAME => Ok(LuaValue::String(lua.create_string("Workspace")?)),
                 _ => {
                     if let Some(workspace_entity) =
                         crate::scripting::userdata::instance::find_service_entity(
@@ -56,7 +60,7 @@ impl LuaUserData for WorkspaceService {
                 let world = unsafe { &mut *world_ref.0 };
 
                 match key.to_str()?.as_ref() {
-                    "Gravity" => {
+                    GRAVITY => {
                         let opt_val = match value {
                             LuaValue::Number(n) => Some(n),
                             LuaValue::Integer(i) => Some(i as f64),

@@ -1,10 +1,22 @@
 use bevy::prelude::*;
+use crate::scripting::userdata::instance::properties::{CLASS_NAME, NAME};
 use mlua::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct PlayersService;
 
+crate::scripting::binding_names!(FIELDS {
+    PLAYER_ADDED = "PlayerAdded",
+    pub(crate) LOCAL_PLAYER = "LocalPlayer",
+});
+crate::scripting::binding_names!(METHODS {
+    GET_PLAYERS = "GetPlayers",
+    pub(crate) GET_PLAYER_FROM_CHARACTER = "GetPlayerFromCharacter",
+});
+
 impl LuaUserData for PlayersService {
+    crate::scripting::userdata::members::instance_members!(FIELDS, METHODS);
+
     fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(LuaMetaMethod::Eq, |_, _, other: LuaAnyUserData| {
             Ok(other.is::<PlayersService>())
@@ -17,19 +29,18 @@ impl LuaUserData for PlayersService {
             let world = unsafe { &*world_ref.0 };
 
             match key.to_str()?.as_ref() {
-                "ClassName" => Ok(LuaValue::String(lua.create_string("Players")?)),
-                "Name" => Ok(LuaValue::String(lua.create_string("Players")?)),
-                "PlayerAdded" => {
+                CLASS_NAME | NAME => Ok(LuaValue::String(lua.create_string("Players")?)),
+                PLAYER_ADDED => {
                     let entity =
                         crate::scripting::userdata::instance::find_service_entity(world, "Players")
                             .unwrap_or(Entity::PLACEHOLDER);
                     lua.create_userdata(crate::scripting::userdata::instance::RBXScriptSignal {
-                        name: "PlayerAdded",
+                        name: PLAYER_ADDED,
                         entity,
                     })
                     .map(LuaValue::UserData)
                 }
-                "GetPlayers" => Ok(LuaValue::Function(lua.create_function(
+                GET_PLAYERS => Ok(LuaValue::Function(lua.create_function(
                     move |lua, _: LuaMultiValue| {
                         let world_ref = lua
                             .app_data_ref::<crate::scripting::vm::server_vm::WorldRef>()

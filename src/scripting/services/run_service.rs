@@ -1,11 +1,19 @@
 use crate::scripting::userdata::instance::RBXScriptSignal;
 use bevy::prelude::*;
+use crate::scripting::userdata::instance::properties::{CLASS_NAME, NAME};
 use mlua::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct RunService;
 
+crate::scripting::binding_names!(FIELDS {
+    HEARTBEAT = "Heartbeat",
+    STEPPED = "Stepped",
+});
+
 impl LuaUserData for RunService {
+    crate::scripting::userdata::members::instance_members!(FIELDS, &[]);
+
     fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(LuaMetaMethod::Eq, |_, _, other: LuaAnyUserData| {
             Ok(other.is::<RunService>())
@@ -18,28 +26,27 @@ impl LuaUserData for RunService {
             let world = unsafe { &*world_ref.0 };
 
             match key.to_str()?.as_ref() {
-                "ClassName" => Ok(LuaValue::String(lua.create_string("RunService")?)),
-                "Name" => Ok(LuaValue::String(lua.create_string("RunService")?)),
-                "Heartbeat" => {
+                CLASS_NAME | NAME => Ok(LuaValue::String(lua.create_string("RunService")?)),
+                HEARTBEAT => {
                     let entity = crate::scripting::userdata::instance::find_service_entity(
                         world,
                         "Workspace",
                     )
                     .unwrap_or(Entity::PLACEHOLDER);
                     lua.create_userdata(RBXScriptSignal {
-                        name: "Heartbeat",
+                        name: HEARTBEAT,
                         entity,
                     })
                     .map(LuaValue::UserData)
                 }
-                "Stepped" => {
+                STEPPED => {
                     let entity = crate::scripting::userdata::instance::find_service_entity(
                         world,
                         "Workspace",
                     )
                     .unwrap_or(Entity::PLACEHOLDER);
                     lua.create_userdata(RBXScriptSignal {
-                        name: "Stepped",
+                        name: STEPPED,
                         entity,
                     })
                     .map(LuaValue::UserData)

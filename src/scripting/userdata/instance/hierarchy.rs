@@ -93,6 +93,19 @@ fn parent_value(lua: &Lua, world: &World, entity: Entity) -> LuaResult<LuaValue>
     .map(LuaValue::UserData)
 }
 
+crate::scripting::binding_names!(FIELDS { pub(super) PARENT = "Parent" });
+crate::scripting::binding_names!(METHODS {
+    CLONE = "Clone",
+    pub(super) DESTROY = "Destroy",
+    FIND_FIRST_CHILD = "FindFirstChild",
+    FIND_FIRST_CHILD_OF_CLASS = "FindFirstChildOfClass",
+    GET_CHILDREN = "GetChildren",
+    GET_DESCENDANTS = "GetDescendants",
+    GET_PARENT = "GetParent",
+    IS_A = "IsA",
+    WAIT_FOR_CHILD = "WaitForChild",
+});
+
 enum HierarchyMethod {
     Children { recursive: bool },
     Parent,
@@ -109,9 +122,9 @@ pub(crate) fn try_get_hierarchy(
 ) -> Option<LuaResult<LuaValue>> {
     let entity = this.entity;
     let operation = match key {
-        "Parent" => return Some(parent_value(lua, world, entity)),
-        "WaitForChild" => return Some(lua.named_registry_value("Instance.WaitForChild")),
-        "Destroy" => {
+        PARENT => return Some(parent_value(lua, world, entity)),
+        WAIT_FOR_CHILD => return Some(lua.named_registry_value("Instance.WaitForChild")),
+        DESTROY => {
             return Some(
                 lua.create_function(move |lua, _: LuaMultiValue| {
                     let world_ref = lua
@@ -136,13 +149,13 @@ pub(crate) fn try_get_hierarchy(
         "SetPixels" if world.get::<Texture>(entity).is_some() => {
             return Some(lua.create_function(set_pixels).map(LuaValue::Function));
         }
-        "GetChildren" => HierarchyMethod::Children { recursive: false },
-        "GetDescendants" => HierarchyMethod::Children { recursive: true },
-        "GetParent" => HierarchyMethod::Parent,
-        "IsA" => HierarchyMethod::IsA,
-        "FindFirstChild" => HierarchyMethod::Find { by_class: false },
-        "FindFirstChildOfClass" => HierarchyMethod::Find { by_class: true },
-        "Clone" => HierarchyMethod::Clone,
+        GET_CHILDREN => HierarchyMethod::Children { recursive: false },
+        GET_DESCENDANTS => HierarchyMethod::Children { recursive: true },
+        GET_PARENT => HierarchyMethod::Parent,
+        IS_A => HierarchyMethod::IsA,
+        FIND_FIRST_CHILD => HierarchyMethod::Find { by_class: false },
+        FIND_FIRST_CHILD_OF_CLASS => HierarchyMethod::Find { by_class: true },
+        CLONE => HierarchyMethod::Clone,
         _ => return None,
     };
     Some(

@@ -14,7 +14,21 @@ use mlua::prelude::*;
 use crate::common::game::bricks::components::{Brick, BrickPhysics};
 use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 
+pub(crate) fn register_members<T: LuaUserData>(
+    fields: &mut impl LuaUserDataFields<T>,
+    extra_fields: &'static [&'static str],
+    extra_methods: &'static [&'static str],
+) {
+    super::members::register(
+        fields,
+        [properties::INSTANCE_FIELDS, hierarchy::FIELDS, extra_fields],
+        [hierarchy::METHODS, extra_methods],
+    );
+}
+
 impl LuaUserData for Instance {
+    super::members::instance_members!(&[], &[]);
+
     fn add_methods<M: LuaUserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(LuaMetaMethod::Eq, |_, this, other: LuaAnyUserData| {
             if let Ok(other_inst) = other.borrow::<Instance>() {
@@ -42,7 +56,7 @@ impl LuaUserData for Instance {
                 .unwrap();
             let world = unsafe { &mut *world_ref.0 };
 
-            if world.get_entity(this.entity).is_err() && key.to_str()?.as_ref() != "Destroy" {
+            if world.get_entity(this.entity).is_err() && key.to_str()?.as_ref() != hierarchy::DESTROY {
                 return Err(mlua::Error::RuntimeError(
                     "Instance has been destroyed".to_string(),
                 ));
@@ -99,7 +113,7 @@ impl LuaUserData for Instance {
             if let Some(res) = spawn_location::set(lua, world, this.entity, key_ref, &value) {
                 return res;
             }
-            if key_ref == "Parent" {
+            if key_ref == hierarchy::PARENT {
                 let parent = hierarchy::resolve_parent(world, &value)?;
                 return hierarchy::set_parent(world, this.entity, parent);
             }

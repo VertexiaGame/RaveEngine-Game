@@ -2,6 +2,8 @@ use crate::scripting::vm::sandbox::MAX_SCRIPT_CODE_BYTES;
 use crate::scripting::userdata::instance::Instance;
 use mlua::prelude::*;
 
+pub(crate) const SCRIPT_BINDING: &str = "script";
+
 pub fn compile_code(lua: &Lua, code: &str, name: &str) -> Result<LuaFunction, mlua::Error> {
     if code.len() > MAX_SCRIPT_CODE_BYTES {
         return Err(mlua::Error::RuntimeError(format!(
@@ -17,7 +19,7 @@ pub(crate) fn compile_script(lua: &Lua, code: &str, name: &str, script: Instance
     let meta = lua.create_table()?;
     meta.set("__index", lua.globals())?;
     environment.set_metatable(Some(meta))?;
-    environment.set("script", script)?;
+    environment.set(SCRIPT_BINDING, script)?;
     function.set_environment(environment)?;
     Ok(function)
 }

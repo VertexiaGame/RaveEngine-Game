@@ -1,6 +1,7 @@
 use super::{Instance, RBXScriptSignal};
 use crate::common::net::player_life::PlayerLife;
 use crate::scripting::plugin::player_life::{CharacterLink, CharacterModel, ForceField, Humanoid};
+use crate::scripting::services::players::{GET_PLAYER_FROM_CHARACTER, LOCAL_PLAYER};
 use crate::scripting::vm::server_vm::WorldRef;
 use crate::server::player::life::{HealthAction, HealthChanges};
 use bevy::prelude::*;
@@ -66,7 +67,7 @@ pub(super) fn get(
     }
     if world.get::<PlayersServiceContainer>(entity).is_some() {
         return match key {
-            "LocalPlayer" => Some((|| {
+            LOCAL_PLAYER => Some((|| {
                 let player = world
                     .archetypes()
                     .iter()
@@ -80,7 +81,7 @@ pub(super) fn get(
                     None => Ok(LuaValue::Nil),
                 }
             })()),
-            "GetPlayerFromCharacter" => Some(
+            GET_PLAYER_FROM_CHARACTER => Some(
                 lua.create_function(|lua, (_service, character): (LuaValue, LuaAnyUserData)| {
                     let character = character.borrow::<Instance>()?;
                     let world_ref = lua.app_data_ref::<WorldRef>().unwrap();

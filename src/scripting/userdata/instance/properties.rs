@@ -9,6 +9,11 @@ use crate::common::game::bricks::components::{BrickShapeComponent, BrickColor, B
 use crate::common::game::physics::state::SurfaceVelocity;
 use super::core::{Instance, class_name_of, to_studs};
 
+crate::scripting::binding_names!(INSTANCE_FIELDS {
+    pub(crate) NAME = "Name",
+    pub(crate) CLASS_NAME = "ClassName",
+});
+
 fn numeric_asset_id(value: &LuaValue) -> Option<u32> {
     match value {
         LuaValue::Number(n) if (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0 => {
@@ -34,7 +39,7 @@ pub(crate) fn try_get_property(
             let tool = world.get::<Tool>(this.entity)?;
             Some(Ok(LuaValue::Boolean(if key == "Enabled" { tool.enabled } else { tool.disable_step_pickup })))
         }
-        "Name" => Some(
+        NAME => Some(
             (|| -> LuaResult<LuaValue> {
                 let name = world
                     .get::<Name>(this.entity)
@@ -43,7 +48,7 @@ pub(crate) fn try_get_property(
                 Ok(LuaValue::String(lua.create_string(&name)?))
             })(),
         ),
-        "ClassName" => Some(
+        CLASS_NAME => Some(
             (|| -> LuaResult<LuaValue> {
                 Ok(LuaValue::String(
                     lua.create_string(class_name_of(world, this.entity))?,
@@ -332,7 +337,7 @@ pub(crate) fn try_set_property(
                 Ok(())
             })?)
         }
-        "Name" => Some(
+        NAME => Some(
             (|| -> LuaResult<()> {
                 if let LuaValue::String(s) = value {
                     let s_str = s.to_str()?.to_string();
