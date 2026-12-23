@@ -202,6 +202,7 @@ pub(crate) fn unload_unused_meshes(
     }));
 
     cache.meta.retain(|id, _| active_meshes.contains(id));
+    cache.retain_scaled_colliders(&active_meshes);
     cache.meshes.retain(|(id, _), _| active_meshes.contains(id));
     cache
         .materials
@@ -215,6 +216,40 @@ pub(crate) fn unload_unused_meshes(
     texture_cache
         .sidecars
         .retain(|id, _| active_sidecars.contains(id));
+}
+
+fn dynamic_hull_points(vertices: &[Vec3], size: Vec3) -> Vec<Vec3> {
+    const MAX_POINTS: usize = 98;
+    if vertices.len() <= MAX_POINTS {
+        return vertices.to_vec();
+    }
+
+    let mut points = Vec::with_capacity(MAX_POINTS);
+    let size = size.max(Vec3::splat(f32::EPSILON));
+    for x in -2..=2 {
+        for y in -2..=2 {
+            for z in -2..=2 {
+                let offset = IVec3::new(x, y, z);
+                if offset.abs().max_element() != 2 {
+                    continue;
+                }
+                let direction = offset.as_vec3() / size;
+                let mut best = vertices[0];
+                let mut score = best.dot(direction);
+                for &point in &vertices[1..] {
+                    let projection = point.dot(direction);
+                    if projection > score {
+                        best = point;
+                        score = projection;
+                    }
+                }
+                if !points.contains(&best) {
+                    points.push(best);
+                }
+            }
+        }
+    }
+    points
 }
 
 pub(crate) fn build_mesh_colliders(data: &LoadedMeshData) -> Option<(Collider, Collider)> {
@@ -242,7 +277,8 @@ pub(crate) fn build_mesh_colliders(data: &LoadedMeshData) -> Option<(Collider, C
     )
     .ok()?;
     let mesh = collider.shape().as_trimesh()?;
-    let dynamic_collider = Collider::convex_hull(mesh.vertices().to_vec())
+    let points = dynamic_hull_points(mesh.vertices(), mesh.local_aabb().extents());
+    let dynamic_collider = Collider::convex_hull(points)
         .filter(|hull| {
             let volume = hull.shape().mass_properties(1.0).mass();
             volume.is_finite() && volume > 0.0

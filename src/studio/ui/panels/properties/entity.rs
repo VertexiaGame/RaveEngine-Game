@@ -7,6 +7,19 @@ use bevy::pbr::ExtendedMaterial;
 use bevy::prelude::*;
 use bevy_egui::egui;
 
+pub(crate) fn write_mesh_physics(
+    commands: &mut Commands,
+    entity: Entity,
+    physics: crate::common::game::bricks::components::BrickPhysics,
+) {
+    let layers = if physics.player_can_collide {
+        CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)
+    } else {
+        CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD)
+    };
+    commands.entity(entity).insert((physics, layers));
+}
+
 pub fn draw_properties(
     ui: &mut egui::Ui,
     selected_entities: &[Entity],
@@ -847,12 +860,7 @@ pub fn draw_properties(
                             ui.end_row();
 
                             if phys_changed {
-                                let layers = if mesh_phys.player_can_collide {
-                                    CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF)
-                                } else {
-                                    CollisionLayers::from_bits(0b0100, 0xFFFF_FFFD)
-                                };
-                                commands.entity(entity).insert(layers);
+                                write_mesh_physics(commands, entity, mesh_phys);
                             }
                         });
                 });

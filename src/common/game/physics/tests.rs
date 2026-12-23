@@ -343,6 +343,31 @@ fn mesh_collider_waits_for_loaded_model() {
 }
 
 #[test]
+fn studio_mesh_physics_toggle_updates_the_body_in_both_directions() {
+    use crate::studio::ui::panels::properties::entity::write_mesh_physics;
+
+    let mut app = server_physics_test_app();
+    let mesh = MeshComponent { asset_id: 7, normalize: false };
+    let entity = app.world_mut().spawn((mesh, Transform::IDENTITY, BrickPhysics::default())).id();
+    let mut cache = app.world_mut().resource_mut::<MeshAssetCache>();
+    cache.colliders.insert((7, false), Collider::cuboid(1.0, 1.0, 1.0));
+    cache.dynamic_colliders.insert((7, false), Collider::sphere(0.5));
+    app.update();
+    assert_eq!(app.world().get::<RigidBody>(entity), Some(&RigidBody::Static));
+
+    for (enabled, expected) in [(true, RigidBody::Dynamic), (false, RigidBody::Static)] {
+        let mut physics = *app.world().get::<BrickPhysics>(entity).unwrap();
+        physics.enabled = enabled;
+        write_mesh_physics(&mut app.world_mut().commands(), entity, physics);
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert_eq!(app.world().get::<BrickPhysics>(entity).unwrap().enabled, enabled);
+        assert_eq!(app.world().get::<RigidBody>(entity), Some(&expected));
+    }
+}
+
+#[test]
 fn mesh_collider_is_replaced_after_new_geometry_loads() {
     let mut app = server_physics_test_app();
     let first = MeshComponent {
@@ -545,6 +570,119 @@ fn planar_mesh_dynamic_collider_keeps_its_local_offset() {
     let bounds = dynamic_collider.aabb(Vec3::ZERO, Quat::IDENTITY);
     assert!(bounds.min.abs_diff_eq(Vec3::new(2.0, 2.995, 4.0), 1e-4));
     assert!(bounds.max.abs_diff_eq(Vec3::new(4.0, 3.005, 6.0), 1e-4));
+}
+
+fn dense_sphere() -> crate::common::game::assets::meshdata::LoadedMeshData {
+    let mesh = Sphere::new(0.5).mesh().uv(64, 48);
+    crate::common::game::assets::meshdata::LoadedMeshData {
+        positions: mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .to_vec(),
+        indices: mesh.indices().unwrap().iter().map(|i| i as u32).collect(),
+        ..default()
+    }
+}
+
+#[test]
+fn dense_mesh_only_simplifies_the_dynamic_shape() {
+    use crate::common::game::assets::meshes::build_mesh_colliders;
+
+    let mut data = dense_sphere();
+    for point in &mut data.positions {
+        point[0] += 3.0;
+        point[1] *= 0.1;
+    }
+    let (fixed, moving) = build_mesh_colliders(&data).unwrap();
+    assert!(fixed.shape().as_trimesh().unwrap().vertices().len() > 2000);
+    assert!(
+        moving
+            .shape()
+            .as_convex_polyhedron()
+            .unwrap()
+            .points()
+            .len()
+            <= 98
+    );
+    let original = fixed.aabb(Vec3::ZERO, Quat::IDENTITY);
+    let simplified = moving.aabb(Vec3::ZERO, Quat::IDENTITY);
+    assert!(original.min.abs_diff_eq(simplified.min, 1e-5));
+    assert!(original.max.abs_diff_eq(simplified.max, 1e-5));
+}
+
+#[test]
+fn scaled_mesh_colliders_share_only_matching_geometry() {
+    use std::sync::Arc;
+
+    let mut cache = MeshAssetCache::default();
+    let key = (42, false);
+    cache.dynamic_colliders.insert(key, Collider::sphere(1.0));
+    let scale = Vec3::splat(2.0);
+    let first = cache.scaled_collider(key, true, scale).unwrap();
+    let second = cache.scaled_collider(key, true, scale).unwrap();
+    assert!(Arc::ptr_eq(
+        &first.shape_scaled().0,
+        &second.shape_scaled().0
+    ));
+    cache.dynamic_colliders.insert(key, Collider::sphere(3.0));
+    let replaced = cache.scaled_collider(key, true, scale).unwrap();
+    assert_eq!(replaced.aabb(Vec3::ZERO, Quat::IDENTITY).max.x, 6.0);
+    let resized = cache.scaled_collider(key, true, Vec3::splat(4.0)).unwrap();
+    assert_eq!(resized.aabb(Vec3::ZERO, Quat::IDENTITY).max.x, 12.0);
+}
+
+#[test]
+fn server_simulates_500_dense_meshes() {
+    use crate::common::game::assets::meshes::build_mesh_colliders;
+    use std::time::Instant;
+
+    let mut app = server_physics_test_app();
+    let (_, collider) = build_mesh_colliders(&dense_sphere()).unwrap();
+    app.world_mut()
+        .resource_mut::<MeshAssetCache>()
+        .dynamic_colliders
+        .insert((42, false), collider);
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::cuboid(40.0, 1.0, 40.0),
+        Transform::from_xyz(0.0, -0.5, 0.0),
+    ));
+    for i in 0..500 {
+        let x = (i % 10) as f32 - 4.5;
+        let z = ((i / 10) % 10) as f32 - 4.5;
+        app.world_mut().spawn((
+            MeshComponent {
+                asset_id: 42,
+                normalize: false,
+            },
+            BrickPhysics {
+                enabled: true,
+                ..default()
+            },
+            Transform::from_xyz(x, 1.0 + (i / 100) as f32, z).with_scale(Vec3::splat(0.9)),
+        ));
+    }
+    let start = Instant::now();
+    app.update();
+    let attached = Instant::now();
+    for _ in 0..90 {
+        app.update();
+    }
+    eprintln!(
+        "500 meshes attached in {:?}, 90 updates in {:?}",
+        attached - start,
+        attached.elapsed()
+    );
+    let world = app.world_mut();
+    let mut meshes = world.query_filtered::<(&RigidBody, &Transform), With<MeshComponent>>();
+    assert_eq!(meshes.iter(world).count(), 500);
+    for (body, transform) in meshes.iter(world) {
+        assert!(body.is_dynamic());
+        assert!(transform.translation.is_finite() && transform.rotation.is_finite());
+        assert!(transform.translation.y > 0.0 && transform.translation.y < 5.0);
+    }
 }
 
 fn server_physics_test_app() -> App {
