@@ -124,6 +124,7 @@ pub fn update_camera(
     mut excluded: Local<Vec<Entity>>,
     mut contexts: bevy_egui::EguiContexts,
     menu: Option<Res<crate::client::ui::MainMenuState>>,
+    detector: Option<Res<crate::client::detectors::DetectorCursor>>,
 ) {
     let Some((player_entity, mut player_transform, children, life)) = player_query.iter_mut().next()
     else {
@@ -169,7 +170,9 @@ pub fn update_camera(
     }
 
     let camera_locked =
-        (in_first_person || mouse_buttons.pressed(MouseButton::Right) || settings.shift_lock)
+        (in_first_person
+            || (mouse_buttons.pressed(MouseButton::Right) && !detector.is_some_and(|cursor| cursor.right_pressed))
+            || settings.shift_lock)
             && !menu.map_or(false, |menu| menu.visible);
     if let Some(mut cursor_opts) = window_query.iter_mut().next() {
         if camera_locked {

@@ -100,6 +100,7 @@ pub(super) fn file(
                 let spawn_location = spawn_locations.get(entity).ok().copied();
                 brick_indices.insert(entity, bricks_data.len() as u32);
                 bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                    detectors: queries.tool_scene.snapshot_detectors(entity),
                     spawn_location,
                     name: name.to_string(),
                     transform: if spawn_location.is_some() && parent.is_some() {
@@ -228,6 +229,7 @@ pub(super) fn file(
                     })
                     .unwrap_or((true, 0.3, true, 0.3, 1.0, 1.0));
                 meshes_data.push(crate::common::core::vrtx::VrtxMesh {
+                    detectors: queries.tool_scene.snapshot_detectors(_entity),
                     name: name.to_string(),
                     asset_id: mesh.asset_id,
                     normalize: mesh.normalize,
@@ -569,6 +571,8 @@ pub(super) fn insert(
             meshes.add(crate::common::game::bricks::block_brick_mesh(Vec3::ONE)),
         ));
         let data = crate::common::game::bricks::data::BrickData {
+            detectors: Vec::new(),
+            detector: None,
             server_script: None,
             tool: None,
             owned_children: Vec::new(),
@@ -668,6 +672,8 @@ pub(super) fn insert(
         let default_name = format!("Sphere{}", count.count - 1);
         let default_mesh = Some(Mesh3d(meshes.add(Sphere::new(1.0 * 0.28))));
         let data = crate::common::game::bricks::data::BrickData {
+            detectors: Vec::new(),
+            detector: None,
             server_script: None,
             tool: None,
             owned_children: Vec::new(),
@@ -1039,11 +1045,12 @@ pub(super) fn test(
                     texture_assets,
                     |_| None,
                     spawn_locations,
+                    &queries.tool_scene.detectors,
                 ) {
                     if let Ok(backup) = physics_backups.get(entity) {
                         data.transform = backup.0;
                     }
-                    data.visual_children.clear();
+                    data.retain_detector_children();
                     backup_bricks.push((entity, data));
                 }
                 commands.entity(entity).try_despawn();
@@ -1172,6 +1179,7 @@ pub(super) fn test(
                     entity: _entity,
                     parent: child_of_opt.map(ChildOf::parent),
                     data: crate::common::core::vrtx::VrtxMesh {
+                        detectors: queries.tool_scene.snapshot_detectors(_entity),
                         name: _name.to_string(),
                         asset_id: mesh.asset_id,
                         normalize: mesh.normalize,
@@ -1304,6 +1312,7 @@ pub(super) fn test(
                         (true, 0.3, true, 0.3, 1.0, 1.0)
                     };
                     crate::common::core::vrtx::VrtxBrick {
+                        detectors: b.snapshot_detectors(),
                         spawn_location: b.spawn_location,
                         name: b.name.clone(),
                         transform: b.export_transform(),

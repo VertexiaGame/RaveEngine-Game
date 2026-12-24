@@ -11,6 +11,7 @@ pub(crate) const EXPLORER_ROW_HEIGHT: f32 = 22.0;
 pub(crate) enum RowIcon {
     Brick,
     Tool,
+    Detector(bool),
     Image,
     Texture,
     Mesh,
@@ -128,6 +129,8 @@ pub(crate) fn push_node_recursive(
 
     let icon = if scene.is_tool(entity) {
         RowIcon::Tool
+    } else if let Ok(detector) = scene.detectors.get(entity) {
+        RowIcon::Detector(detector.drag.is_some())
     } else if image_opt.is_some() {
         RowIcon::Image
     } else if texture_opt.is_some() {

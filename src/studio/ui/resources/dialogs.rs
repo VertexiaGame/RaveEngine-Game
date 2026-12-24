@@ -279,6 +279,7 @@ pub fn handle_file_dialog_results(
                             commands.entity(new_id).insert(spawn_location);
                         }
                         brick_entities.push(new_id);
+                        crate::common::core::vrtx::VrtxDetector::spawn_all(&brick.detectors, &mut commands, new_id, false);
                         named_entities.insert(brick.name, new_id);
                     }
                     for image in state.images {
@@ -329,6 +330,7 @@ pub fn handle_file_dialog_results(
                             Pickable::default(),
                         ));
                         let new_mesh_entity = cmd.id();
+                        crate::common::core::vrtx::VrtxDetector::spawn_all(&mesh.detectors, &mut commands, new_mesh_entity, false);
                         named_entities.insert(mesh.name, new_mesh_entity);
                         mesh_entities.push((new_mesh_entity, mesh_asset_id));
                         if let Some(ref p_name) = mesh.parent_name {
@@ -512,6 +514,7 @@ pub fn handle_file_dialog_results(
                         };
                         brick_indices.insert(entity, bricks_data.len() as u32);
                         bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                            detectors: tool_scene.snapshot_detectors(entity),
                             spawn_location: spawn_location.copied(),
                             name: name.to_string(),
                             transform: if spawn_location.is_some() && parent.is_some() {
@@ -640,6 +643,7 @@ pub fn handle_file_dialog_results(
                             })
                             .unwrap_or((true, 0.3, true, 0.3, 1.0, 1.0));
                         meshes_data.push(crate::common::core::vrtx::VrtxMesh {
+                            detectors: tool_scene.snapshot_detectors(_entity),
                             name: name.to_string(),
                             asset_id: mesh.asset_id,
                             normalize: mesh.normalize,
@@ -754,7 +758,8 @@ pub fn handle_file_dialog_results(
                             let mesh = save_explorer_query.get(entity).ok().and_then(|row| row.10);
                             tool_objects::capture_part(tool, name, transform, shape, brick.is_some(), mesh, physics,
                                 tool_colors.get(entity).map_or(Color::srgb(0.84, 0.24, 0.16), |color| color.color),
-                                material.copied().unwrap_or_default(), studs_query.get(entity).map_or(true, |studs| studs.enabled));
+                                material.copied().unwrap_or_default(), studs_query.get(entity).map_or(true, |studs| studs.enabled),
+                                tool_scene.snapshot_detectors(entity));
                         }
                     }),
                     bricks: bricks_data,

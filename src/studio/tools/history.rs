@@ -372,6 +372,8 @@ mod group_tests {
 
     fn data(name: &str, parent: Option<Entity>) -> BrickData {
         BrickData {
+            detectors: Vec::new(),
+            detector: None,
             server_script: None,
             tool: None,
             owned_children: Vec::new(),

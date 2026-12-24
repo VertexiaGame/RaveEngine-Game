@@ -11,6 +11,10 @@ pub struct StudioUiAssets {
     pub add_icon: Handle<Image>,
     pub workspace_icon: Handle<Image>,
     pub brick_icon: Handle<Image>,
+    pub tool_icon: Handle<Image>,
+    pub starter_pack_icon: Handle<Image>,
+    pub click_detector_icon: Handle<Image>,
+    pub drag_detector_icon: Handle<Image>,
     pub players_icon: Handle<Image>,
     pub lighting_icon: Handle<Image>,
     pub thumb_empty: Handle<Image>,
@@ -35,6 +39,10 @@ pub struct StudioUiTextureIds {
     pub add_tex: Option<TextureId>,
     pub workspace_tex: Option<TextureId>,
     pub brick_tex: Option<TextureId>,
+    pub tool_tex: Option<TextureId>,
+    pub starter_pack_tex: Option<TextureId>,
+    pub click_detector_tex: Option<TextureId>,
+    pub drag_detector_tex: Option<TextureId>,
     pub players_tex: Option<TextureId>,
     pub lighting_tex: Option<TextureId>,
     pub thumb_empty_tex: Option<TextureId>,
@@ -114,6 +122,10 @@ pub fn setup_ui_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>
     let add_icon = load_icon_image("content/studio/icons/Tools/Add.png", &mut images);
     let workspace_icon = load_icon_image("content/studio/icons/Items/workspace.png", &mut images);
     let brick_icon = load_icon_image("content/studio/icons/Items/brick.png", &mut images);
+    let tool_icon = load_icon_image("content/studio/icons/Items/tool.png", &mut images);
+    let starter_pack_icon = load_icon_image("content/studio/icons/Items/starterpack.png", &mut images);
+    let click_detector_icon = load_icon_image("content/studio/icons/Items/clickdetector.png", &mut images);
+    let drag_detector_icon = load_icon_image("content/studio/icons/Items/dragdetector.png", &mut images);
     let players_icon = load_icon_image("content/studio/icons/Items/players.png", &mut images);
     let lighting_icon = load_icon_image("content/studio/icons/Items/lighting.png", &mut images);
     let thumb_empty = load_icon_image("content/studio/thumb/empty.png", &mut images);
@@ -150,6 +162,10 @@ pub fn setup_ui_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>
         add_icon,
         workspace_icon,
         brick_icon,
+        tool_icon,
+        starter_pack_icon,
+        click_detector_icon,
+        drag_detector_icon,
         players_icon,
         lighting_icon,
         thumb_empty,
@@ -178,6 +194,10 @@ pub(super) struct StudioTextures {
     pub add_tex: TextureId,
     pub workspace_tex: TextureId,
     pub brick_tex: TextureId,
+    pub tool_tex: TextureId,
+    pub starter_pack_tex: TextureId,
+    pub click_detector_tex: TextureId,
+    pub drag_detector_tex: TextureId,
     pub players_tex: TextureId,
     pub lighting_tex: TextureId,
     pub play_tex: TextureId,
@@ -190,6 +210,12 @@ pub(super) struct StudioTextures {
     pub mesh_tex: TextureId,
     pub texture_tex: TextureId,
     pub sound_tex: TextureId,
+}
+
+impl StudioTextures {
+    pub(super) fn detector(&self, drag: bool) -> TextureId {
+        if drag { self.drag_detector_tex } else { self.click_detector_tex }
+    }
 }
 
 impl StudioUiTextureIds {
@@ -210,6 +236,10 @@ impl StudioUiTextureIds {
             add_tex: texture(&mut self.add_tex, &assets.add_icon),
             workspace_tex: texture(&mut self.workspace_tex, &assets.workspace_icon),
             brick_tex: texture(&mut self.brick_tex, &assets.brick_icon),
+            tool_tex: texture(&mut self.tool_tex, &assets.tool_icon),
+            starter_pack_tex: texture(&mut self.starter_pack_tex, &assets.starter_pack_icon),
+            click_detector_tex: texture(&mut self.click_detector_tex, &assets.click_detector_icon),
+            drag_detector_tex: texture(&mut self.drag_detector_tex, &assets.drag_detector_icon),
             players_tex: texture(&mut self.players_tex, &assets.players_icon),
             lighting_tex: texture(&mut self.lighting_tex, &assets.lighting_icon),
             play_tex: texture(&mut self.play_tex, &assets.play_icon),

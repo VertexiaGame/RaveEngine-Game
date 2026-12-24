@@ -171,11 +171,12 @@ pub(super) fn play_controls(
                         texture_assets,
                         |_| None,
                         spawn_locations,
+                        &queries.tool_scene.detectors,
                     ) {
                         if let Ok(backup) = physics_backups.get(entity) {
                             data.transform = backup.0;
                         }
-                        data.visual_children.clear();
+                        data.retain_detector_children();
                         backup_bricks.push((entity, data));
                     }
                     commands.entity(entity).try_despawn();
@@ -307,6 +308,7 @@ pub(super) fn play_controls(
                         entity: _entity,
                         parent: child_of_opt.map(ChildOf::parent),
                         data: crate::common::core::vrtx::VrtxMesh {
+                            detectors: queries.tool_scene.snapshot_detectors(_entity),
                             name: _name.to_string(),
                             asset_id: mesh.asset_id,
                             normalize: mesh.normalize,
@@ -441,6 +443,7 @@ pub(super) fn play_controls(
                             (true, 0.3, true, 0.3, 1.0, 1.0)
                         };
                         crate::common::core::vrtx::VrtxBrick {
+                            detectors: b.snapshot_detectors(),
                             name: b.name.clone(),
                             transform: b.export_transform(),
                             shape: b.shape,
@@ -567,21 +570,23 @@ pub(super) fn insert_palette(
     let camera_transform = queries.camera_transform_query.iter().next().map(|t| *t);
     let selection = &mut *state.selection;
     let container = selected_container(&queries.tool_scene, selection);
-    let parent = if let Some((parent, _)) = container {
-        parent
+    let selected_part = selection.entity.and_then(|entity| {
+        let (_, _, _, _, _, brick, shape, ..) = queries.entities_query.get(entity).ok()?;
+        (brick.is_some() || queries.mesh_asset_query.contains(entity)).then_some(AddParent::Part {
+            accepts_decal: brick.is_some()
+                && shape.is_some_and(|shape| shape.shape == BrickShape::Block),
+        })
+    });
+    let parent = if let Some((parent, entity)) = container {
+        if parent == AddParent::Tool && selection.entity != Some(entity) && selected_part.is_some() {
+            AddParent::ToolPart
+        } else {
+            parent
+        }
     } else if selection.players_selected || selection.lighting_selected {
         AddParent::OtherService
     } else {
-        selection
-            .entity
-            .and_then(|entity| {
-                let (_, _, _, _, _, brick, shape, ..) = queries.entities_query.get(entity).ok()?;
-                (brick.is_some() || queries.mesh_asset_query.contains(entity)).then_some(AddParent::Part {
-                    accepts_decal: brick.is_some()
-                        && shape.is_some_and(|shape| shape.shape == BrickShape::Block),
-                })
-            })
-            .unwrap_or(AddParent::Workspace)
+        selected_part.unwrap_or(AddParent::Workspace)
     };
     egui::Popup::menu(add_btn)
         .width(205.0)
@@ -594,10 +599,15 @@ pub(super) fn insert_palette(
             let history = &mut res.history;
             let count = &mut res.count;
             let studs_enabled = res.workspace_studs.enabled;
-            if container.is_some() || matches!(item, AddItem::Decal | AddItem::Texture) {
-                let entity = container.map(|(_, entity)| entity).or(selection.entity);
+            let target = match item {
+                AddItem::Decal | AddItem::Texture | AddItem::Detector(_) => {
+                    selection.entity.map(|entity| (parent, entity))
+                }
+                _ => container,
+            };
+            if let Some((parent, entity)) = target {
                 spawn_added_item(
-                    ui, commands, history, selection, parent, entity,
+                    ui, commands, history, selection, parent, Some(entity),
                     &GlobalTransform::IDENTITY, BrickShape::Block, count, studs_enabled, item,
                 );
                 return;
@@ -659,6 +669,8 @@ pub(super) fn insert_palette(
                     };
 
                     let data = crate::common::game::bricks::data::BrickData {
+                        detectors: Vec::new(),
+                        detector: None,
                         server_script: None,
                         tool: None,
                         owned_children: Vec::new(),
@@ -730,7 +742,7 @@ pub(super) fn insert_palette(
                         entity.insert(ChildOf(parent));
                     }
                 }
-                AddItem::Decal | AddItem::Texture => unreachable!(),
+                AddItem::Decal | AddItem::Texture | AddItem::Detector(_) => unreachable!(),
             }
             ui.close();
         });

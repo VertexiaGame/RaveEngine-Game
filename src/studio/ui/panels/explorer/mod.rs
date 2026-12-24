@@ -326,7 +326,7 @@ pub(in crate::studio::ui) fn draw_explorer(
                 id,
                 selection.entities.contains(&pack),
                 "StarterPack",
-                icons.workspace_tex,
+                icons.starter_pack_tex,
             );
             response.context_menu(|ui| {
                 super::context_menu::insert_from_menu(

@@ -152,7 +152,7 @@ fn write_brick(w: &mut impl Write, brick: &VrtxBrick, version: u32) -> std::io::
             w.write_all(&[1, 194, 0, 0, 0, 0, 0, 0])?;
         }
     }
-    Ok(())
+    write_detectors(w, &brick.detectors, version)
 }
 
 fn write_script(w: &mut impl Write, script: &VrtxScript, version: u32) -> std::io::Result<()> {
@@ -195,7 +195,7 @@ fn write_image(w: &mut impl Write, image: &VrtxImage, version: u32) -> std::io::
     Ok(())
 }
 
-fn write_mesh(w: &mut impl Write, mesh: &VrtxMesh) -> std::io::Result<()> {
+fn write_mesh(w: &mut impl Write, mesh: &VrtxMesh, version: u32) -> std::io::Result<()> {
     write_string_u16(w, &mesh.name)?;
     write_u32(w, mesh.asset_id)?;
     write_u8(w, if mesh.normalize { 1 } else { 0 })?;
@@ -213,7 +213,19 @@ fn write_mesh(w: &mut impl Write, mesh: &VrtxMesh) -> std::io::Result<()> {
     write_u8(w, if mesh.player_can_collide { 1 } else { 0 })?;
     write_f32(w, mesh.friction)?;
     write_f32(w, mesh.gravity_scale)?;
-    write_f32(w, mesh.mass)
+    write_f32(w, mesh.mass)?;
+    write_detectors(w, &mesh.detectors, version)
+}
+
+fn write_detectors(w: &mut impl Write, detectors: &[VrtxDetector], version: u32) -> std::io::Result<()> {
+    if version < DETECTORS_VERSION {
+        return Ok(());
+    }
+    if detectors.is_empty() {
+        return write_string_u32(w, "");
+    }
+    let json = serde_json::to_string(detectors).map_err(std::io::Error::other)?;
+    write_string_u32(w, &json)
 }
 
 fn write_texture(w: &mut impl Write, texture: &VrtxTexture) -> std::io::Result<()> {
@@ -289,7 +301,7 @@ fn write_state_to(mut writer: &mut impl Write, state: &VrtxFileState) -> std::io
     if state.version >= 9 {
         write_u32(&mut writer, state.meshes.len() as u32)?;
         for mesh in &state.meshes {
-            write_mesh(&mut writer, mesh)?;
+            write_mesh(&mut writer, mesh, state.version)?;
         }
     }
 
@@ -333,7 +345,7 @@ fn write_state_to(mut writer: &mut impl Write, state: &VrtxFileState) -> std::io
             }
             write_u32(writer, tool.meshes.len() as u32)?;
             for mesh in &tool.meshes {
-                write_mesh(writer, mesh)?;
+                write_mesh(writer, mesh, state.version)?;
             }
             if state.version >= TOOL_GRIP_VERSION {
                 write_transform(writer, &tool.settings.grip)?;

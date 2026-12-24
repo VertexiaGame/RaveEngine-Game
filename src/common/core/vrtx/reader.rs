@@ -230,6 +230,7 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
     };
 
     Ok(VrtxBrick {
+        detectors: read_detectors(r, version)?,
         spawn_location,
         name,
         transform,
@@ -312,7 +313,7 @@ fn read_image(r: &mut impl Read, version: u32) -> std::io::Result<VrtxImage> {
     })
 }
 
-fn read_mesh(r: &mut impl Read) -> std::io::Result<VrtxMesh> {
+fn read_mesh(r: &mut impl Read, version: u32) -> std::io::Result<VrtxMesh> {
     let name = read_string_u16(r)?;
     let asset_id = read_u32(r)?;
     let normalize = read_u8(r)? != 0;
@@ -336,6 +337,7 @@ fn read_mesh(r: &mut impl Read) -> std::io::Result<VrtxMesh> {
     let mass = read_f32(r)?;
 
     Ok(VrtxMesh {
+        detectors: read_detectors(r, version)?,
         name,
         asset_id,
         normalize,
@@ -348,6 +350,17 @@ fn read_mesh(r: &mut impl Read) -> std::io::Result<VrtxMesh> {
         gravity_scale,
         mass,
     })
+}
+
+fn read_detectors(r: &mut impl Read, version: u32) -> std::io::Result<Vec<VrtxDetector>> {
+    if version < DETECTORS_VERSION {
+        return Ok(Vec::new());
+    }
+    let json = read_string_u32(r)?;
+    if json.is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(&json).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 fn read_texture(r: &mut impl Read) -> std::io::Result<VrtxTexture> {
@@ -503,7 +516,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
             let mesh_count = read_u32(&mut reader)?;
             meshes.reserve(mesh_count as usize);
             for _ in 0..mesh_count {
-                meshes.push(read_mesh(&mut reader)?);
+                meshes.push(read_mesh(&mut reader, version)?);
             }
         }
 
@@ -544,7 +557,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
                     .map(|_| read_brick(&mut reader, version))
                     .collect::<std::io::Result<_>>()?;
                 let meshes = (0..read_u32(&mut reader)?)
-                    .map(|_| read_mesh(&mut reader))
+                    .map(|_| read_mesh(&mut reader, version))
                     .collect::<std::io::Result<_>>()?;
                 let mut settings = crate::common::game::tools::Tool {
                     disable_step_pickup: flags & 2 != 0,

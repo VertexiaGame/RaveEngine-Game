@@ -6,6 +6,7 @@ use crate::common::game::bricks::components::{
     Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShapeComponent, BrickStuds, SpawnLocation,
 };
 use crate::common::game::tools::{Tool, WorldToolPlacement};
+use crate::common::game::detectors::{ClickDetector, Folder, Model};
 use crate::common::net::components::NetworkTransform;
 use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
 use crate::scripting::plugin::player_life::ForceField;
@@ -70,7 +71,7 @@ pub(crate) fn clone_tree(world: &mut World, originals: &[(Entity, Option<usize>)
                 SpawnLocation,
                 CollisionLayers,
             )>()
-            .allow::<(ForceField, ModuleScript, Tool, WorldToolPlacement)>();
+            .allow::<(ForceField, ModuleScript, Tool, WorldToolPlacement, ClickDetector, Folder, Model)>();
     });
     let mut cloner = builder.finish();
 
@@ -111,6 +112,9 @@ fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
             || world.get::<Image>(clone).is_some()
             || world.get::<Texture>(clone).is_some()
             || world.get::<Sound>(clone).is_some()
+            || world.get::<ClickDetector>(clone).is_some()
+            || world.get::<Folder>(clone).is_some()
+            || world.get::<Model>(clone).is_some()
             || world.get::<Tool>(clone).is_some());
     let mut instance = world.entity_mut(clone);
     if instance.contains::<Tool>() {
@@ -135,7 +139,7 @@ fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
         instance.insert_if_new(BrickPhysics::default());
         instance.insert(PreserveMeshTransform(mesh));
     }
-    if (is_brick || mesh.is_some() || instance.contains::<Tool>())
+    if (is_brick || mesh.is_some() || instance.contains::<Tool>() || instance.contains::<Model>())
         && let Some(&transform) = instance.get::<Transform>()
     {
         instance.insert(NetworkTransform {

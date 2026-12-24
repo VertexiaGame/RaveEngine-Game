@@ -80,6 +80,7 @@ pub(super) fn draw_publishing(
                             let spawn_location = queries.spawn_locations.get(entity).ok().copied();
                             brick_indices.insert(entity, bricks_data.len() as u32);
                             bricks_data.push(crate::common::core::vrtx::VrtxBrick {
+                                detectors: queries.tool_scene.snapshot_detectors(entity),
                                 spawn_location,
                                 name: name.to_string(),
                                 transform: if spawn_location.is_some() && parent.is_some() {
@@ -211,6 +212,7 @@ pub(super) fn draw_publishing(
                                 })
                                 .unwrap_or((true, 0.3, true, 0.3, 1.0, 1.0));
                             meshes_data.push(crate::common::core::vrtx::VrtxMesh {
+                                detectors: queries.tool_scene.snapshot_detectors(_entity),
                                 name: name.to_string(),
                                 asset_id: mesh.asset_id,
                                 normalize: mesh.normalize,

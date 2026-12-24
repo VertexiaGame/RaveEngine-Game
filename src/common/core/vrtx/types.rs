@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
-pub const FORMAT_VERSION: u32 = 21;
+pub const FORMAT_VERSION: u32 = 22;
+pub(super) const DETECTORS_VERSION: u32 = 22;
 pub(super) const IMAGE_BRICK_INDEX_VERSION: u32 = 21;
 pub const TOOL_GRIP_VERSION: u32 = 20;
 pub const TOOLS_VERSION: u32 = 19;
@@ -8,6 +9,8 @@ pub const EXPLICIT_TEXTURES_VERSION: u32 = 18;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VrtxBrick {
+    #[serde(default)]
+    pub detectors: Vec<VrtxDetector>,
     pub spawn_location: Option<crate::common::game::bricks::components::SpawnLocation>,
     pub name: String,
     #[serde(with = "transform_serde")]
@@ -58,6 +61,8 @@ impl VrtxImage {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VrtxMesh {
+    #[serde(default)]
+    pub detectors: Vec<VrtxDetector>,
     pub name: String,
     pub asset_id: u32,
     pub normalize: bool,
@@ -70,6 +75,37 @@ pub struct VrtxMesh {
     pub friction: f32,
     pub gravity_scale: f32,
     pub mass: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VrtxDetector {
+    pub name: String,
+    pub(crate) settings: crate::common::game::detectors::ClickDetector,
+}
+
+impl VrtxDetector {
+    pub(crate) fn snapshot<'a>(
+        children: Option<&Children>,
+        lookup: impl Fn(Entity) -> Option<(&'a Name, &'a crate::common::game::detectors::ClickDetector)>,
+    ) -> Vec<Self> {
+        children.into_iter().flat_map(Children::iter).filter_map(lookup)
+            .map(|(name, settings)| Self { name: name.to_string(), settings: settings.clone() })
+            .collect()
+    }
+
+    pub(crate) fn spawn_all(detectors: &[Self], commands: &mut Commands, parent: Entity, replicate: bool) {
+        for detector in detectors {
+            detector.spawn(commands, parent, replicate);
+        }
+    }
+
+    pub(crate) fn spawn(&self, commands: &mut Commands, parent: Entity, replicate: bool) -> Entity {
+        let mut entity = commands.spawn((Name::new(self.name.clone()), self.settings.clone(), ChildOf(parent)));
+        if replicate {
+            entity.insert(lightyear::prelude::Replicate::default());
+        }
+        entity.id()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

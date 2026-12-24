@@ -1,4 +1,5 @@
 pub mod collisions;
+pub(crate) mod detectors;
 pub mod lifecycle;
 pub(crate) mod player_life;
 pub mod players;

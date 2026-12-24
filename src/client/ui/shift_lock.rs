@@ -39,6 +39,7 @@ pub fn draw_shift_lock_cursor(
         With<crate::client::player::PlayerCamera>,
     >,
     menu: Option<Res<crate::client::ui::MainMenuState>>,
+    detector: Option<Res<crate::client::detectors::DetectorCursor>>,
     mut texture: Local<ShiftLockCursorTexture>,
 ) {
     let Some(settings) = camera_query.iter().next() else {
@@ -46,7 +47,7 @@ pub fn draw_shift_lock_cursor(
     };
     let menu_open = menu.is_some_and(|menu| menu.visible);
     let visible = shift_lock_cursor_visible(
-        settings.shift_lock,
+        settings.shift_lock || detector.is_some_and(|cursor| cursor.gamepad),
         settings.current_distance <= 0.6,
         menu_open,
     );

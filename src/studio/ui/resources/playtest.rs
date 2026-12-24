@@ -106,6 +106,7 @@ impl PlaytestBackup {
                     .copied();
                 parents.push((entity, parent, named_parent, None));
             }
+            crate::common::core::vrtx::VrtxDetector::spawn_all(&mesh.detectors, commands, entity, false);
             mesh_names.push((mesh.name, entity));
         }
         named.extend(mesh_names);
@@ -264,6 +265,7 @@ mod tests {
             entity,
             parent,
             data: VrtxMesh {
+                detectors: Vec::new(),
                 name: "Mesh".into(),
                 asset_id: 38,
                 normalize: true,

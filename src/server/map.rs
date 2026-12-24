@@ -132,6 +132,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>, packs: Qu
                 Replicate::default(),
             ));
             let new_mesh_entity = cmd.id();
+            crate::common::core::vrtx::VrtxDetector::spawn_all(&mesh.detectors, &mut commands, new_mesh_entity, true);
             named_entities.insert(mesh.name, new_mesh_entity);
             mesh_entities.push((new_mesh_entity, mesh_asset_id, mesh.parent_name));
         }
@@ -330,7 +331,9 @@ pub fn spawn_brick_entity(
     if let Some(spawn_location) = brick.spawn_location {
         entity.insert((spawn_location, crate::server::player::spawn::MapSpawnLocation));
     }
-    entity.id()
+    let entity = entity.id();
+    crate::common::core::vrtx::VrtxDetector::spawn_all(&brick.detectors, commands, entity, true);
+    entity
 }
 
 #[cfg(test)]
@@ -364,6 +367,7 @@ mod tests {
                 scripts: Vec::new(),
                 images: Vec::new(),
                 meshes: vec![VrtxMesh {
+                    detectors: Vec::new(),
                     name: "Mesh".into(),
                     asset_id: 7,
                     normalize: false,
@@ -438,6 +442,7 @@ mod tests {
                 parent_brick_index: None,
             }],
             meshes: vec![VrtxMesh {
+                detectors: Vec::new(),
                 name: "TeaPart".into(),
                 asset_id: 1,
                 normalize: false,
@@ -456,6 +461,7 @@ mod tests {
         state.meshes.insert(
             0,
             VrtxMesh {
+                detectors: Vec::new(),
                 name: "Lid".into(),
                 asset_id: 2,
                 parent_name: Some("TeaPart".into()),

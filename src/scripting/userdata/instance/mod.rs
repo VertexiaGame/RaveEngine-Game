@@ -1,4 +1,5 @@
 pub mod core;
+pub(crate) mod detectors;
 pub(crate) mod cloning;
 pub mod events;
 pub mod hierarchy;
@@ -21,7 +22,7 @@ pub(crate) fn register_members<T: LuaUserData>(
 ) {
     super::members::register(
         fields,
-        [properties::INSTANCE_FIELDS, hierarchy::FIELDS, extra_fields],
+        [properties::INSTANCE_FIELDS, hierarchy::FIELDS, detectors::FIELDS, extra_fields],
         [hierarchy::METHODS, extra_methods],
     );
 }
@@ -70,6 +71,9 @@ impl LuaUserData for Instance {
             if let Some(res) = spawn_location::get(lua, world, this.entity, key_ref) {
                 return res;
             }
+            if let Some(res) = detectors::get(lua, world, this.entity, key_ref) {
+                return res;
+            }
             if let Some(res) = properties::try_get_property(lua, this, world, key_ref) {
                 return res;
             }
@@ -82,17 +86,10 @@ impl LuaUserData for Instance {
             if let Some(res) = core::try_get_service(lua, world, key_ref) {
                 return res;
             }
-            if world.get::<crate::common::game::tools::Tool>(this.entity).is_some()
-                || world.get::<crate::common::game::tools::Backpack>(this.entity).is_some()
-                || world.get::<crate::common::game::tools::StarterPack>(this.entity).is_some()
-                || world.get::<crate::common::net::components::Player>(this.entity).is_some()
-                || world.get::<crate::scripting::plugin::player_life::CharacterModel>(this.entity).is_some()
+            if let Some(entity) = hierarchy::direct_children(world, this.entity)
+                .find(|&entity| world.get::<Name>(entity).is_some_and(|name| name.as_str() == key_ref))
             {
-                if let Some(entity) = world.get::<Children>(this.entity).into_iter().flat_map(Children::iter)
-                    .find(|&entity| world.get::<Name>(entity).is_some_and(|name| name.as_str() == key_ref))
-                {
-                    return lua.create_userdata(Instance { entity }).map(LuaValue::UserData);
-                }
+                return lua.create_userdata(Instance { entity }).map(LuaValue::UserData);
             }
             Ok(LuaValue::Nil)
         });
@@ -111,6 +108,9 @@ impl LuaUserData for Instance {
                 return res;
             }
             if let Some(res) = spawn_location::set(lua, world, this.entity, key_ref, &value) {
+                return res;
+            }
+            if let Some(res) = detectors::set(lua, world, this.entity, key_ref, &value) {
                 return res;
             }
             if key_ref == hierarchy::PARENT {

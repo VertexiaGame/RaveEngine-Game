@@ -14,6 +14,7 @@ pub fn setup_globals(lua: &Lua) -> Result<(), mlua::Error> {
     task::register_task(lua)?;
     logging::register_logging(lua)?;
     types::register_types(lua)?;
+    crate::scripting::userdata::ray::register(lua)?;
     instance::register_instance(lua)?;
     crate::scripting::userdata::instance::player_life::register_health_enum(lua)?;
     Ok(())

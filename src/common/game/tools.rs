@@ -3,7 +3,7 @@ use super::bricks::components::{
     Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShape, BrickShapeComponent, BrickStuds,
 };
 use super::bricks::data::{BrickData, spawn_from_data};
-use crate::common::core::vrtx::{VrtxBrick, VrtxMesh, VrtxTool};
+use crate::common::core::vrtx::{VrtxBrick, VrtxDetector, VrtxMesh, VrtxTool};
 use crate::common::net::components::NetworkTransform;
 use bevy::prelude::*;
 use lightyear::prelude::{DisableReplicateHierarchy, Replicate};
@@ -87,6 +87,7 @@ pub(crate) fn new_tool(transform: Transform, starter_pack: bool) -> VrtxTool {
         settings: Tool::default(),
         scripts: Vec::new(),
         bricks: vec![VrtxBrick {
+            detectors: Vec::new(),
             name: HANDLE_NAME.into(),
             transform: Transform::IDENTITY.with_scale(Vec3::new(0.55, 1.5, 0.55)),
             shape: BrickShape::Block,
@@ -207,6 +208,7 @@ pub(crate) fn tool_parts(tool: &VrtxTool) -> impl Iterator<Item = BrickData> {
     tool.bricks
         .iter()
         .map(|brick| BrickData {
+            detectors: brick.detectors.clone(),
             transform: brick.transform,
             is_brick: true,
             shape: brick.shape,
@@ -224,6 +226,7 @@ pub(crate) fn tool_parts(tool: &VrtxTool) -> impl Iterator<Item = BrickData> {
             ..BrickData::object(&brick.name, None)
         })
         .chain(tool.meshes.iter().map(|mesh| BrickData {
+            detectors: mesh.detectors.clone(),
             transform: mesh.transform,
             mesh_asset: Some(MeshAsset {
                 asset_id: mesh.asset_id,
@@ -252,10 +255,12 @@ pub(crate) fn record_tool_part(
     color: Color,
     material: BrickMaterial,
     show_studs: bool,
+    detectors: Vec<VrtxDetector>,
 ) {
     let physics = physics.copied().unwrap_or_default();
     if is_brick {
         tool.bricks.push(VrtxBrick {
+            detectors: detectors,
             name: name.to_string(),
             transform,
             shape: shape.map_or(BrickShape::Block, |shape| shape.shape),
@@ -272,6 +277,7 @@ pub(crate) fn record_tool_part(
         });
     } else if let Some(mesh) = mesh {
         tool.meshes.push(VrtxMesh {
+            detectors: detectors,
             name: name.to_string(),
             asset_id: mesh.asset_id,
             normalize: mesh.normalize,
@@ -337,6 +343,9 @@ pub(crate) fn capture_held_tool(world: &World, root: Entity) -> Option<VrtxTool>
                     world
                         .get::<BrickStuds>(child)
                         .is_none_or(|studs| studs.enabled),
+                    VrtxDetector::snapshot(world.get::<Children>(child), |detector| {
+                        Some((world.get::<Name>(detector)?, world.get::<super::detectors::ClickDetector>(detector)?))
+                    }),
                 );
             }
             pending.push((child, pose));

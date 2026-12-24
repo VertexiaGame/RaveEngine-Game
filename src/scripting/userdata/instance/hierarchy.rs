@@ -29,6 +29,8 @@ fn is_managed(world: &World, entity: Entity) -> bool {
         || world.get::<Texture>(entity).is_some()
         || world.get::<Mesh>(entity).is_some()
         || world.get::<Sound>(entity).is_some()
+        || world.get::<crate::common::game::detectors::Model>(entity).is_some()
+        || world.get::<crate::common::game::detectors::Folder>(entity).is_some()
 }
 
 fn is_implicit_workspace_child(world: &World, entity: Entity) -> bool {
@@ -41,7 +43,7 @@ fn is_implicit_workspace_child(world: &World, entity: Entity) -> bool {
             || world.get::<Replicated>(entity).is_some())
 }
 
-fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+pub(crate) fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
     world
         .get::<ChildOf>(entity)
         .map(ChildOf::parent)
@@ -52,7 +54,7 @@ fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         })
 }
 
-fn direct_children(world: &World, entity: Entity) -> impl Iterator<Item = Entity> {
+pub(super) fn direct_children(world: &World, entity: Entity) -> impl Iterator<Item = Entity> {
     let children = world
         .get::<Children>(entity)
         .into_iter()
@@ -186,6 +188,7 @@ pub(crate) fn try_get_hierarchy(
                         want == "Instance"
                             || class == want
                             || (want == "BasePart" && matches!(class, "Part" | "SpawnLocation"))
+                            || (want == "ClickDetector" && class == "DragDetector")
                             || (want == "Part" && class == "SpawnLocation"),
                     ))
                 }

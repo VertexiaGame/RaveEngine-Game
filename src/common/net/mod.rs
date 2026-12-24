@@ -61,14 +61,23 @@ pub fn register_protocol(app: &mut App) {
     app.component::<crate::common::game::assets::components::Texture>()
         .replicate();
     app.component::<Name>().replicate_filtered::<Or<(
+        With<crate::common::game::bricks::components::Brick>,
+        With<crate::common::game::assets::components::Mesh>,
         With<crate::common::game::assets::components::Texture>,
         With<crate::common::game::tools::Tool>,
         With<crate::common::game::tools::StarterPack>,
         With<crate::common::game::tools::Backpack>,
+        With<crate::common::game::detectors::ClickDetector>,
+        With<crate::common::game::detectors::Model>,
+        With<crate::common::game::detectors::Folder>,
     )>>();
     app.component::<crate::common::game::tools::Tool>().replicate();
     app.component::<crate::common::game::tools::StarterPack>().replicate();
     app.component::<crate::common::game::tools::Backpack>().replicate();
+    app.component::<crate::common::game::detectors::ClickDetector>().replicate();
+    app.component::<crate::common::game::detectors::DragFrame>().replicate();
+    app.component::<crate::common::game::detectors::Model>().replicate();
+    app.component::<crate::common::game::detectors::Folder>().replicate();
     app.component::<crate::common::game::assets::components::TexturePixels>()
         .replicate();
     app.component::<crate::common::game::assets::components::Sound>()
@@ -128,6 +137,9 @@ pub fn register_protocol(app: &mut App) {
     app.register_message::<messages::ActivateToolRequest>()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
     app.register_message::<messages::ToggleToolRequest>()
+        .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
+    app.register_message::<crate::common::game::detectors::DetectorInput>()
+        .add_map_entities()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
 }
 
@@ -221,6 +233,118 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn detectors_replicate_and_dispatch_validated_pointer_input() {
+        use crate::common::game::detectors::{ClickDetector, DetectorInput, DragFrame, PointerAction, PointerRay};
+        use crate::scripting::testing::{global, run_script, test_vm};
+        use crate::scripting::userdata::instance::Instance;
+        use crate::scripting::vm::server_vm::ServerScriptVM;
+        use avian3d::prelude::{Collider, PhysicsPlugins, RigidBody};
+        use messages::GameChannel;
+
+        let (mut host, mut guest, connection) = setup_network_pair_with(|host, _| {
+            host.add_plugins((bevy::transform::TransformPlugin, PhysicsPlugins::default()))
+                .init_resource::<Assets<Mesh>>()
+                .add_message::<AssetEvent<Mesh>>()
+                .init_resource::<avian3d::collider_tree::ColliderTreeDiagnostics>()
+                .init_resource::<avian3d::collision::CollisionDiagnostics>()
+                .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
+                .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>()
+                .init_resource::<crate::server::ClientPlayerMap>()
+                .add_systems(Update, crate::server::detectors::receive_detector_input);
+        });
+        let world = host.world_mut();
+        world.spawn((Name::new("Workspace"), crate::scripting::ecs::WorkspaceRoot));
+        let player = world.spawn((player_life::PlayerLife::default(), Transform::from_xyz(0.0, 3.0, 4.0))).id();
+        world.resource_mut::<crate::server::ClientPlayerMap>().0.insert(PeerId::Netcode(1).to_bits(), player);
+        let part = world.spawn((
+            Name::new("Target"), Brick, Transform::default(), Collider::cuboid(1.0, 1.0, 1.0),
+            RigidBody::Static, Replicate::default(),
+        )).id();
+        let other = world.spawn((
+            Name::new("Other"), Brick, Transform::from_xyz(-2.0, 0.0, 0.0),
+            Collider::cuboid(1.0, 1.0, 1.0), RigidBody::Static, Replicate::default(),
+        )).id();
+        let vm = test_vm(world);
+        for (name, entity) in [("part", part), ("other", other), ("player", player)] {
+            vm.lua.globals().set(name, Instance { entity }).unwrap();
+        }
+        run_script(&vm, r#"
+            local drag = Instance.new("DragDetector", part)
+            local click = Instance.new("ClickDetector", other)
+            assert(part.DragDetector == drag and drag:IsA("ClickDetector"))
+            assert(drag:Clone().Enabled and click.DragStart == nil)
+            drag.DragStyle = Enum.DragDetectorDragStyle.TranslatePlane
+            drag.ResponseStyle = Enum.DragDetectorResponseStyle.Geometric
+            drag.MinDragTranslation = Vector3.new(-2, 0, 0)
+            drag.MaxDragTranslation = Vector3.new(2, 0, 0)
+            drag.DragStart:Connect(function(who, ray, view, hit, picked, vr, modifier)
+                assert(who == player and picked == part and vr == nil and not modifier)
+                _G.started = ray.Origin.Z > 0 and view.Position.Z > 0 and hit.Position.Z >= 0
+            end)
+            drag.DragContinue:Connect(function(who, ray)
+                _G.continued = who == player and ray.Direction.X > 0 and drag.DragFrame.Position.X > 0
+            end)
+            drag.DragEnd:Connect(function(who) _G.ended = who == player end)
+            click.MouseClick:Connect(function(who) _G.clicked = who == player end)
+            click.RightMouseClick:Connect(function(who) _G.right = who == player end)
+            click.MouseHoverEnter:Connect(function(who) _G.entered = who == player end)
+            click.MouseHoverLeave:Connect(function(who) _G.left = who == player end)
+        "#);
+        world.insert_resource(vm);
+
+        let mut detectors = None;
+        step_until(&mut host, &mut guest, |world| {
+            let mut query = world.query::<(Entity, &ClickDetector, &ChildOf)>();
+            let mut click = None;
+            let mut drag = None;
+            for (entity, detector, parent) in query.iter(world) {
+                if world.get::<Brick>(parent.parent()).is_some() {
+                    if detector.drag.is_some() {
+                        drag = Some(entity);
+                    } else {
+                        click = Some(entity);
+                    }
+                }
+            }
+            detectors = click.zip(drag);
+            detectors.is_some()
+        });
+        let (click, drag) = detectors.unwrap();
+        let origin = Vec3::new(0.0, 3.0, 4.0);
+        let ray = |point: Vec3| PointerRay {
+            origin,
+            direction: Dir3::new(point - origin).unwrap(),
+            view: Quat::IDENTITY,
+            modifier: false,
+            touch: false,
+        };
+        let click_ray = ray(Vec3::new(-2.0, 0.0, 0.0));
+        let drag_ray = ray(Vec3::ZERO);
+        let moved_ray = ray(Vec3::X);
+        let mut sender = guest.world_mut().get_mut::<MessageSender<DetectorInput>>(connection).unwrap();
+        for (action, ray, target) in [
+            (PointerAction::Press, click_ray, drag),
+            (PointerAction::Release, click_ray, drag),
+            (PointerAction::Press, click_ray, click),
+            (PointerAction::Release, click_ray, click),
+            (PointerAction::RightPress, click_ray, click),
+            (PointerAction::RightRelease, click_ray, click),
+            (PointerAction::Press, drag_ray, drag),
+            (PointerAction::Move, moved_ray, drag),
+            (PointerAction::Release, moved_ray, drag),
+        ] {
+            sender.send::<GameChannel>(DetectorInput { generation: 0, ray: Some(ray), action, target: Some(target) });
+        }
+        step_until(&mut host, &mut guest, |world| world.get::<DragFrame>(drag)
+            .is_some_and(|frame| frame.translation.x > 0.0));
+        let vm = host.world().resource::<ServerScriptVM>();
+        for flag in ["started", "continued", "ended", "clicked", "right", "entered", "left"] {
+            assert!(global::<bool>(vm, flag), "{flag}");
+        }
+        assert!((host.world().get::<Transform>(part).unwrap().translation.x - 0.56).abs() < 0.001);
     }
 
     #[test]

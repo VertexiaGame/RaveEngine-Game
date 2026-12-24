@@ -76,14 +76,23 @@ pub(crate) fn fetch_missing_images(
 ) {
     let user_ukey = current_user_ukey(auth_store, client_ukey);
     for image in &images {
-        let asset_id = image.asset_id;
-        if asset_id == 0 || cache.images.contains_key(&asset_id) || pending.0.contains(&asset_id) {
-            continue;
-        }
-        pool.ensure_started();
-        if pool.submit(asset_id, user_ukey.clone()) {
-            pending.0.insert(asset_id);
-        }
+        request_image(image.asset_id, &cache, &mut pending, &mut pool, user_ukey.clone());
+    }
+}
+
+pub(crate) fn request_image(
+    asset_id: u32,
+    cache: &ImageAssetCache,
+    pending: &mut PendingImageFetches,
+    pool: &mut super::fetch::AssetFetchPool,
+    user_ukey: Option<String>,
+) {
+    if asset_id == 0 || cache.images.contains_key(&asset_id) || pending.0.contains(&asset_id) {
+        return;
+    }
+    pool.ensure_started();
+    if pool.submit(asset_id, user_ukey) {
+        pending.0.insert(asset_id);
     }
 }
 
@@ -241,11 +250,13 @@ pub(crate) fn unload_unused_images(
     images: Query<&super::components::Image>,
     textures: Query<(&super::components::Texture, &ChildOf), Without<super::components::TexturePixels>>,
     surfaces: Query<(), Or<(With<Brick>, With<super::components::Mesh>)>>,
+    detector: Option<Res<crate::client::detectors::DetectorCursor>>,
     mut cache: ResMut<ImageAssetCache>,
     mut active: Local<HashSet<u32>>,
 ) {
     active.clear();
     active.extend(images.iter().map(|image| image.asset_id));
+    active.extend(detector.and_then(|detector| detector.asset));
     active.extend(textures.iter().filter_map(|(texture, parent)| {
         (texture.is_decal && surfaces.contains(parent.parent())).then_some(texture.asset_id)
     }));

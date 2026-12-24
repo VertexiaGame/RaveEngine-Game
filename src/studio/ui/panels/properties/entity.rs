@@ -1,4 +1,5 @@
 use super::helpers::*;
+use crate::common::game::detectors::{ClickDetector, DragStyle, ResponseStyle};
 use crate::common::game::bricks::components::Brick;
 use crate::common::game::bricks::components::{BrickMaterial, SpawnLocation};
 use crate::studio::ui::visuals as theme;
@@ -86,6 +87,7 @@ pub fn draw_properties(
         Without<Camera3d>,
     >,
     texture_assets: &Query<&crate::common::game::assets::components::Texture>,
+    scene: &crate::studio::ui::tool_objects::ToolScene,
     active_editor: &mut ResMut<crate::studio::ui::resources::ActiveScriptEditor>,
     studs_query: &Query<&crate::common::game::bricks::components::BrickStuds>,
     brick_materials: &Query<&BrickMaterial>,
@@ -100,147 +102,129 @@ pub fn draw_properties(
 
     let is_logged_in = current_uid.is_some();
 
-    let mut script_entity = None;
-    let ent = selected_entities[0];
-    if let Ok((_, _, _, _, _, s, l, m, _, _, _, _)) = explorer_query.get(ent) {
-        if s.is_some() || l.is_some() || m.is_some() {
-            script_entity = Some(ent);
-        }
-    }
-
-    if let Some(entity) = script_entity {
-        let name_str = explorer_query
-            .get(entity)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str().to_string())
-            .unwrap_or_else(|_| "Script".to_string());
-        let (code, script_type, mut enabled) =
-            if let Ok((_, _, _, _, _, s, l, m, _, _, _, _)) = explorer_query.get(entity) {
-                if let Some(ref script) = s {
-                    (script.code.clone(), "Script", script.enabled)
-                } else if let Some(ref script) = l {
-                    (script.code.clone(), "LocalScript", script.enabled)
-                } else if let Some(ref script) = m {
-                    (script.code.clone(), "ModuleScript", true)
-                } else {
-                    ("".to_string(), "Script", true)
-                }
-            } else {
-                ("".to_string(), "Script", true)
-            };
-
-        let parent_name_str = if let Ok((_, _, Some(child_of), _, _, _, _, _, _, _, _, _)) =
-            explorer_query.get(entity)
-        {
-            explorer_query
-                .get(child_of.parent())
-                .map(|(_, name, _, _, _, _, _, _, _, _, _, _)| name.as_str().to_string())
-                .unwrap_or_else(|_| "None".to_string())
+    let entity = selected_entities[0];
+    if let Ok((_, name, parent, _, _, server, local, module, ..)) = explorer_query.get(entity) {
+        let detector = scene.detectors.get(entity).ok();
+        let script = if let Some(script) = server {
+            Some(("Script", &script.code, script.enabled))
+        } else if let Some(script) = local {
+            Some(("LocalScript", &script.code, script.enabled))
         } else {
-            "Workspace".to_string()
+            module.map(|script| ("ModuleScript", &script.code, true))
         };
-
-        ui.vertical(|ui| {
-            egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
-                .default_open(true)
-                .show(ui, |ui| {
-                    property_grid("properties_script_info_grid").show(ui, |ui| {
-                        ui.label("Name");
-                        let name_id = ui.make_persistent_id("properties_script_name_input");
-                        let mut name_edit = ui.data_mut(|d| {
-                            d.get_temp::<String>(name_id)
-                                .unwrap_or_else(|| name_str.clone())
-                        });
-                        let res = ui.add(egui::TextEdit::singleline(&mut name_edit));
-                        if res.changed() {
-                            ui.data_mut(|d| d.insert_temp(name_id, name_edit.clone()));
-                            commands.entity(entity).insert(Name::new(name_edit.clone()));
-                        } else if !res.has_focus() {
-                            if name_edit != name_str {
-                                name_edit = name_str.clone();
-                                ui.data_mut(|d| d.insert_temp(name_id, name_edit.clone()));
-                            }
-                        }
-                        ui.end_row();
-
-                        ui.label("Class Name");
-                        ui.label(
-                            egui::RichText::new(script_type)
-                                .color(theme::INK)
-                                .size(13.0),
-                        );
-                        ui.end_row();
-
-                        if script_type != "ModuleScript" {
-                            ui.label("Enabled");
-                            if ui.checkbox(&mut enabled, "").changed() {
-                                if let Ok((_, _, _, _, _, s, l, _, _, _, _, _)) =
-                                    explorer_query.get(entity)
-                                {
-                                    if s.is_some() {
-                                        commands.entity(entity).insert(
-                                            crate::scripting::ecs::ServerScript {
-                                                code: code.clone(),
-                                                enabled,
-                                                started: false,
-                                                running_code: String::new(),
-                                            },
-                                        );
-                                    } else if l.is_some() {
-                                        commands.entity(entity).insert(
-                                            crate::scripting::ecs::LocalScript {
-                                                code: code.clone(),
-                                                enabled,
-                                                started: false,
-                                                running_code: String::new(),
-                                            },
-                                        );
-                                    }
-                                }
+        if let Some(class) = detector.map(ClickDetector::class_name).or(script.map(|s| s.0)) {
+            let parent_name = parent.map_or("Workspace", |parent| {
+                explorer_query.get(parent.parent()).map_or("None", |(_, name, ..)| name.as_str())
+            });
+            let mut edited = detector.cloned();
+            ui.vertical(|ui| {
+                egui::CollapsingHeader::new(egui::RichText::new("Information").strong())
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        property_grid("properties_instance_info_grid").show(ui, |ui| {
+                            ui.label("Name");
+                            let mut name = name.to_string();
+                            if ui.text_edit_singleline(&mut name).changed() {
+                                commands.entity(entity).insert(Name::new(name));
                             }
                             ui.end_row();
-                        }
 
-                        ui.label("Parent");
-                        ui.label(
-                            egui::RichText::new(&parent_name_str)
-                                .color(theme::INK)
-                                .size(13.0),
-                        );
-                        ui.end_row();
+                            ui.label("Class Name");
+                            ui.label(egui::RichText::new(class).color(theme::INK).size(13.0));
+                            ui.end_row();
 
-                        ui.label("Lines");
-                        ui.label(
-                            egui::RichText::new(format!("{}", code.lines().count()))
-                                .color(theme::INK)
-                                .size(13.0),
-                        );
-                        ui.end_row();
+                            if let Some(drag) = edited.as_mut().and_then(|d| d.drag.as_mut()) {
+                                ui.label("Enabled");
+                                ui.checkbox(&mut drag.enabled, "");
+                                ui.end_row();
+                            } else if let Some((kind, code, mut enabled)) = script.filter(|s| s.0 != "ModuleScript") {
+                                ui.label("Enabled");
+                                if ui.checkbox(&mut enabled, "").changed() {
+                                    if kind == "Script" {
+                                        commands.entity(entity).insert(crate::scripting::ecs::ServerScript {
+                                            code: code.clone(),
+                                            enabled,
+                                            started: false,
+                                            running_code: String::new(),
+                                        });
+                                    } else {
+                                        commands.entity(entity).insert(crate::scripting::ecs::LocalScript {
+                                            code: code.clone(),
+                                            enabled,
+                                            started: false,
+                                            running_code: String::new(),
+                                        });
+                                    }
+                                }
+                                ui.end_row();
+                            }
 
-                        ui.label("Characters");
-                        ui.label(
-                            egui::RichText::new(format!("{}", code.len()))
-                                .color(theme::INK)
-                                .size(13.0),
-                        );
-                        ui.end_row();
+                            ui.label("Parent");
+                            ui.label(egui::RichText::new(parent_name).color(theme::INK).size(13.0));
+                            ui.end_row();
+
+                            if let Some((_, code, _)) = script {
+                                for (label, count) in [("Lines", code.lines().count()), ("Characters", code.len())] {
+                                    ui.label(label);
+                                    ui.label(egui::RichText::new(count.to_string()).color(theme::INK).size(13.0));
+                                    ui.end_row();
+                                }
+                            }
+                        });
                     });
-                });
 
-            ui.add_space(12.0);
-
-            ui.vertical_centered_justified(|ui| {
-                if ui
-                    .button(egui::RichText::new("Open in Editor").strong())
-                    .clicked()
-                {
-                    if !active_editor.open_entities.contains(&entity) {
-                        active_editor.open_entities.push(entity);
+                if let Some(mut settings) = edited {
+                    egui::CollapsingHeader::new(egui::RichText::new("Behavior").strong())
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            property_grid("properties_behavior_grid").show(ui, |ui| {
+                                ui.label("Max Activation Distance");
+                                if let Some(value) = draw_coord_edit(ui, "", &mut settings.distance, true, "activation_distance") {
+                                    settings.distance = value.max(0.0);
+                                }
+                                ui.end_row();
+                                if let Some(drag) = &mut settings.drag {
+                                    property_choice(ui, "Drag Style", &mut drag.style, &DragStyle::ITEMS, true);
+                                    property_choice(ui, "Response Style", &mut drag.response, &ResponseStyle::ITEMS, true);
+                                    ui.label("Axis");
+                                    ui.horizontal(|ui| {
+                                        for (index, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
+                                            let key = format!("Axis_{axis}");
+                                            if let Some(value) = draw_coord_edit(ui, axis, &mut drag.axis[index], true, &key) {
+                                                drag.axis[index] = value;
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                            });
+                        });
+                    if Some(&settings) != detector {
+                        if let Some(drag) = &mut settings.drag {
+                            drag.axis = drag.axis.try_normalize().unwrap_or(Vec3::Y);
+                        }
+                        commands.entity(entity).insert(settings);
                     }
-                    active_editor.entity = Some(entity);
+                    return;
                 }
+
+                ui.add_space(12.0);
+
+                ui.vertical_centered_justified(|ui| {
+                    if ui
+                        .button(egui::RichText::new("Open in Editor").strong())
+                        .clicked()
+                    {
+                        if !active_editor.open_entities.contains(&entity) {
+                            active_editor.open_entities.push(entity);
+                        }
+                        active_editor.entity = Some(entity);
+                    }
+                });
             });
-        });
-        return;
+            return;
+        }
+
     }
 
     let mut image_entity = None;
@@ -1633,30 +1617,9 @@ pub fn draw_properties(
                             ui.end_row();
 
                             if first_shape_opt_val.is_some() {
-                                ui.label("Shape");
+                                use crate::common::game::bricks::components::BrickShape::*;
                                 let mut current_shape = first_shape;
-                                let combo_label = if all_shape_same { format!("{:?}", current_shape) } else { "Mixed".to_string() };
-                                let mut selection_changed = false;
-                                egui::ComboBox::from_id_salt("brick_shape_select")
-                                    .selected_text(combo_label)
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_value(&mut current_shape, crate::common::game::bricks::components::BrickShape::Block, "Block").clicked() {
-                                            selection_changed = true;
-                                        }
-                                        if ui.selectable_value(&mut current_shape, crate::common::game::bricks::components::BrickShape::Sphere, "Sphere").clicked() {
-                                            selection_changed = true;
-                                        }
-                                        if ui.selectable_value(&mut current_shape, crate::common::game::bricks::components::BrickShape::Cylinder, "Cylinder").clicked() {
-                                            selection_changed = true;
-                                        }
-                                        if ui.selectable_value(&mut current_shape, crate::common::game::bricks::components::BrickShape::Wedge, "Wedge").clicked() {
-                                            selection_changed = true;
-                                        }
-                                        if ui.selectable_value(&mut current_shape, crate::common::game::bricks::components::BrickShape::CornerWedge, "CornerWedge").clicked() {
-                                            selection_changed = true;
-                                        }
-                                    });
-                                if selection_changed {
+                                if property_choice(ui, "Shape", &mut current_shape, &[Block, Sphere, Cylinder, Wedge, CornerWedge], all_shape_same) {
                                     for &entity in selected_entities {
                                         if let Ok((_, mut transform, _, _, _, _, Some(mut shape_comp), _, _, _, _, _)) = properties_query.get_mut(entity) {
                                             let old_base = shape_comp.shape.base_size_studs();
@@ -1665,7 +1628,6 @@ pub fn draw_properties(
                                         }
                                     }
                                 }
-                                ui.end_row();
                             }
 
                             ui.label("Material");

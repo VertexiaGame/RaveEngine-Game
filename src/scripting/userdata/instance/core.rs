@@ -24,8 +24,13 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     if world.get::<Humanoid>(entity).is_some() {
         return "Humanoid";
     }
-    if world.get::<CharacterModel>(entity).is_some() {
+    if world.get::<CharacterModel>(entity).is_some()
+        || world.get::<crate::common::game::detectors::Model>(entity).is_some()
+    {
         return "Model";
+    }
+    if let Some(detector) = world.get::<crate::common::game::detectors::ClickDetector>(entity) {
+        return detector.class_name();
     }
     if world.get::<ForceField>(entity).is_some() {
         return "ForceField";

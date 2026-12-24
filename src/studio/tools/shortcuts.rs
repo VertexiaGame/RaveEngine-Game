@@ -181,6 +181,7 @@ pub fn handle_studio_edit_actions(
         Query<&crate::common::game::tools::Tool>,
         Query<(), With<crate::common::game::tools::StarterPack>>,
         Query<(&crate::scripting::ecs::ServerScript, Option<&ChildOf>)>,
+        Query<&crate::common::game::detectors::ClickDetector>,
     ),
 
     mut camera_query: Query<
@@ -200,7 +201,7 @@ pub fn handle_studio_edit_actions(
     named: Query<&Name>,
 ) {
     use crate::common::game::bricks::data::BrickData;
-    let (studs, colors, materials, meshes, sounds, textures, images, spawns, tools, starter_pack, scripts) = data_queries;
+    let (studs, colors, materials, meshes, sounds, textures, images, spawns, tools, starter_pack, scripts, detectors) = data_queries;
     let capture_part = |entity| {
         if let Ok((script, parent)) = scripts.get(entity) {
             return Some(BrickData::tool_script(
@@ -220,6 +221,7 @@ pub fn handle_studio_edit_actions(
             &textures,
             |entity| images.get(entity).ok().copied(),
             &spawns,
+            &detectors,
         )
     };
     let capture = |entity| {
@@ -255,6 +257,7 @@ pub fn handle_studio_edit_actions(
                         || data.image.is_some()
                         || data.tool.is_some()
                         || data.server_script.is_some()
+                        || data.detector.is_some()
                 }) else {
                     continue;
                 };

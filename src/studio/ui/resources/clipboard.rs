@@ -43,5 +43,6 @@ impl CopiedEntityBuffer {
 
 #[derive(Resource, Default)]
 pub struct HierarchyDraggedEntity {
+    pub(crate) icon: bevy_egui::egui::TextureId,
     pub entity: Option<Entity>,
 }

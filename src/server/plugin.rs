@@ -90,6 +90,8 @@ impl Plugin for ServerPlugin {
                     player::tools::sync_tool_inventories,
                     player::tools::handle_tool_activation,
                 ).chain().after(crate::scripting::plugin::trigger_run_service_events),
+                super::detectors::receive_detector_input
+                    .after(crate::scripting::plugin::trigger_run_service_events),
                 avatar::handle_requests,
                 crate::common::game::assets::sounds::advance_sound_positions,
                 crate::common::game::assets::sounds::reset_sound_positions_on_change,

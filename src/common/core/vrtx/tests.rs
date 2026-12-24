@@ -148,6 +148,7 @@ fn sample_state() -> VrtxFileState {
         tools: Vec::new(),
         bricks: vec![
             VrtxBrick {
+                detectors: Vec::new(),
                 spawn_location: None,
                 name: "Baseplate".to_string(),
                 transform: Transform::from_xyz(0.0, -0.14, 0.0)
@@ -164,6 +165,7 @@ fn sample_state() -> VrtxFileState {
                 material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
             },
             VrtxBrick {
+                detectors: Vec::new(),
                 spawn_location: None,
                 name: "Ball".to_string(),
                 transform: Transform::from_xyz(1.0, 2.0, 3.0)
@@ -223,6 +225,7 @@ fn sample_state() -> VrtxFileState {
         ],
         meshes: vec![
             VrtxMesh {
+                detectors: Vec::new(),
                 name: "Chair".to_string(),
                 asset_id: 789,
                 normalize: false,
@@ -236,6 +239,7 @@ fn sample_state() -> VrtxFileState {
                 mass: 8.0,
             },
             VrtxMesh {
+                detectors: Vec::new(),
                 name: "Rocks".to_string(),
                 asset_id: 321,
                 normalize: true,
@@ -972,6 +976,24 @@ fn to_bytes_matches_saved_file_and_round_trips() {
     assert_eq!(loaded.bricks.len(), state.bricks.len());
     assert_eq!(loaded.scripts.len(), state.scripts.len());
     assert_eq!(loaded.version, FORMAT_VERSION);
+}
+
+#[test]
+fn detectors_round_trip_with_geometry_and_older_files_default_to_empty() {
+    let mut state = sample_state();
+    let detector = VrtxDetector {
+        name: "Handle".into(),
+        settings: crate::common::game::detectors::ClickDetector::new(true),
+    };
+    state.bricks[0].detectors.push(detector.clone());
+    state.meshes[0].detectors.push(detector);
+    let current = load_bytes(state.to_bytes().unwrap()).unwrap();
+    assert_eq!(current.bricks[0].detectors, state.bricks[0].detectors);
+    assert_eq!(current.meshes[0].detectors, state.meshes[0].detectors);
+    state.version = super::types::DETECTORS_VERSION - 1;
+    let legacy = load_bytes(state.to_bytes().unwrap()).unwrap();
+    assert!(legacy.bricks[0].detectors.is_empty());
+    assert!(legacy.meshes[0].detectors.is_empty());
 }
 
 #[test]

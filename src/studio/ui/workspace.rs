@@ -96,6 +96,7 @@ fn draw_properties(
             .entities_query
             .get(entity)
             .is_ok_and(|(_, _, _, _, _, brick, _, _, _, _, _, _)| brick.is_some())
+            || queries.tool_scene.detectors.contains(entity)
             || queries.explorer_query.get(entity).is_ok_and(
                 |(_, _, _, _, _, server, local, module, image, texture, mesh, sound)| {
                     server.is_some()
@@ -138,6 +139,7 @@ fn draw_properties(
                     ui_res.surface_library.as_deref(),
                     &queries.explorer_query,
                     &queries.texture_asset_query,
+                    &queries.tool_scene,
                     &mut ui_state.active_editor,
                     &queries.studs_query,
                     &queries.brick_materials,

@@ -66,6 +66,18 @@ use bevy::prelude::*;
     }
 
     #[test]
+    fn hat_obj_aligns_reversed_triangles_with_authored_normals() {
+        let mesh = must_mesh(
+            b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n\
+              vn 0 0 1\nf 1//1 2//1 3//1\nf 1//1 4//1 3//1\n",
+        );
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        assert_eq!(indices, [0, 1, 2, 3, 5, 4]);
+        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
+        assert_eq!(normals.as_float3().unwrap(), &[[0.0, 0.0, 1.0]; 6]);
+    }
+
+    #[test]
     fn rgba16_upload_normalizes_to_rgba8() {
         use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
         let mut raw = Vec::new();
@@ -343,6 +355,20 @@ use bevy::prelude::*;
     fn alpha_mode_masks_cutout_texture() {
         let img = make_image(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 0]).expect("image");
         assert_eq!(image_alpha_mode(&img), AlphaMode::Mask(0.5));
+    }
+
+    #[test]
+    fn alpha_mode_keeps_depth_writes_for_antialiased_cutouts() {
+        let pixels = [255, 195, 0, 255, 79, 0].map(|alpha| [255, 255, 255, alpha]);
+        let img = make_image(3, 2, pixels.concat()).expect("image");
+        assert_eq!(image_alpha_mode(&img), AlphaMode::AlphaToCoverage);
+    }
+
+    #[test]
+    fn alpha_mode_blends_translucent_regions_in_a_cutout_texture() {
+        let pixels = [255, 195, 128, 79, 0].map(|alpha| [255, 255, 255, alpha]);
+        let img = make_image(5, 1, pixels.concat()).expect("image");
+        assert_eq!(image_alpha_mode(&img), AlphaMode::Blend);
     }
 
     #[test]

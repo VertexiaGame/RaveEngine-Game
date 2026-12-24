@@ -77,6 +77,7 @@ pub(super) enum AddParent {
     OtherService,
     StarterPack,
     Tool,
+    ToolPart,
     Part { accepts_decal: bool },
 }
 
@@ -100,6 +101,7 @@ pub(super) enum AddItem {
     Mesh,
     Sound,
     Texture,
+    Detector(bool),
 }
 
 impl AddParent {
@@ -111,7 +113,8 @@ impl AddParent {
                 item,
                 AddItem::Part(_, false) | AddItem::Mesh | AddItem::Script(ScriptKind::Server)
             ),
-            Self::Workspace => !matches!(item, AddItem::Decal | AddItem::Texture),
+            Self::ToolPart => matches!(item, AddItem::Detector(_)) || Self::Tool.accepts(item),
+            Self::Workspace => !matches!(item, AddItem::Decal | AddItem::Texture | AddItem::Detector(_)),
             Self::Part { accepts_decal } => match item {
                 AddItem::Tool => false,
                 AddItem::Decal => accepts_decal,
@@ -171,6 +174,10 @@ pub(super) fn draw_add_items(
         ("Texture", "", AddItem::Texture, false),
     ];
     let tool = ("Tool", "gameplay inventory", AddItem::Tool, false);
+    let detectors = [
+        ("ClickDetector", "input click", AddItem::Detector(false), false),
+        ("DragDetector", "input drag", AddItem::Detector(true), false),
+    ];
     let [block, sphere, cylinder, wedge, corner_wedge, spawn] = parts;
     let entries = if parent == AddParent::StarterPack {
         [tool, spawn, block, sphere, cylinder, wedge, corner_wedge]
@@ -185,7 +192,7 @@ pub(super) fn draw_add_items(
         .auto_shrink([true, false])
         .show(ui, |ui| {
             let mut last_category = None;
-            for (label, keywords, item, requires_login) in entries.into_iter().chain(scripts).chain(assets) {
+            for (label, keywords, item, requires_login) in entries.into_iter().chain(detectors).chain(scripts).chain(assets) {
                 let label_text = label.to_lowercase();
                 if !query
                     .split_whitespace()
@@ -195,7 +202,7 @@ pub(super) fn draw_add_items(
                 }
                 let category = match item {
                     AddItem::Part(_, false) => "Parts",
-                    AddItem::Part(_, true) | AddItem::Tool => "Gameplay",
+                    AddItem::Part(_, true) | AddItem::Tool | AddItem::Detector(_) => "Gameplay",
                     AddItem::Script(_) => "Scripts",
                     _ => "Assets",
                 };
@@ -209,7 +216,9 @@ pub(super) fn draw_add_items(
                     last_category = Some(category);
                 }
                 let icon = match item {
-                    AddItem::Tool | AddItem::Part(..) => icons.brick_tex,
+                    AddItem::Part(..) => icons.brick_tex,
+                    AddItem::Tool => icons.tool_tex,
+                    AddItem::Detector(drag) => icons.detector(drag),
                     AddItem::Script(ScriptKind::Server) => icons.script_tex,
                     AddItem::Script(ScriptKind::Local) => icons.localscript_tex,
                     AddItem::Script(ScriptKind::Module) => icons.modulescript_tex,
@@ -294,8 +303,8 @@ pub(in crate::studio::ui) fn draw_entity_context_menu(
     if let Ok((_, _, _, _, _, brick, shape, global, ..)) = entities_query.get(entity) {
         let target = if tool_scene.is_starter_pack(entity) {
             Some((AddParent::StarterPack, entity))
-        } else if let Some(tool) = tool_scene.tool_owner(entity) {
-            Some((AddParent::Tool, tool))
+        } else if tool_scene.is_tool(entity) {
+            Some((AddParent::Tool, entity))
         } else if brick.is_some() || mesh_assets.contains(entity) {
             Some((AddParent::Part {
                 accepts_decal: brick.is_some()
@@ -362,6 +371,7 @@ pub(in crate::studio::ui) fn draw_entity_context_menu(
             texture_assets,
             &image_asset,
             spawn_locations,
+            &tool_scene.detectors,
         )
     };
     let names = || {
@@ -543,6 +553,10 @@ pub(super) fn spawn_added_item(
             ..BrickData::object("Sound", entity)
         },
         AddItem::Texture => BrickData::texture(entity.expect("texture parent")),
+        AddItem::Detector(drag) => {
+            let detector = crate::common::game::detectors::ClickDetector::new(drag);
+            BrickData::detector(detector.class_name(), detector, entity)
+        }
     };
     if parent == AddParent::Tool {
         if data.is_brick {
@@ -646,6 +660,45 @@ mod tests {
         assert_eq!(model.bricks.len(), 2);
     }
 
+    #[test]
+    fn adding_detectors_to_a_tool_part_parents_them_to_the_part() {
+        use crate::common::game::detectors::ClickDetector;
+        use crate::common::game::tools::Tool;
+
+        let mut world = World::new();
+        let tool = world.spawn(Tool::default()).id();
+        let part = world.spawn((Brick, ChildOf(tool))).id();
+        let mut selection = Selection::default();
+        let mut history = crate::studio::tools::UndoRedoHistory::default();
+        let mut count = BrickSpawnerCount::default();
+        for drag in [false, true] {
+            let item = AddItem::Detector(drag);
+            assert!(!AddParent::Workspace.accepts(&item));
+            assert!(!AddParent::Tool.accepts(&item));
+            assert!(AddParent::Part { accepts_decal: false }.accepts(&item));
+            assert!(AddParent::ToolPart.accepts(&item));
+            let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                spawn_added_item(
+                    ui,
+                    &mut world.commands(),
+                    &mut history,
+                    &mut selection,
+                    AddParent::ToolPart,
+                    Some(part),
+                    &GlobalTransform::IDENTITY,
+                    BrickShape::Block,
+                    &mut count,
+                    false,
+                    AddItem::Detector(drag),
+                );
+            });
+            world.flush();
+            let detector = selection.entity.unwrap();
+            assert_eq!(world.get::<ChildOf>(detector).unwrap().parent(), part);
+            assert_eq!(world.get::<ClickDetector>(detector).unwrap().drag.is_some(), drag);
+        }
+    }
+
     fn labels(ctx: &egui::Context, input: Option<&str>, parent: AddParent) -> Vec<String> {
         let output = ctx.run_ui(
             egui::RawInput {
@@ -707,7 +760,7 @@ mod tests {
         let ctx = egui::Context::default();
         let texture = egui::TextureId::User(9);
         let icons = StudioTextures {
-            brick_tex: texture,
+            tool_tex: texture,
             ..default()
         };
         let mut heights = Vec::new();

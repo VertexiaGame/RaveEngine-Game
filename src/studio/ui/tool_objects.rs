@@ -29,9 +29,16 @@ pub struct ToolScene<'w, 's> {
     geometry: Query<'w, 's, (), Or<(With<Brick>, With<MeshAsset>)>>,
     meshes: Query<'w, 's, (), With<MeshAsset>>,
     scripts: Query<'w, 's, &'static crate::scripting::ecs::ServerScript>,
+    pub(crate) detectors: Query<'w, 's, &'static crate::common::game::detectors::ClickDetector>,
 }
 
 impl ToolScene<'_, '_> {
+    pub(crate) fn snapshot_detectors(&self, parent: Entity) -> Vec<crate::common::core::vrtx::VrtxDetector> {
+        crate::common::core::vrtx::VrtxDetector::snapshot(self.children.get(parent).ok(), |child| {
+            Some((self.names.get(child).ok()?, self.detectors.get(child).ok()?))
+        })
+    }
+
     pub fn starter_pack(&self) -> Option<Entity> {
         self.starter_pack.iter().next()
     }
@@ -282,6 +289,7 @@ pub(crate) fn capture_playtest_tools(
                             .and_then(|row| row.3.copied())
                     },
                     &queries.spawn_locations,
+                    &scene.detectors,
                 )?;
                 if let Ok(backup) = physics_backups.get(entity) {
                     data.transform = backup.0;
@@ -324,6 +332,7 @@ pub(crate) fn snapshot(
                         .studs_query
                         .get(entity)
                         .map_or(true, |studs| studs.enabled),
+                    queries.tool_scene.snapshot_detectors(entity),
                 );
             }
         },

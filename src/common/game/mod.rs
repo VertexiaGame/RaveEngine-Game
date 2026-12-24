@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod bricks;
+pub(crate) mod detectors;
 pub mod movement;
 pub mod physics;
 pub mod sounds;

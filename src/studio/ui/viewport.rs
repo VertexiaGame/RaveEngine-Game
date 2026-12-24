@@ -149,20 +149,8 @@ pub(super) fn draw_selection_overlays(
     ctx: &egui::Context,
     ui_state: &UiStateResources,
     queries: &UiQueries,
-    icons: &super::assets::StudioTextures,
     canvas: Option<Canvas>,
 ) {
-    let super::assets::StudioTextures {
-        brick_tex,
-        script_tex,
-        localscript_tex,
-        modulescript_tex,
-        image_tex,
-        texture_tex,
-        mesh_tex,
-        sound_tex,
-        ..
-    } = *icons;
     if let Some(canvas) = canvas.filter(|_| ui_state.marquee_state.active) {
         egui::Area::new(egui::Id::new("marquee_overlay"))
             .interactable(false)
@@ -194,42 +182,9 @@ pub(super) fn draw_selection_overlays(
 
     if let Some(dragged) = ui_state.dragged_entity.entity {
         if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
-            let (drag_name, drag_icon) = match queries.explorer_query.get(dragged) {
-                Ok((
-                    _,
-                    name,
-                    _,
-                    _,
-                    _brick_opt,
-                    s_opt,
-                    l_opt,
-                    m_opt,
-                    image_opt,
-                    texture_opt,
-                    mesh_opt,
-                    sound_opt,
-                )) => {
-                    let icon = if image_opt.is_some() {
-                        image_tex
-                    } else if texture_opt.is_some() {
-                        texture_tex
-                    } else if mesh_opt.is_some() {
-                        mesh_tex
-                    } else if sound_opt.is_some() {
-                        sound_tex
-                    } else if s_opt.is_some() {
-                        script_tex
-                    } else if l_opt.is_some() {
-                        localscript_tex
-                    } else if m_opt.is_some() {
-                        modulescript_tex
-                    } else {
-                        brick_tex
-                    };
-                    (name.as_str().to_string(), icon)
-                }
-                Err(_) => ("Item".to_string(), brick_tex),
-            };
+            let drag_icon = ui_state.dragged_entity.icon;
+            let drag_name = queries.explorer_query.get(dragged)
+                .map_or("Item", |(_, name, ..)| name.as_str());
             egui::Area::new(egui::Id::new("hierarchy_drag_ghost"))
                 .order(egui::Order::Tooltip)
                 .interactable(false)
@@ -243,7 +198,7 @@ pub(super) fn draw_selection_overlays(
                                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
                                 ui.add(egui::Image::new((drag_icon, egui::vec2(16.0, 16.0))));
                                 ui.label(
-                                    egui::RichText::new(&drag_name)
+                                    egui::RichText::new(drag_name)
                                         .size(13.0)
                                         .color(theme::TEXT),
                                 );

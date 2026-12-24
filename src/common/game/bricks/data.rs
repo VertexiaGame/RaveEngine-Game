@@ -52,10 +52,13 @@ pub struct VisualChildData {
 enum VisualChildAsset {
     Texture(Texture),
     Image(ImageAsset, Transform),
+    Detector(crate::common::game::detectors::ClickDetector),
 }
 
 #[derive(Clone, Debug)]
 pub struct BrickData {
+    pub detectors: Vec<crate::common::core::vrtx::VrtxDetector>,
+    pub(crate) detector: Option<crate::common::game::detectors::ClickDetector>,
     pub server_script: Option<crate::common::core::vrtx::VrtxScript>,
     pub tool: Option<crate::common::game::tools::Tool>,
     pub owned_children: Vec<(Entity, BrickData)>,
@@ -82,6 +85,24 @@ pub struct BrickData {
 }
 
 impl BrickData {
+    pub(crate) fn snapshot_detectors(&self) -> Vec<crate::common::core::vrtx::VrtxDetector> {
+        self.visual_children.iter().filter_map(|child| {
+            let VisualChildAsset::Detector(settings) = &child.asset else { return None };
+            Some(crate::common::core::vrtx::VrtxDetector {
+                name: child.name.to_string(),
+                settings: settings.clone(),
+            })
+        }).collect()
+    }
+
+    pub(crate) fn retain_detector_children(&mut self) {
+        self.visual_children.retain(|child| matches!(child.asset, VisualChildAsset::Detector(_)));
+    }
+
+    pub(crate) fn detector(name: &str, settings: crate::common::game::detectors::ClickDetector, parent: Option<Entity>) -> Self {
+        Self { detector: Some(settings), ..Self::object(name, parent) }
+    }
+
     pub(crate) fn tool_script(name: &Name, script: &crate::scripting::ecs::ServerScript, parent: Option<Entity>) -> Self {
         Self {
             server_script: Some(crate::common::core::vrtx::VrtxScript {
@@ -107,6 +128,8 @@ impl BrickData {
 
     pub(crate) fn object(name: impl Into<String>, parent: Option<Entity>) -> Self {
         Self {
+            detector: None,
+            detectors: Vec::new(),
             server_script: None,
             tool: None,
             owned_children: Vec::new(),
@@ -181,6 +204,9 @@ fn spawn_tree(
     child_spawned: &mut impl FnMut(Entity, Entity),
 ) -> Entity {
     let mut spawned = commands.spawn(Name::new(data.name.clone()));
+    if let Some(detector) = &data.detector {
+        spawned.insert(detector.clone());
+    }
     if let Some(script) = &data.server_script {
         spawned.insert(crate::scripting::ecs::ServerScript { code: script.code.clone(), enabled: script.enabled, ..default() });
     } else {
@@ -242,14 +268,18 @@ fn spawn_tree(
         spawned.insert(CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF));
     }
     let new_entity = spawned.id();
+    crate::common::core::vrtx::VrtxDetector::spawn_all(&data.detectors, commands, new_entity, false);
     for child in &data.visual_children {
         let mut spawned = commands.spawn((child.name.clone(), ChildOf(new_entity)));
-        match child.asset {
+        match &child.asset {
             VisualChildAsset::Texture(texture) => {
-                spawned.insert(texture);
+                spawned.insert(*texture);
             }
             VisualChildAsset::Image(image, transform) => {
-                spawned.insert((image, transform, Pickable::default(), Visibility::Inherited));
+                spawned.insert((*image, *transform, Pickable::default(), Visibility::Inherited));
+            }
+            VisualChildAsset::Detector(detector) => {
+                spawned.insert(detector.clone());
             }
         }
         child_spawned(child.entity, spawned.id());
@@ -287,7 +317,7 @@ pub(crate) fn capture_tool_tree(
     Some(data)
 }
 
-pub fn capture_brick_data(
+pub(crate) fn capture_brick_data(
     entity: Entity,
     query: &Query<
         (
@@ -314,6 +344,7 @@ pub fn capture_brick_data(
     texture_assets: &Query<&Texture>,
     image_asset: impl Fn(Entity) -> Option<ImageAsset>,
     spawn_locations: &Query<&crate::common::game::bricks::components::SpawnLocation>,
+    detectors: &Query<&crate::common::game::detectors::ClickDetector>,
 ) -> Option<BrickData> {
     if let Ok((
         _,
@@ -336,6 +367,8 @@ pub fn capture_brick_data(
             .map(|s| s.shape)
             .unwrap_or(BrickShape::Block);
         Some(BrickData {
+            detector: detectors.get(entity).ok().cloned(),
+            detectors: Vec::new(),
             server_script: None,
             tool: None,
             owned_children: Vec::new(),
@@ -357,6 +390,8 @@ pub fn capture_brick_data(
                     let (_, transform, name, ..) = query.get(entity).ok()?;
                     let asset = if let Some(image) = image_asset(entity) {
                         VisualChildAsset::Image(image, *transform)
+                    } else if let Ok(detector) = detectors.get(entity) {
+                        VisualChildAsset::Detector(detector.clone())
                     } else {
                         VisualChildAsset::Texture(*texture_assets.get(entity).ok()?)
                     };
@@ -436,8 +471,9 @@ mod tests {
                   mesh_assets: Query<&crate::common::game::assets::components::Mesh>,
                   sound_assets: Query<&crate::common::game::assets::components::Sound>,
                   texture_assets: Query<&Texture>,
-                  spawn_locations: Query<&crate::common::game::bricks::components::SpawnLocation>| {
-                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &brick_materials, &mesh_assets, &sound_assets, &texture_assets, |_| None, &spawn_locations);
+                  spawn_locations: Query<&crate::common::game::bricks::components::SpawnLocation>,
+                  detectors: Query<&crate::common::game::detectors::ClickDetector>| {
+                *sink.lock().unwrap() = capture_brick_data(entity, &query, &studs_query, &brick_colors, &brick_materials, &mesh_assets, &sound_assets, &texture_assets, |_| None, &spawn_locations, &detectors);
             },
         ).unwrap();
 

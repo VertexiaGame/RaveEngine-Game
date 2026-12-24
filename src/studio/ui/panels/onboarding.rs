@@ -164,6 +164,7 @@ pub fn draw_onboarding(
                             let mut bricks = Vec::new();
                             if onboarding_data.selected_template == SelectedTemplate::Baseplate {
                                 bricks.push(crate::common::core::vrtx::VrtxBrick {
+                                    detectors: Vec::new(),
                                     spawn_location: None,
                                     name: "Baseplate".to_string(),
                                     transform: Transform::from_xyz(0.0, -0.14, 0.0).with_scale(Vec3::new(25.0, 1.0, 50.0)),
@@ -179,6 +180,7 @@ pub fn draw_onboarding(
                                     material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                 });
                                 bricks.push(crate::common::core::vrtx::VrtxBrick {
+                                    detectors: Vec::new(),
                                     spawn_location: None,
                                     name: "Part0".to_string(),
                                     transform: Transform::from_xyz(0.0, 0.14, 0.0),

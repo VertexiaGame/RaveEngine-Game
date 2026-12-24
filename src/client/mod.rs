@@ -5,6 +5,7 @@ pub mod bricks;
 pub mod components;
 pub mod cursor;
 pub mod debug;
+pub(crate) mod detectors;
 pub mod hat_drop;
 pub mod interpolation;
 pub mod mode;

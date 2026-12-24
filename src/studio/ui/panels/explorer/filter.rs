@@ -31,7 +31,7 @@ pub(crate) fn is_managed_entity(
     >,
     scene: &ToolScene,
 ) -> bool {
-    if scene.is_tool(entity) || scene.is_starter_pack(entity) {
+    if scene.is_tool(entity) || scene.is_starter_pack(entity) || scene.detectors.contains(entity) {
         return true;
     }
     if let Ok((

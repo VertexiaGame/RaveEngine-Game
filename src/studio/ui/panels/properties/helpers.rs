@@ -183,3 +183,23 @@ pub(super) fn property_grid(id: &'static str) -> egui::Grid {
         .min_col_width(76.0)
         .spacing([7.0, 3.0])
 }
+
+pub(super) fn property_choice<T: std::fmt::Debug + Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut T,
+    items: &[T],
+    all_same: bool,
+) -> bool {
+    ui.label(label);
+    let mut selected = false;
+    egui::ComboBox::from_id_salt(label)
+        .selected_text(if all_same { format!("{value:?}") } else { "Mixed".into() })
+        .show_ui(ui, |ui| {
+            for &item in items {
+                selected |= ui.selectable_value(value, item, format!("{item:?}")).clicked();
+            }
+        });
+    ui.end_row();
+    selected
+}

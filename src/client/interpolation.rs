@@ -50,7 +50,7 @@ pub(crate) fn interpolate_remote_transforms(
         ),
     >,
     mut transforms: Query<
-        &mut Transform,
+        (&mut Transform, &NetworkTransform, Option<&super::detectors::LocalDragPose>),
         (With<NetworkTransform>, Without<LocalPlayer>, Without<Replicate>),
     >,
     mut buffers: Local<EntityHashMap<RemoteInterpBuffer>>,
@@ -97,9 +97,12 @@ pub(crate) fn interpolate_remote_transforms(
         let Some(sample) = sample_interpolated(buffer, target_time) else {
             continue;
         };
-        let Ok(mut transform) = transforms.get_mut(entity) else {
+        let Ok((mut transform, network, local_drag)) = transforms.get_mut(entity) else {
             continue;
         };
+        if local_drag.is_some_and(|pose| pose.0 == *network) {
+            continue;
+        }
         if transform.translation != sample.translation
             || transform.rotation != sample.rotation
             || transform.scale != sample.scale
@@ -118,7 +121,7 @@ pub(crate) fn remote_interpolation_delay(stats: &ReplicationStats) -> f64 {
 
 pub(crate) fn sync_network_transforms_to_client(
     mut query: Query<
-        (&NetworkTransform, &mut Transform),
+        (&NetworkTransform, &mut Transform, Option<&super::detectors::LocalDragPose>),
         (
             Without<Replicate>,
             Without<crate::common::net::components::Player>,
@@ -126,7 +129,10 @@ pub(crate) fn sync_network_transforms_to_client(
         ),
     >,
 ) {
-    for (net_transform, mut transform) in &mut query {
+    for (net_transform, mut transform, local_drag) in &mut query {
+        if local_drag.is_some_and(|pose| pose.0 == *net_transform) {
+            continue;
+        }
         if transform.translation == net_transform.translation
             && transform.rotation == net_transform.rotation
             && transform.scale == net_transform.scale

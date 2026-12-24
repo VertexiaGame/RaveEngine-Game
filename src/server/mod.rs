@@ -1,4 +1,5 @@
 pub mod auth;
+pub(crate) mod detectors;
 pub mod avatar;
 pub mod gameserver;
 pub mod map;

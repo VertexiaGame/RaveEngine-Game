@@ -10,17 +10,9 @@ use mlua::prelude::*;
 pub(crate) struct ClientHealthView;
 
 pub(crate) fn register_health_enum(lua: &Lua) -> LuaResult<()> {
-    let humanoid_states = lua.create_table()?;
-    for (name, value) in [("Running", 8), ("Dead", 15)] {
-        let item = lua.create_table()?;
-        item.set("Name", name)?;
-        item.set("Value", value)?;
-        item.set_readonly(true);
-        humanoid_states.set(name, item)?;
-    }
-    humanoid_states.set_readonly(true);
     let enums = lua.create_table()?;
-    enums.set("HumanoidStateType", humanoid_states)?;
+    super::detectors::register_enum(lua, &enums, "HumanoidStateType", [("Running", 8), ("Dead", 15)])?;
+    super::detectors::register_enums(lua, &enums)?;
     enums.set_readonly(true);
     lua.globals().set("Enum", enums)
 }

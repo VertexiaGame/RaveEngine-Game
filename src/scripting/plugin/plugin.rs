@@ -39,6 +39,10 @@ impl Plugin for ScriptingPlugin {
             .add_systems(
                 PostUpdate,
                 (cache_service_entities, sweep_stale_connections),
+            )
+            .add_systems(
+                FixedPostUpdate,
+                super::detectors::apply_drag_forces.in_set(avian3d::prelude::PhysicsSystems::Prepare),
             );
     }
 }

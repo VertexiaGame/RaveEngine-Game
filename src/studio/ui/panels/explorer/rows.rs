@@ -104,7 +104,9 @@ pub(super) fn render_flat_row(
         RowIcon::Script => icons.script_tex,
         RowIcon::LocalScript => icons.localscript_tex,
         RowIcon::ModuleScript => icons.modulescript_tex,
-        RowIcon::Brick | RowIcon::Tool => icons.brick_tex,
+        RowIcon::Brick => icons.brick_tex,
+        RowIcon::Tool => icons.tool_tex,
+        RowIcon::Detector(drag) => icons.detector(drag),
         RowIcon::Image => icons.image_tex,
         RowIcon::Texture => icons.texture_tex,
         RowIcon::Mesh => icons.mesh_tex,
@@ -293,10 +295,15 @@ pub(super) fn render_flat_row(
     });
     if response.drag_started() && !is_decal {
         dragged_entity.entity = Some(row.entity);
+        dragged_entity.icon = icon_tex;
     }
 
     if let Some(dragged) = dragged_entity.entity {
-        let accepts_drop = if scene.is_tool(row.entity) {
+        let accepts_drop = if scene.detectors.contains(dragged) {
+            scene.is_geometry(row.entity)
+        } else if scene.detectors.contains(row.entity) {
+            false
+        } else if scene.is_tool(row.entity) {
             explorer_query
                 .get(dragged)
                 .is_ok_and(|row| row.4.is_some() || row.10.is_some())

@@ -58,6 +58,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<crate::client::ui::chat_container::LocalUsername>()
             .init_resource::<crate::client::ui::ScoreboardPanelState>()
             .init_resource::<crate::client::ui::MainMenuState>()
+            .init_resource::<super::detectors::DetectorCursor>()
             .init_resource::<crate::client::ui::MenuHeadshots>()
             .init_resource::<PlaytestState>()
             .init_resource::<StudioPlaytestPhysicsState>()
@@ -129,6 +130,12 @@ impl Plugin for ClientPlugin {
             .add_systems(Update, cleanup_orphaned_visuals)
             .add_systems(Update, (reset_playtest_transient_state, crate::client::avatar::reset_on_exit))
             .add_systems(Update, crate::client::ui::toggle_main_menu.run_if(is_playtesting))
+            .add_systems(
+                PostUpdate,
+                super::detectors::update_detectors
+                    .before(super::player::play_camera::update_camera)
+                    .before(crate::client::cursor::apply_client_cursor),
+            )
             .add_systems(
                 PostUpdate,
                 crate::client::cursor::apply_client_cursor
