@@ -1,9 +1,26 @@
-use bevy::color::ColorToComponents;
-use bevy::prelude::*;
 use super::clouds::CloudsConfig;
 use super::components::{FillLightEntity, MoonLightEntity, SunLightEntity};
 use super::config::{FOG_EXTINCTION, LightingConfig};
 use super::solar::{smoothstep, solar_direction, srgb_to_linear_vec, sun_light_color};
+use crate::common::net::components::{LightingServiceContainer, ReplicatedLighting};
+use bevy::color::ColorToComponents;
+use bevy::prelude::*;
+use lightyear::prelude::Replicated;
+
+pub(crate) fn apply_server_lighting(
+    lighting: Query<Ref<ReplicatedLighting>, (With<LightingServiceContainer>, With<Replicated>)>,
+    mut config: ResMut<LightingConfig>,
+    mut local_config: Local<Option<LightingConfig>>,
+) {
+    if let Ok(snapshot) = lighting.single() {
+        if local_config.is_none() || snapshot.is_changed() {
+            local_config.get_or_insert_with(|| config.clone());
+            config.set_if_neq(snapshot.0.clone());
+        }
+    } else if let Some(previous) = local_config.take() {
+        config.set_if_neq(previous);
+    }
+}
 
 pub(crate) fn sync_lighting_system(
     config: Res<LightingConfig>,
@@ -37,7 +54,10 @@ pub(crate) fn sync_lighting_system(
     graphics_settings: Option<Res<crate::common::core::performance::GraphicsSettings>>,
 ) {
     let graphics_settings = graphics_settings.as_ref();
-    if !config.is_changed() && !graphics_settings.is_some_and(|settings| settings.is_changed()) {
+    if !config.is_changed()
+        && !graphics_settings.is_some_and(|settings| settings.is_changed())
+        && !fog_query.iter_mut().any(|fog| fog.is_added())
+    {
         return;
     }
     let global_shadows_enabled = graphics_settings

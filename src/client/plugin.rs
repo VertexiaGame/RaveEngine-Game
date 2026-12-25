@@ -75,6 +75,8 @@ impl Plugin for ClientPlugin {
                 (
                     initialize_client_physics,
                     sync_studio_playtest_physics,
+                    crate::client::sky::lighting::apply_server_lighting
+                        .after(ReplicationSystems::Receive),
                     crate::client::player::life::apply_player_life
                         .after(ReplicationSystems::Receive)
                         .run_if(is_playtesting),

@@ -1,4 +1,4 @@
-use crate::client::sky::LightingConfig;
+use crate::common::game::lighting::LightingConfig;
 use crate::scripting::userdata::color3::Color3;
 use crate::scripting::userdata::vector3::Vector3;
 use bevy::prelude::*;

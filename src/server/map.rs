@@ -2,6 +2,7 @@ use crate::common::core::vrtx::VrtxFileState;
 use crate::common::game::bricks::components::{
     Brick, BrickColor, BrickMaterial, BrickPhysics, BrickShape, BrickShapeComponent, BrickStuds,
 };
+use crate::common::game::lighting::LightingConfig;
 use crate::common::net::components::NetworkTransform;
 use crate::server::ServerSettings;
 use bevy::prelude::*;
@@ -79,6 +80,7 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>, packs: Qu
     if let Some(state) = loaded_state {
         super::player::tools::load_tools(&mut commands, starter_pack, state.tools);
         commands.insert_resource(avian3d::prelude::Gravity(state.gravity));
+        commands.insert_resource(LightingConfig::from(state.lighting));
         if let Ok(mut shared) = crate::studio::tools::SHARED_PLAYERS_SERVICE.write() {
             *shared = crate::studio::tools::PlayersService {
                 speed: state.players.speed,

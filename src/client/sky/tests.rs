@@ -251,4 +251,9 @@ fn midday_ambient_and_fog_use_linear_day_colors() {
         }
         _ => panic!("expected atmospheric fog falloff"),
     }
+
+    let new_camera = app.world_mut().spawn(DistanceFog::default()).id();
+    app.update();
+    let new_fog = app.world().get::<DistanceFog>(new_camera).unwrap();
+    assert!((new_fog.color.to_linear().to_vec3() - expected_fog).length() < 1.0e-4);
 }

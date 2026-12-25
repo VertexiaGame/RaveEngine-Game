@@ -58,6 +58,9 @@ pub struct PlayersServiceContainer;
 #[reflect(Component)]
 pub struct LightingServiceContainer;
 
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct ReplicatedLighting(pub crate::common::game::lighting::LightingConfig);
+
 #[derive(Component, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct AssetServiceContainer;

@@ -4,6 +4,8 @@ use super::gameserver;
 use super::map;
 use super::player;
 use super::resources::{ClientPlayerMap, PendingAuths, ServerSettings};
+use crate::common::game::lighting::LightingConfig;
+use crate::common::net::components::{LightingServiceContainer, ReplicatedLighting};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use lightyear::prelude::server::*;
@@ -38,6 +40,7 @@ impl Plugin for ServerPlugin {
             1.0 / 30.0,
         )))
         .init_resource::<ClientPlayerMap>()
+        .init_resource::<LightingConfig>()
         .init_resource::<PendingAuths>()
         .init_resource::<AuthWorkerPool>()
         .init_resource::<gameserver::ServerIdentity>()
@@ -109,6 +112,10 @@ impl Plugin for ServerPlugin {
                 .chain()
                 .before(ReplicationSystems::Send),
         )
+        .add_systems(
+            PostUpdate,
+            sync_server_lighting.before(ReplicationSystems::Send),
+        )
         .add_observer(player::handle_new_client)
         .add_observer(player::handle_client_disconnect);
     }
@@ -164,7 +171,8 @@ fn setup_server(mut commands: Commands, settings: Res<ServerSettings>) {
 
     commands.spawn((
         Name::new("Lighting"),
-        crate::common::net::components::LightingServiceContainer,
+        LightingServiceContainer,
+        ReplicatedLighting(LightingConfig::default()),
         Replicate::default(),
     ));
 
@@ -173,4 +181,13 @@ fn setup_server(mut commands: Commands, settings: Res<ServerSettings>) {
         crate::common::net::components::AssetServiceContainer,
         Replicate::default(),
     ));
+}
+
+pub(crate) fn sync_server_lighting(
+    config: Res<LightingConfig>,
+    mut lighting: Query<&mut ReplicatedLighting, With<LightingServiceContainer>>,
+) {
+    if config.is_changed() && let Ok(mut snapshot) = lighting.single_mut() {
+        snapshot.set_if_neq(ReplicatedLighting(config.clone()));
+    }
 }

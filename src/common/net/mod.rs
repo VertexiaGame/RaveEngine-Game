@@ -100,6 +100,7 @@ pub fn register_protocol(app: &mut App) {
         .replicate();
     app.component::<tool_loadout::ToolLoadout>().replicate();
     app.component::<crate::common::game::tools::EquippedTool>().replicate();
+    app.component::<components::ReplicatedLighting>().replicate();
 
     app.register_message::<messages::PlayerMoveMessage>()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
@@ -152,6 +153,9 @@ mod tests {
     use std::net::UdpSocket;
     use std::time::Instant;
 
+    const TEST_TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
+    const TEST_PRIVATE_KEY: [u8; 32] = [27; 32];
+
     fn setup_network_pair() -> (App, App, Entity) {
         setup_network_pair_with(|_, _| {})
     }
@@ -161,20 +165,16 @@ mod tests {
             .unwrap()
             .local_addr()
             .unwrap();
-        let private_key = [27; 32];
-        let tick_duration = Duration::from_secs_f64(1.0 / 60.0);
         let mut host = App::new();
         host.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
-            .add_plugins(server::ServerPlugins { tick_duration })
+            .add_plugins(server::ServerPlugins {
+                tick_duration: TEST_TICK_DURATION,
+            })
             .add_plugins(ProtocolPlugin)
             .add_observer(|trigger: On<Add, Connected>, mut commands: Commands| {
                 commands.entity(trigger.entity).insert(ReplicationSender);
             });
-        let mut guest = App::new();
-        guest
-            .add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
-            .add_plugins(client::ClientPlugins { tick_duration })
-            .add_plugins(ProtocolPlugin);
+        let mut guest = new_guest();
         configure(&mut host, &mut guest);
         host.finish();
         host.cleanup();
@@ -185,7 +185,7 @@ mod tests {
                 server::ServerUdpIo::default(),
                 LocalAddr(address),
                 server::NetcodeServer::new(server::NetcodeConfig {
-                    private_key,
+                    private_key: TEST_PRIVATE_KEY,
                     ..default()
                 }),
                 Transport::new(PriorityConfig::default()),
@@ -193,12 +193,28 @@ mod tests {
             .id();
         host.world_mut().trigger(server::Start { entity: listener });
 
+        let connection = connect_guest(&mut guest, address, 1);
+        (host, guest, connection)
+    }
+
+    fn new_guest() -> App {
+        let mut guest = App::new();
+        guest
+            .add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .add_plugins(client::ClientPlugins {
+                tick_duration: TEST_TICK_DURATION,
+            })
+            .add_plugins(ProtocolPlugin);
+        guest
+    }
+
+    fn connect_guest(guest: &mut App, address: std::net::SocketAddr, client_id: u64) -> Entity {
         guest.finish();
         guest.cleanup();
         let auth = Authentication::Manual {
             server_addr: address,
-            client_id: 1,
-            private_key,
+            client_id,
+            private_key: TEST_PRIVATE_KEY,
             protocol_id: 0,
         };
         let connection = guest
@@ -216,7 +232,131 @@ mod tests {
             .world_mut()
             .trigger(client::Connect { entity: connection });
 
-        (host, guest, connection)
+        connection
+    }
+
+    #[test]
+    fn server_script_lighting_replicates_to_connected_and_late_clients() {
+        use crate::client::sky::lighting::apply_server_lighting;
+        use crate::common::core::vrtx::{FORMAT_VERSION, VrtxFileState, VrtxLighting, VrtxSettings};
+        use crate::common::game::lighting::LightingConfig;
+        use crate::scripting::ecs::ServerScript;
+        use crate::scripting::vm::server_vm::ServerScriptVM;
+        use crate::server::plugin::sync_server_lighting;
+        use crate::server::{ServerSettings, map::load_map};
+        use components::{LightingServiceContainer, ReplicatedLighting};
+
+        fn configure_guest(guest: &mut App) {
+            guest.init_resource::<LightingConfig>().add_systems(
+                PreUpdate,
+                apply_server_lighting.after(ReplicationSystems::Receive),
+            );
+        }
+
+        let map_path = std::env::temp_dir().join(format!(
+            "vrtx_network_lighting_{}.vrtx",
+            std::process::id()
+        ));
+        let map = VrtxFileState {
+            version: FORMAT_VERSION,
+            gravity: Vec3::ZERO,
+            settings: VrtxSettings {
+                ssao: false,
+                contact_shadows: false,
+                bloom: false,
+                show_studs: false,
+            },
+            lighting: VrtxLighting {
+                time_of_day: 7.0,
+                ..default()
+            },
+            players: default(),
+            camera_transform: Transform::IDENTITY,
+            tools: Vec::new(),
+            bricks: Vec::new(),
+            scripts: Vec::new(),
+            images: Vec::new(),
+            meshes: Vec::new(),
+            textures: Vec::new(),
+            sounds: Vec::new(),
+        };
+        map.save_to_file(map_path.to_str().unwrap()).unwrap();
+
+        let (mut host, mut guest, connection) = setup_network_pair_with(|host, guest| {
+            host.init_resource::<LightingConfig>()
+                .insert_resource(ServerSettings {
+                    map_path: map_path.to_str().unwrap().into(),
+                    port: 0,
+                    bind_addr: std::net::Ipv4Addr::LOCALHOST.into(),
+                    netcode_key: TEST_PRIVATE_KEY,
+                    protocol_id: 0,
+                    allow_unauthenticated: true,
+                })
+                .insert_resource(ServerScriptVM::new())
+                .add_systems(Startup, load_map)
+                .add_systems(
+                    Update,
+                    crate::scripting::plugin::discover_and_run_server_scripts,
+                )
+                .add_systems(
+                    PostUpdate,
+                    sync_server_lighting.before(ReplicationSystems::Send),
+                );
+            configure_guest(guest);
+        });
+        host.world_mut().spawn((
+            LightingServiceContainer,
+            ReplicatedLighting(LightingConfig::default()),
+            Replicate::default(),
+        ));
+        let authored_lighting = LightingConfig::from(map.lighting);
+        step_until(&mut host, &mut guest, |world| {
+            world.resource::<LightingConfig>() == &authored_lighting
+        });
+        std::fs::remove_file(map_path).unwrap();
+
+        host.world_mut().spawn(ServerScript {
+            code: r#"
+                local lighting = game:GetService("Lighting")
+                assert(lighting.ClockTime == 7)
+                lighting.TimeOfDay = "22:30:00"
+                lighting.NightAmbient = Color3.fromRGB(90, 100, 150)
+                lighting.CloudWindVelocity = Vector3.new(5, 0, -3)
+            "#
+            .to_owned(),
+            ..default()
+        });
+        step_until(&mut host, &mut guest, |world| {
+            let lighting = world.resource::<LightingConfig>();
+            lighting.time_of_day == 22.5
+                && lighting.cloud_wind_velocity == Vec3::new(5.0, 0.0, -3.0)
+        });
+        let expected = host.world().resource::<LightingConfig>().clone();
+        assert_eq!(guest.world().resource::<LightingConfig>(), &expected);
+
+        let address = guest.world().get::<PeerAddr>(connection).unwrap().0;
+        let mut late_guest = new_guest();
+        configure_guest(&mut late_guest);
+        connect_guest(&mut late_guest, address, 2);
+        step_until(&mut host, &mut late_guest, |world| {
+            world.resource::<LightingConfig>() == &expected
+        });
+
+        host.world_mut().spawn(ServerScript {
+            code: "Lighting.FogDensity = 2.5".into(),
+            ..default()
+        });
+        for connected_guest in [&mut guest, &mut late_guest] {
+            step_until(&mut host, connected_guest, |world| {
+                world.resource::<LightingConfig>().fog_density == 2.5
+            });
+        }
+
+        guest.world_mut().trigger(client::Disconnect { entity: connection });
+        step_until(&mut host, &mut guest, |world| {
+            world.resource::<LightingConfig>() == &LightingConfig::default()
+        });
+        assert_eq!(host.world().resource::<LightingConfig>().fog_density, 2.5);
     }
 
     fn step_until(host: &mut App, guest: &mut App, mut condition: impl FnMut(&mut World) -> bool) {

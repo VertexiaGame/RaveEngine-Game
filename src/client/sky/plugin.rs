@@ -12,14 +12,17 @@ pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
+        app.world_mut().get_resource_or_insert_with(|| LightingConfig {
+            volumetric_clouds: !super::clouds::config::clouds_disabled_by_env(),
+            ..default()
+        });
         app.add_plugins(CloudsPlugin)
             .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
-            .init_resource::<LightingConfig>()
             .register_type::<LightingConfig>()
             .add_systems(Startup, setup_sky_environment)
             .add_systems(
                 Update,
-                (configure_sky_cameras, sync_lighting_system),
+                (configure_sky_cameras, sync_lighting_system).chain(),
             );
     }
 }
