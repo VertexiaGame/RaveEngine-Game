@@ -18,10 +18,8 @@ pub struct CharacterMoveState {
     pub horizontal_velocity: Vec2,
     pub jump_buffered_at: Option<f32>,
     pub prev_jump_held: bool,
-    pub ground_contact_steps: u32,
-    pub grounded_until: Option<f32>,
+    pub last_grounded_at: Option<f32>,
     pub support: Option<Entity>,
-    pub support_velocity: Vec2,
 }
 
 impl Default for CharacterMoveState {
@@ -30,10 +28,8 @@ impl Default for CharacterMoveState {
             horizontal_velocity: Vec2::ZERO,
             jump_buffered_at: None,
             prev_jump_held: false,
-            ground_contact_steps: 0,
-            grounded_until: None,
+            last_grounded_at: None,
             support: None,
-            support_velocity: Vec2::ZERO,
         }
     }
 }
@@ -56,6 +52,7 @@ pub struct CharacterMoveOutput {
     pub position_y: Option<f32>,
     pub position_xz: Option<Vec2>,
     pub grounded: bool,
+    pub jumped: bool,
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -65,6 +62,7 @@ pub struct PlayerMovementPlan {
     pub position_xz: Option<Vec2>,
     pub rotation: Option<Quat>,
     pub grounded: bool,
+    pub last_jump_at: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

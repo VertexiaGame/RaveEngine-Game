@@ -15,6 +15,17 @@ use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use lightyear::prelude::*;
 
+pub(crate) fn restore_local_player_transform(
+    mut query: Query<(&mut Transform, &LocalInterpState), (With<LocalPlayer>, Without<Replicate>)>,
+) {
+    for (mut transform, interp) in &mut query {
+        if interp.initialized {
+            transform.translation = interp.curr.translation;
+            transform.rotation = interp.curr.rotation;
+        }
+    }
+}
+
 pub(crate) fn interpolate_local_player_transform(
     fixed_time: Res<Time<Fixed>>,
     mut query: Query<(&mut Transform, &LocalInterpState), (With<LocalPlayer>, Without<Replicate>)>,
@@ -276,6 +287,9 @@ pub(crate) fn predict_local_player_transform(
     plan.position_xz = output.position_xz;
     plan.rotation = rotation_out;
     plan.grounded = output.grounded;
+    if output.jumped {
+        plan.last_jump_at = Some(elapsed);
+    }
 }
 
 pub(crate) fn apply_local_player_movement(

@@ -1,6 +1,7 @@
-use super::{Instance, player_life::ClientHealthView};
+use super::Instance;
 use crate::common::game::bricks::components::SpawnLocation;
 use crate::common::net::components::Player;
+use crate::scripting::vm::client_vm::ClientScriptContext;
 use crate::server::player::spawn::RespawnLocation;
 use bevy::prelude::*;
 use mlua::{IntoLua, prelude::*};
@@ -46,7 +47,7 @@ pub(super) fn set(
     if key != "RespawnLocation" || world.get::<Player>(entity).is_none() {
         return None;
     }
-    if lua.app_data_ref::<ClientHealthView>().is_some() {
+    if lua.app_data_ref::<ClientScriptContext>().is_some() {
         return Some(Ok(()));
     }
 

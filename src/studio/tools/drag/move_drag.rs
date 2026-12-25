@@ -8,7 +8,7 @@ use super::snap::*;
 use super::finish_transform_drag;
 pub fn handle_drag_start(
     mut drags: MessageReader<Pointer<DragStart>>,
-    gizmos: Query<&ToolGizmo>,
+    gizmos: Query<(&ToolGizmo, &GlobalTransform)>,
     mut drag_state: ResMut<DragState>,
     bricks: Query<
         (
@@ -29,6 +29,7 @@ pub fn handle_drag_start(
         )>,
     >,
     parent_global_query: DragParents,
+    parents: Query<&ChildOf>,
     selection: Res<Selection>,
 ) {
     for drag in drags.read() {
@@ -36,7 +37,7 @@ pub fn handle_drag_start(
             continue;
         }
         let target = drag.event_target();
-        if let Ok(gizmo) = gizmos.get(target) {
+        if let Ok((gizmo, global)) = gizmos.get(target) {
             drag_state.active = true;
             drag_state.gizmo_entity = Some(target);
             drag_state.tool_bounds = gizmo.tool_bounds;
@@ -47,6 +48,19 @@ pub fn handle_drag_start(
             drag_state.applied_rotation = 0.0;
             drag_state.start_entities =
                 capture_drag_starts(&selection, gizmo.target, &bricks, &parent_global_query);
+            drag_state.group_rotation =
+                (gizmo.tool == ToolState::Rotate && drag_state.start_entities.len() > 1)
+                    .then(|| GroupRotation {
+                        pivot: global.translation(),
+                        axis: global.up().as_vec3(),
+                    });
+            if drag_state.group_rotation.is_some() {
+                let selected: bevy::ecs::entity::EntityHashSet =
+                    drag_state.start_entities.iter().map(|start| start.entity).collect();
+                drag_state.start_entities.retain(|start| {
+                    !parents.iter_ancestors(start.entity).any(|parent| selected.contains(&parent))
+                });
+            }
         }
     }
 }
@@ -104,9 +118,13 @@ pub fn handle_drag(
     let Some(cursor_pos) = window.cursor_position() else {
         return;
     };
-    let center_world = drag_state.tool_bounds
-        .map_or_else(|| group_center(&drag_state.start_entities), |bounds| bounds.center);
-    let axis_world = brick_global.rotation().mul_vec3(gizmo.axis);
+    let (center_world, axis_world) = if let Some(group) = drag_state.group_rotation {
+        (group.pivot, group.axis)
+    } else {
+        let center = drag_state.tool_bounds
+            .map_or_else(|| group_center(&drag_state.start_entities), |bounds| bounds.center);
+        (center, brick_global.rotation() * gizmo.axis)
+    };
     let view_dir = camera_transform.translation() - center_world;
     let center_screen = camera
         .world_to_viewport(camera_transform, center_world)
@@ -122,6 +140,7 @@ pub fn handle_drag(
         let raw_delta = if let (Some(axis_screen), Some(center_screen)) = (axis_screen, center_screen)
             && axis_screen.length_squared() > 4.0
         {
+            drags.clear();
             let axis_dir = axis_screen.normalize();
             let to_cursor = cursor_pos - center_screen;
             let angle = (axis_dir.x * to_cursor.y - axis_dir.y * to_cursor.x)
@@ -136,7 +155,9 @@ pub fn handle_drag(
             if axis_world.dot(view_dir) >= 0.0 { -delta } else { delta }
         } else {
             drags.read()
-                .filter(|drag| drag.button == PointerButton::Primary)
+                .filter(|drag| {
+                    drag.button == PointerButton::Primary && drag.event_target() == gizmo_entity
+                })
                 .filter_map(|drag| compute_rotation_drag(
                     drag.delta, center_world, axis_world, gizmo.axis, camera, camera_transform, window,
                 ))
@@ -148,13 +169,27 @@ pub fn handle_drag(
         };
         let applied = accumulate_snapped_rotation(&mut drag_state, raw_delta, &snap_config);
         if applied != 0.0 {
-            let rotation = Quat::from_axis_angle(gizmo.axis, applied);
-            for start in &drag_state.start_entities {
-                if let Ok((mut transform, ..)) = bricks.get_mut(start.entity) {
-                    if let Some(bounds) = drag_state.tool_bounds.filter(|_| start.entity == gizmo.target) {
-                        rotate_tool(&mut transform, start, bounds, rotation);
-                    } else {
-                        transform.rotate_local(rotation);
+            if let Some(group) = drag_state.group_rotation {
+                let angle = drag_state.applied_rotation;
+                let rotation = Quat::from_axis_angle(group.axis, angle);
+                for start in &drag_state.start_entities {
+                    if let Ok((mut transform, ..)) = bricks.get_mut(start.entity) {
+                        if angle == 0.0 {
+                            *transform = start.local_transform;
+                        } else {
+                            rotate_group_member(&mut transform, start, group.pivot, rotation);
+                        }
+                    }
+                }
+            } else {
+                let rotation = Quat::from_axis_angle(gizmo.axis, applied);
+                for start in &drag_state.start_entities {
+                    if let Ok((mut transform, ..)) = bricks.get_mut(start.entity) {
+                        if let Some(bounds) = drag_state.tool_bounds.filter(|_| start.entity == gizmo.target) {
+                            rotate_tool(&mut transform, start, bounds, rotation);
+                        } else {
+                            transform.rotate_local(rotation);
+                        }
                     }
                 }
             }

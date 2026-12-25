@@ -218,6 +218,22 @@ pub(crate) fn compute_resize(
     );
     (local_translation, local_scale)
 }
+pub(crate) fn rotate_group_member(
+    transform: &mut Transform,
+    start: &DragStartData,
+    pivot: Vec3,
+    rotation: Quat,
+) {
+    let (translation, rotation, _) = world_to_local(
+        pivot + rotation * (start.world_translation - pivot),
+        rotation * start.world_rotation,
+        start.world_scale,
+        start.parent_global.as_ref(),
+    );
+    transform.translation = translation;
+    transform.rotation = rotation;
+}
+
 pub(crate) fn rotate_tool(
     transform: &mut Transform,
     start: &DragStartData,
@@ -252,6 +268,51 @@ pub(crate) fn resize_tool(
     let local = start.local_transform;
     let offset = local.rotation.inverse() * (local.translation - center);
     (new_center + local.rotation * (offset * (scale / local.scale)), scale)
+}
+
+#[cfg(test)]
+#[test]
+fn group_rotation_preserves_the_relative_pose_of_differently_oriented_parts() {
+    let pivot = Vec3::new(1.0, 2.0, 3.0);
+    let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let parent = Transform::from_xyz(3.0, 0.0, 1.0).with_rotation(turn);
+    let local = Transform::from_xyz(0.0, 2.0, -4.0)
+        .with_rotation(Quat::from_rotation_x(0.4))
+        .with_scale(Vec3::new(1.0, 2.0, 3.0));
+    let world = parent.mul_transform(local);
+    let start = DragStartData {
+        entity: Entity::PLACEHOLDER,
+        local_transform: local,
+        world_translation: world.translation,
+        world_rotation: world.rotation,
+        world_scale: world.scale,
+        world_half_extents: Vec3::ONE,
+        base_extents: Vec3::ONE,
+        parent_global: Some(parent),
+        sound_volume: None,
+    };
+    let other_start = DragStartData {
+        local_transform: Transform::from_translation(pivot + Vec3::X * 2.0),
+        world_translation: pivot + Vec3::X * 2.0,
+        world_rotation: Quat::IDENTITY,
+        world_scale: Vec3::ONE,
+        parent_global: None,
+        ..start
+    };
+
+    let mut rotated = local;
+    let mut other = other_start.local_transform;
+    rotate_group_member(&mut rotated, &start, pivot, turn);
+    rotate_group_member(&mut other, &other_start, pivot, turn);
+
+    let rotated_world = parent.mul_transform(rotated);
+    assert!(other.translation.abs_diff_eq(pivot - Vec3::Z * 2.0, 1e-5));
+    assert!((rotated_world.translation - other.translation).abs_diff_eq(
+        turn * (world.translation - other_start.world_translation),
+        1e-5,
+    ));
+    assert!((other.rotation.inverse() * rotated_world.rotation).abs_diff_eq(world.rotation, 1e-5));
+    assert_eq!(rotated.scale, local.scale);
 }
 
 #[cfg(test)]

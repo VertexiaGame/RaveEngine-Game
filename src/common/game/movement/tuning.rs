@@ -4,15 +4,11 @@ pub const DEFAULT_WALK_SPEED: f32 = 16.0 * 0.28;
 
 pub const DEFAULT_PLAYER_GRAVITY: f32 = 186.9 * 0.28;
 
-pub const GROUND_ACCEL: f32 = 60.0;
-
-pub const GROUND_DECEL: f32 = 60.0;
-
 pub const AIR_ACCEL: f32 = 30.0;
 
 pub const AIR_DECEL: f32 = 45.0;
 
-pub const EXP_GROUND_RESPONSE: f32 = 12.0;
+pub const EXP_GROUND_RESPONSE: f32 = 65.0;
 
 pub const EXP_AIR_RESPONSE: f32 = 5.0;
 
@@ -24,7 +20,7 @@ pub const TURN_SPEED: f32 = 25.0;
 
 pub const JUMP_BUFFER_SECS: f32 = 0.15;
 
-pub const HELD_JUMP_REPEAT_GROUND_STEPS: u32 = 3;
+pub const COYOTE_TIME_SECS: f32 = 0.10;
 
 pub const PLAYER_HALF_WIDTH: f32 = 1.0 * 0.28;
 

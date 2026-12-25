@@ -236,6 +236,58 @@ mod tests {
     }
 
     #[test]
+    fn scripted_workspace_part_replicates_its_size_and_position() {
+        use crate::common::game::assets::MeshAssetCache;
+        use crate::common::game::physics::PhysicsSimulationPlugin;
+        use crate::scripting::ecs::{ServerScript, WorkspaceRoot};
+        use crate::scripting::plugin::ScriptingPlugin;
+        use crate::scripting::vm::server_vm::ServerScriptVM;
+
+        let (mut host, mut guest, _) = setup_network_pair_with(|host, guest| {
+            host.add_plugins((TransformPlugin, PhysicsSimulationPlugin, ScriptingPlugin))
+                .init_resource::<Assets<Mesh>>()
+                .init_resource::<MeshAssetCache>()
+                .add_message::<AssetEvent<Mesh>>()
+                .init_resource::<avian3d::collider_tree::ColliderTreeDiagnostics>()
+                .init_resource::<avian3d::collision::CollisionDiagnostics>()
+                .init_resource::<avian3d::dynamics::solver::SolverDiagnostics>()
+                .init_resource::<avian3d::spatial_query::SpatialQueryDiagnostics>()
+                .insert_resource(ServerScriptVM::new())
+                .insert_resource(crate::server::ServerSettings {
+                    map_path: String::new(),
+                    port: 0,
+                    bind_addr: std::net::Ipv4Addr::LOCALHOST.into(),
+                    netcode_key: [0; 32],
+                    protocol_id: 0,
+                    allow_unauthenticated: true,
+                })
+                .add_systems(
+                    PostUpdate,
+                    crate::server::player::sync_transforms_to_network.before(ReplicationSystems::Send),
+                );
+            guest.add_observer(crate::client::on_network_transform_added)
+                .init_resource::<crate::client::ReplicationStats>()
+                .add_systems(Update, crate::client::interpolate_remote_transforms);
+        });
+        host.world_mut().spawn(WorkspaceRoot);
+        host.world_mut().spawn(ServerScript {
+            code: r#"
+                local p = Instance.new("Part", game.Workspace)
+                p.Size = Vector3.new(3, 3, 3)
+                p.Position = Vector3.new(0, 10, 0)
+            "#.to_owned(),
+            ..default()
+        });
+
+        step_until(&mut host, &mut guest, |world| {
+            world.query_filtered::<&Transform, With<Brick>>().iter(world).any(|transform| {
+                transform.scale == Vec3::new(0.75, 3.0, 1.5)
+                    && transform.translation.abs_diff_eq(Vec3::Y * 2.8, 1e-5)
+            })
+        });
+    }
+
+    #[test]
     fn detectors_replicate_and_dispatch_validated_pointer_input() {
         use crate::common::game::detectors::{ClickDetector, DetectorInput, DragFrame, PointerAction, PointerRay};
         use crate::scripting::testing::{global, run_script, test_vm};

@@ -66,7 +66,6 @@ pub struct UiStateResources<'w> {
     pub copiedbuffer: ResMut<'w, CopiedEntityBuffer>,
     pub dragged_entity: ResMut<'w, HierarchyDraggedEntity>,
     pub context_menu: ResMut<'w, crate::studio::tools::CanvasContextMenu>,
-    pub hover_state: ResMut<'w, crate::studio::tools::HoverState>,
     pub settings_window: ResMut<'w, SettingsWindow>,
     pub graphics_settings: ResMut<'w, GraphicsSettings>,
     pub vrtx_save_settings: ResMut<'w, VrtxSaveSettings>,

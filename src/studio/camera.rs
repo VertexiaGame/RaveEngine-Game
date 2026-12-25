@@ -1,4 +1,4 @@
-use bevy::camera_controller::free_camera::FreeCamera;
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -31,7 +31,10 @@ pub fn setup_studio(
         graphics_settings.effective_shadow_filter(),
         Transform::from_xyz(-10.0, 10.0, -10.0).looking_at(Vec3::ZERO, Vec3::Y),
         MeshPickingCamera,
-        FreeCamera::default(),
+        FreeCamera {
+            scroll_factor: 0.0,
+            ..default()
+        },
         DepthPrepass,
         bevy::render::occlusion_culling::OcclusionCulling,
     ));
@@ -100,17 +103,17 @@ pub fn apply_studio_camera_settings(
 }
 
 pub fn disable_camera_on_ui_interaction(
-    mut camera_query: Query<&mut bevy::camera_controller::free_camera::FreeCameraState>,
+    mut camera_query: Query<(&mut FreeCameraState, &mut FreeCamera)>,
     mut contexts: bevy_egui::EguiContexts,
     mut picking_settings: ResMut<bevy::picking::PickingSettings>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    hover_state: Res<crate::studio::tools::HoverState>,
     viewport: Res<crate::studio::ui::EditorViewport>,
     onboarding_state: Res<State<crate::studio::tools::OnboardingState>>,
     playtest: Option<Res<crate::client::PlaytestState>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut last_cursor_position: Local<Option<Vec2>>,
+    mut ui_has_focus: Local<bool>,
 ) {
     let onboarding_active =
         *onboarding_state.get() != crate::studio::tools::OnboardingState::Inactive;
@@ -147,7 +150,8 @@ pub fn disable_camera_on_ui_interaction(
     let shortcuts_active = ctrl_held || shortcut_keys_held;
 
     let mut cursor_moved = false;
-    if let Ok(window) = windows.single() {
+    let window = windows.single().ok();
+    if let Some(window) = window {
         if let Some(cursor_pos) = window.cursor_position() {
             cursor_moved = last_cursor_position
                 .map_or(true, |last| cursor_pos.distance_squared(last) > 0.0001);
@@ -160,23 +164,46 @@ pub fn disable_camera_on_ui_interaction(
         }
     }
 
-    let mouse_pressed = mouse_buttons.any_pressed([
+    let mouse_buttons_to_check = [
         MouseButton::Left,
         MouseButton::Right,
         MouseButton::Middle,
         MouseButton::Back,
         MouseButton::Forward,
-    ]);
+    ];
+    let mouse_pressed = mouse_buttons.any_pressed(mouse_buttons_to_check);
 
     if let Ok(ctx) = contexts.ctx_mut() {
         let pointer_blocked = !viewport.allows_pointer(ctx)
             || onboarding_active
             || playtesting_active;
-        for mut state in &mut camera_query {
-            state.enabled = !pointer_blocked
-                && !hover_state.is_hovering_ui
+        let viewport_active = !onboarding_active
+            && !playtesting_active
+            && window.is_some_and(|window| {
+                window.focused && viewport.physical_bounds(window.physical_size()).is_some()
+            });
+        if viewport_active && mouse_buttons.any_just_pressed(mouse_buttons_to_check) {
+            *ui_has_focus = pointer_blocked;
+        }
+        for (mut state, mut camera) in &mut camera_query {
+            state.enabled = viewport_active
+                && !*ui_has_focus
                 && !ctx.egui_wants_keyboard_input()
                 && (right_mouse_held || !shortcuts_active);
+            if !state.enabled {
+                state.velocity = Vec3::ZERO;
+            }
+            let translating = keys.pressed(camera.key_forward) != keys.pressed(camera.key_back)
+                || keys.pressed(camera.key_left) != keys.pressed(camera.key_right)
+                || keys.pressed(camera.key_up) != keys.pressed(camera.key_down);
+            let scroll_factor = if state.enabled && !pointer_blocked && !ctrl_held && translating {
+                0.1
+            } else {
+                0.0
+            };
+            if camera.scroll_factor != scroll_factor {
+                camera.scroll_factor = scroll_factor;
+            }
         }
         picking_settings.is_enabled = !pointer_blocked
             && (mouse_buttons.just_pressed(MouseButton::Left)

@@ -3,6 +3,8 @@ use bevy::prelude::*;
 use mlua::prelude::*;
 use std::sync::{Arc, Mutex};
 
+pub(crate) struct ClientScriptContext;
+
 #[derive(Resource)]
 pub struct ClientScriptVM {
     pub lua: Lua,
@@ -13,7 +15,7 @@ pub struct ClientScriptVM {
 impl ClientScriptVM {
     pub fn new() -> Self {
         let vm = crate::scripting::vm::create_vm();
-        vm.lua.set_app_data(crate::scripting::userdata::instance::player_life::ClientHealthView);
+        vm.lua.set_app_data(ClientScriptContext);
         Self {
             lua: vm.lua,
             scheduler: vm.scheduler,

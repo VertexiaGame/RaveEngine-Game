@@ -28,14 +28,9 @@ pub fn horizontal_acceleration(
     let has_wish = wish.length_squared() > 0.001;
     let target = if has_wish { wish * speed } else { Vec2::ZERO };
     let mut horizontal = match response {
+        SpeedResponse::Linear if grounded => target,
         SpeedResponse::Linear => {
-            let rate = if grounded {
-                if has_wish { GROUND_ACCEL } else { GROUND_DECEL }
-            } else if has_wish {
-                AIR_ACCEL
-            } else {
-                AIR_DECEL
-            };
+            let rate = if has_wish { AIR_ACCEL } else { AIR_DECEL };
             horizontal.move_towards(target, rate * dt)
         }
         SpeedResponse::Exponential => {
@@ -61,16 +56,9 @@ pub fn update_jump(
     jump_held: bool,
     elapsed: f32,
 ) -> bool {
-    if on_ground {
-        state.ground_contact_steps = state.ground_contact_steps.saturating_add(1);
-    } else {
-        state.ground_contact_steps = 0;
-    }
     let just_pressed = jump_held && !state.prev_jump_held;
     state.prev_jump_held = jump_held;
-    let hold_repeat = jump_held
-        && state.ground_contact_steps >= HELD_JUMP_REPEAT_GROUND_STEPS;
-    if just_pressed || hold_repeat {
+    if just_pressed {
         state.jump_buffered_at = Some(elapsed);
     }
     if state
@@ -79,8 +67,15 @@ pub fn update_jump(
     {
         state.jump_buffered_at = None;
     }
-    if state.jump_buffered_at.is_some() && on_ground {
+    if on_ground {
+        state.last_grounded_at = Some(elapsed);
+    }
+    let can_jump = state
+        .last_grounded_at
+        .is_some_and(|last_contact| elapsed - last_contact <= COYOTE_TIME_SECS);
+    if can_jump && (state.jump_buffered_at.is_some() || (on_ground && jump_held)) {
         state.jump_buffered_at = None;
+        state.last_grounded_at = None;
         return true;
     }
     false
@@ -106,8 +101,17 @@ pub fn character_move(
     let mut velocity = apply_gravity(current_velocity, params.gravity, dt);
 
     let grounded_before = state
-        .grounded_until
-        .is_some_and(|deadline| elapsed <= deadline);
+        .last_grounded_at
+        .is_some_and(|last_contact| elapsed - last_contact <= GROUNDED_GRACE_SECS);
+    let jump_enabled = params.jump_power > 0.0;
+    if !jump_enabled {
+        state.jump_buffered_at = None;
+    }
+    let jump_held = params.jump_held && jump_enabled;
+    let jumped = update_jump(state, false, jump_held, elapsed);
+    if jumped {
+        velocity = apply_gravity(Vec3::Y * params.jump_power, params.gravity, dt);
+    }
 
     state.horizontal_velocity = horizontal_acceleration(
         state.horizontal_velocity,
@@ -119,13 +123,8 @@ pub fn character_move(
     );
     let mut horizontal = state.horizontal_velocity;
 
-    if let Some(support) = support_velocity {
-        state.support_velocity = Vec2::new(support.x, support.z);
-    } else {
-        state.support_velocity = Vec2::ZERO;
-    }
     if grounded_before {
-        horizontal += state.support_velocity;
+        horizontal += support_velocity.unwrap_or_default().xz();
     }
     let limit = params.speed.max(HARD_SPEED_LIMIT);
     if horizontal.length() > limit {
@@ -134,14 +133,13 @@ pub fn character_move(
     velocity.x = horizontal.x;
     velocity.z = horizontal.y;
 
-    let (position, projected, on_ground, support_hit) = {
-        let mut on_ground = false;
-        let mut support_hit: Option<Entity> = None;
+    let (position, projected, support_hit) = {
         let config = MoveAndSlideConfig {
             skin_width: 0.02,
             ..default()
         };
-        let mut slide = |slide_velocity: Vec3, slide_position: Vec3| -> (Vec3, Vec3, bool) {
+        let slide = |slide_velocity: Vec3, slide_position: Vec3| {
+            let mut support_hit = None;
             let mut wall_hit = false;
             let out = move_and_slide.move_and_slide(
                 collider,
@@ -154,7 +152,6 @@ pub fn character_move(
                 |hit: MoveAndSlideHitData| {
                     let normal = hit.normal.as_vec3();
                     if normal.y >= MAX_SLOPE_COS {
-                        on_ground = true;
                         support_hit = Some(hit.entity);
                     } else {
                         wall_hit = true;
@@ -162,52 +159,43 @@ pub fn character_move(
                     MoveAndSlideHitResponse::Accept
                 },
             );
-            (out.position, out.projected_velocity, wall_hit)
+            (out.position, out.projected_velocity, support_hit, wall_hit)
         };
 
-        let (slide_position, slide_velocity, initial_wall_hit) = slide(velocity, center);
+        let (slide_position, slide_velocity, support_hit, wall_hit) = slide(velocity, center);
         let input_horizontal = horizontal.length();
         let blocked =
             input_horizontal > 0.0001 && slide_velocity.xz().length() < input_horizontal * 0.7;
 
-        if has_wish && dt > 0.0 && grounded_before && (blocked || initial_wall_hit) {
-            let (up_position, _, _) = slide(Vec3::Y * (MAX_STEP_HEIGHT / dt), slide_position);
+        if has_wish && dt > 0.0 && grounded_before && !jumped && (blocked || wall_hit) {
+            let (up_position, _, _, _) = slide(Vec3::Y * (MAX_STEP_HEIGHT / dt), slide_position);
             let forward_velocity = Vec3::new(horizontal.x, 0.0, horizontal.y);
-            let (fwd_position, _, _) = slide(forward_velocity, up_position);
-            let (down_position, down_velocity, _) =
+            let (fwd_position, _, _, _) = slide(forward_velocity, up_position);
+            let (down_position, down_velocity, step_support, _) =
                 slide(Vec3::NEG_Y * ((MAX_STEP_HEIGHT + 0.15) / dt), fwd_position);
             let rise = down_position.y - slide_position.y;
-            if rise >= MIN_STEP_HEIGHT {
-                (down_position, down_velocity, on_ground, support_hit)
+            if rise >= MIN_STEP_HEIGHT && step_support.is_some() {
+                (down_position, down_velocity, step_support)
             } else {
-                (slide_position, slide_velocity, on_ground, support_hit)
+                (slide_position, slide_velocity, support_hit)
             }
         } else {
-            (slide_position, slide_velocity, on_ground, support_hit)
+            (slide_position, slide_velocity, support_hit)
         }
     };
 
-    let grounded = on_ground
-        || (projected.y <= 0.5
-            && state
-                .grounded_until
-                .is_some_and(|deadline| elapsed <= deadline));
-    if on_ground {
-        state.grounded_until = Some(elapsed + GROUNDED_GRACE_SECS);
-    } else if state
-        .grounded_until
-        .is_some_and(|deadline| elapsed > deadline)
-    {
-        state.grounded_until = None;
-        state.support_velocity = Vec2::ZERO;
-    }
-
-    if let Some(hit) = support_hit {
-        state.support = Some(hit);
+    let on_ground = !jumped && (grounded_before || velocity.y <= 0.0) && support_hit.is_some();
+    let landing_jump = on_ground && update_jump(state, true, jump_held, elapsed);
+    let grounded =
+        !jumped && !landing_jump && (on_ground || (grounded_before && projected.y <= 0.5));
+    if on_ground && !landing_jump {
+        state.support = support_hit;
+    } else if !grounded {
+        state.support = None;
     }
 
     let mut output_velocity = Vec3::new(velocity.x, projected.y, velocity.z);
-    if update_jump(state, on_ground, params.jump_held, elapsed) {
+    if landing_jump {
         output_velocity.y = params.jump_power;
     }
 
@@ -216,5 +204,6 @@ pub fn character_move(
         position_y: Some(position.y),
         position_xz: Some(Vec2::new(position.x, position.z)),
         grounded,
+        jumped: jumped || landing_jump,
     }
 }

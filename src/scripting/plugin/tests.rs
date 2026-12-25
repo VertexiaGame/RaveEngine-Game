@@ -64,6 +64,38 @@ fn script_app() -> App {
 }
 
 #[test]
+fn local_workspace_part_keeps_scripted_size_and_position() {
+    use crate::common::net::components::NetworkTransform;
+
+    let mut app = script_app();
+    app.add_observer(crate::client::on_network_transform_added)
+        .init_resource::<crate::client::ReplicationStats>()
+        .add_systems(Update, crate::client::interpolate_remote_transforms);
+    let workspace = app.world_mut().spawn(crate::scripting::ecs::WorkspaceRoot).id();
+    app.world_mut().spawn(LocalScript {
+        code: r#"
+            local p = Instance.new("Part", game.Workspace)
+            p.Size = Vector3.new(3, 3, 3)
+            p.Position = Vector3.new(0, 10, 0)
+            _G.part = p
+        "#.to_owned(),
+        ..default()
+    });
+    app.update();
+    app.update();
+
+    let part: LuaAnyUserData = client_global(&app, "part");
+    let entity = part.borrow::<crate::scripting::userdata::instance::Instance>().unwrap().entity;
+    let world = app.world();
+    assert_eq!(world.get::<ChildOf>(entity).unwrap().parent(), workspace);
+    let transform = world.get::<Transform>(entity).unwrap();
+    assert_eq!(transform.scale, Vec3::new(0.75, 3.0, 1.5));
+    assert_eq!(transform.translation, Vec3::Y * 2.8);
+    assert!(world.get::<NetworkTransform>(entity).is_none());
+    assert!(world.get::<lightyear::prelude::Replicate>(entity).is_none());
+}
+
+#[test]
 fn cloned_scripts_only_start_after_parenting_and_keep_their_enabled_state() {
     let mut app = script_app();
     let workspace = app.world_mut()

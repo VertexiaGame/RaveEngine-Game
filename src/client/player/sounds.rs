@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 
 use crate::common::game::sounds::{
-    SPATIAL_SCALE, STEP_LOOP_HEARTBEAT_SECS, STEP_SOUND_PATH, is_jump_start, is_walking,
+    SPATIAL_SCALE, STEP_LOOP_HEARTBEAT_SECS, STEP_SOUND_PATH, is_walking,
     jump_sound_path, sound_volume, within_hearing_range,
 };
 use crate::common::net::messages::{
@@ -28,8 +28,7 @@ pub struct PlayerSoundAssets {
 #[derive(Resource, Default)]
 struct LocalSoundClock {
     generation: Option<u32>,
-    was_grounded: bool,
-    initialized: bool,
+    last_jump_at: Option<f32>,
     was_walking: bool,
     last_heartbeat: f32,
 }
@@ -173,7 +172,7 @@ fn manage_local_step_loop(
         if let Some(entity) = loops.local.take() {
             despawn_step_loop(&mut commands, entity);
         }
-        if clock.initialized || clock.was_walking {
+        if clock.generation.is_some() {
             *clock = LocalSoundClock::default();
         }
         return;
@@ -209,12 +208,7 @@ fn manage_local_step_loop(
     }
     clock.was_walking = walking;
 
-    if !clock.initialized {
-        clock.was_grounded = plan.grounded;
-        clock.initialized = true;
-        return;
-    }
-    if is_jump_start(clock.was_grounded, plan.grounded, plan.velocity.y) {
+    if plan.last_jump_at.is_some() && plan.last_jump_at != clock.last_jump_at {
         spawn_spatial_sound(
             &mut commands,
             &assets,
@@ -224,7 +218,7 @@ fn manage_local_step_loop(
         );
         send_sound_request(&mut sender_query, PlayerSoundKind::Jump, generation);
     }
-    clock.was_grounded = plan.grounded;
+    clock.last_jump_at = plan.last_jump_at;
 }
 
 fn send_sound_request(

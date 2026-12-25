@@ -1,6 +1,7 @@
 use crate::common::game::detectors::{ClickDetector, Folder, Model};
 use crate::common::net::components::NetworkTransform;
 use crate::scripting::userdata::instance::hierarchy::{detach, resolve_parent, set_parent};
+use crate::scripting::vm::client_vm::ClientScriptContext;
 use crate::scripting::vm::sandbox::try_spawn_entity;
 use bevy::prelude::*;
 use lightyear::prelude::Replicate;
@@ -20,7 +21,12 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             let world = unsafe { &mut *world_ref.0 };
             let parent = resolve_parent(world, &parent)?;
             let is_spawn = class_name == "SpawnLocation";
-            let network_transform = || NetworkTransform { scale: Vec3::ONE, ..default() };
+            let client_local = lua.app_data_ref::<ClientScriptContext>().is_some();
+            let has_network_transform = !client_local
+                && matches!(
+                    class_name.as_str(),
+                    "Part" | "SpawnLocation" | "Mesh" | "Model" | "Tool"
+                );
             let replicate = matches!(
                 class_name.as_str(),
                 "Part" | "Image" | "Mesh" | "Texture" | "Sound" | "Tool"
@@ -47,7 +53,6 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                         BrickPhysics::default(),
                         BrickColor::default(),
                         BrickMaterial::default(),
-                        network_transform(),
                         avian3d::prelude::RigidBody::Static,
                         avian3d::prelude::CollisionLayers::from_bits(0b0001, 0xFFFF_FFFF),
                     ));
@@ -57,10 +62,6 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                             SpawnLocation::default(),
                             avian3d::prelude::RigidBodyDisabled,
                             Transform::IDENTITY.with_scale(SpawnLocation::SIZE_SCALE),
-                            NetworkTransform {
-                                scale: SpawnLocation::SIZE_SCALE,
-                                ..Default::default()
-                            },
                             BrickColor {
                                 color: Color::srgb(0.82, 0.84, 0.88),
                             },
@@ -71,12 +72,11 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                 "Tool" => world.spawn((
                     Name::new(class_name), crate::common::game::tools::Tool::default(),
                     lightyear::prelude::DisableReplicateHierarchy,
-                    network_transform(),
                 )).id(),
                 "Folder" => world
                     .spawn((Name::new(class_name), Folder))
                     .id(),
-                "Model" => world.spawn((Name::new(class_name), Model, network_transform())).id(),
+                "Model" => world.spawn((Name::new(class_name), Model)).id(),
                 "ClickDetector" | "DragDetector" => {
                     let detector = ClickDetector::new(class_name == "DragDetector");
                     world.spawn((Name::new(detector.class_name()), detector)).id()
@@ -98,7 +98,6 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                     .spawn((
                         Name::new(class_name),
                         Transform::default(),
-                        network_transform(),
                         crate::common::game::assets::components::Mesh::default(),
                     ))
                     .id(),
@@ -125,7 +124,19 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                     return Err(error);
                 }
             };
-            detach(world.entity_mut(id), replicate.then(Replicate::default));
+            let mut entity = world.entity_mut(id);
+            if has_network_transform {
+                let transform = *entity
+                    .get::<Transform>()
+                    .expect("spatial instance has a Transform");
+                entity.insert(NetworkTransform {
+                    translation: transform.translation,
+                    rotation: transform.rotation,
+                    scale: transform.scale,
+                    ..default()
+                });
+            }
+            detach(entity, (replicate && !client_local).then(Replicate::default));
             if parent.is_some() {
                 set_parent(world, id, parent)?;
             }

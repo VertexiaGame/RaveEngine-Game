@@ -152,7 +152,5 @@ pub fn studio_ui(
         );
     }
 
-    ui_state.hover_state.is_hovering_ui =
-        onboarding_active || panel_layout.dragging || !editor_viewport.allows_pointer(ctx);
     viewport::draw_selection_overlays(ctx, &ui_state, &queries, editor_viewport.canvas);
 }

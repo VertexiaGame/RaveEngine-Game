@@ -204,7 +204,6 @@ pub(crate) fn sync_local_player(
                 CollidingEntities::default(),
                 SleepingDisabled,
                 crate::common::game::movement::PlayerMovementPlan::default(),
-                TransformInterpolation,
             ));
             if !life.is_alive() {
                 commands.entity(entity).insert(ColliderDisabled);

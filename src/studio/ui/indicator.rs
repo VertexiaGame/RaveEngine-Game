@@ -23,7 +23,6 @@ fn pointer_over_self(ctx: &egui::Context, own_rect: Option<egui::Rect>) -> bool 
 }
 
 pub fn updatecameraspeedindicator(
-    keys: Res<ButtonInput<KeyCode>>,
     mut indicator: ResMut<CameraSpeedIndicator>,
     cameraquery: Query<(
         &bevy::camera_controller::free_camera::FreeCamera,
@@ -31,28 +30,14 @@ pub fn updatecameraspeedindicator(
     )>,
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
     time: Res<Time>,
-    mut contexts: bevy_egui::EguiContexts,
-    viewport: Res<super::EditorViewport>,
 ) {
-    let ctrl_pressed = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-
-    let mut scrolled = false;
-    for _ in scroll.read() {
-        scrolled = true;
-    }
-
-    if !contexts
-        .ctx_mut()
-        .is_ok_and(|ctx| viewport.allows_pointer(ctx))
+    let scrolled = scroll.read().count() > 0;
+    if scrolled
+        && let Some((free_camera, free_camera_state)) = cameraquery.iter().next()
+        && free_camera.scroll_factor != 0.0
     {
-        scrolled = false;
-    }
-
-    if scrolled && !ctrl_pressed {
-        if let Some((free_camera, free_camera_state)) = cameraquery.iter().next() {
-            indicator.current_speed = free_camera.walk_speed * free_camera_state.speed_multiplier;
-            indicator.visible_timer = 2.0;
-        }
+        indicator.current_speed = free_camera.walk_speed * free_camera_state.speed_multiplier;
+        indicator.visible_timer = 2.0;
     } else if indicator.visible_timer > 0.0 {
         indicator.visible_timer -= time.delta_secs();
         if let Some((free_camera, free_camera_state)) = cameraquery.iter().next() {
@@ -65,11 +50,8 @@ pub fn update_camera_fov(
     keys: Res<ButtonInput<KeyCode>>,
     mut indicator: ResMut<FovIndicator>,
     mut camera_query: Query<
-        (
-            &mut bevy::camera_controller::free_camera::FreeCamera,
-            &mut Projection,
-        ),
-        With<Camera3d>,
+        &mut Projection,
+        With<bevy::camera_controller::free_camera::FreeCamera>,
     >,
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
     time: Res<Time>,
@@ -90,29 +72,21 @@ pub fn update_camera_fov(
         scroll_val = 0.0;
     }
 
-    if let Ok((mut free_camera, mut projection)) = camera_query.single_mut() {
-        if pointer_over_ui {
-            free_camera.scroll_factor = 0.0;
-        } else if ctrl_pressed {
-            free_camera.scroll_factor = 0.0;
-            if scroll_val != 0.0 {
-                if let Projection::Perspective(ref mut perspective) = *projection {
-                    let mut fov_deg = perspective.fov.to_degrees();
-                    fov_deg = (fov_deg - scroll_val * 2.0).clamp(10.0, 120.0);
-                    perspective.fov = fov_deg.to_radians();
-                    indicator.current_fov = fov_deg;
-                    indicator.visible_timer = 2.0;
-                }
-            }
-        } else {
-            free_camera.scroll_factor = 0.1;
-        }
+    if ctrl_pressed
+        && scroll_val != 0.0
+        && let Ok(mut projection) = camera_query.single_mut()
+        && let Projection::Perspective(perspective) = &mut *projection
+    {
+        let fov_deg = (perspective.fov.to_degrees() - scroll_val * 2.0).clamp(10.0, 120.0);
+        perspective.fov = fov_deg.to_radians();
+        indicator.current_fov = fov_deg;
+        indicator.visible_timer = 2.0;
     }
 
     if indicator.visible_timer > 0.0 {
         indicator.visible_timer -= time.delta_secs();
         if !indicator.interacting {
-            if let Ok((_, projection)) = camera_query.single() {
+            if let Ok(projection) = camera_query.single() {
                 if let Projection::Perspective(perspective) = projection {
                     indicator.current_fov = perspective.fov.to_degrees();
                 }

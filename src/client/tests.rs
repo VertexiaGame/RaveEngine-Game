@@ -17,6 +17,32 @@ use lightyear::prelude::*;
     use crate::client::*;
 
     #[test]
+    fn fixed_tick_restores_the_latest_simulated_player_pose() {
+        let mut app = App::new();
+        app.insert_resource(Time::<Fixed>::default())
+            .add_systems(PostUpdate, interpolate_local_player_transform)
+            .add_systems(FixedFirst, restore_local_player_transform);
+        let previous = Transform::IDENTITY;
+        let latest = Transform::from_xyz(0.1, 0.2, 0.0)
+            .with_rotation(Quat::from_rotation_y(0.25));
+        let entity = app.world_mut().spawn((
+            LocalPlayer,
+            latest,
+            LocalInterpState {
+                prev: previous,
+                curr: latest,
+                initialized: true,
+                ..default()
+            },
+        )).id();
+
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(app.world().get::<Transform>(entity), Some(&previous));
+        app.world_mut().run_schedule(FixedFirst);
+        assert_eq!(app.world().get::<Transform>(entity), Some(&latest));
+    }
+
+    #[test]
     fn interpolation_delay_stays_within_buffer_even_with_high_latency() {
         let stats = ReplicationStats {
             inter_arrival_ema: 10.0,
@@ -92,6 +118,7 @@ use lightyear::prelude::*;
             position_y: Some(0.0),
             position_xz: Some(Vec2::ZERO),
             grounded: true,
+            jumped: false,
         }
     }
 

@@ -214,6 +214,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn camera_focus_changes_on_click_and_survives_panel_hover() {
+        use crate::studio::{camera::disable_camera_on_ui_interaction, tools::OnboardingState};
+        use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
+        use bevy::picking::PickingSettings;
+        use bevy::prelude::*;
+        use bevy::window::PrimaryWindow;
+        use bevy_egui::{EguiContext, EguiUserTextures, PrimaryEguiContext};
+
+        let mut app = App::new();
+        app.init_resource::<EditorViewport>()
+            .init_resource::<EguiUserTextures>()
+            .init_resource::<PickingSettings>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(State::new(OnboardingState::Inactive))
+            .add_systems(Update, disable_camera_on_ui_interaction);
+        let world = app.world_mut();
+        world.spawn((
+            Window { focused: true, ..default() },
+            PrimaryWindow,
+        ));
+        let camera = world.spawn(FreeCamera::default()).id();
+        let context_entity = world.spawn((EguiContext::default(), PrimaryEguiContext)).id();
+        let ctx = world.get_mut::<EguiContext>(context_entity).unwrap().get_mut().clone();
+
+        let mut frame = |x, click, movement_keys: &[KeyCode]| {
+            let world = app.world_mut();
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            for &key in movement_keys {
+                keys.press(key);
+            }
+            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+            buttons.reset_all();
+            if click {
+                buttons.press(MouseButton::Left);
+            }
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(x, 100.0))],
+                ..default()
+            });
+            egui::Panel::right("test_explorer").exact_size(150.0).show(&ctx, |_| {});
+            egui::CentralPanel::default().show(&ctx, |ui| {
+                world.resource_mut::<EditorViewport>().draw(ui);
+            });
+            app.update();
+            let _ = ctx.end_pass();
+            let world = app.world();
+            (
+                world.get::<FreeCameraState>(camera).unwrap().enabled,
+                world.resource::<PickingSettings>().is_enabled,
+                world.get::<FreeCamera>(camera).unwrap().scroll_factor,
+            )
+        };
+        let moving = &[KeyCode::KeyD];
+        assert_eq!(frame(100.0, true, &[]), (true, true, 0.0));
+        assert_eq!(frame(100.0, false, &[KeyCode::KeyA, KeyCode::KeyD]).2, 0.0);
+        assert_eq!(frame(100.0, true, moving), (true, true, 0.1));
+        assert_eq!(frame(350.0, false, moving), (true, false, 0.0));
+        assert_eq!(frame(350.0, true, moving), (false, false, 0.0));
+        assert!(!frame(100.0, false, moving).0);
+        assert_eq!(frame(100.0, true, moving), (true, true, 0.1));
+    }
+
+    #[test]
     fn camera_bounds_stay_inside_the_canvas_at_fractional_scale() {
         let canvas = egui::Rect::from_min_max(egui::pos2(12.1, 21.3), egui::pos2(523.4, 380.9));
         let pixels = aligned_pixels(canvas, 1.25).unwrap();

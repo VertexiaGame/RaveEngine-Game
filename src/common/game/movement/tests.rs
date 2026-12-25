@@ -345,19 +345,19 @@ use bevy::prelude::*;
     }
 
     #[test]
-    fn accelerates_towards_walk_speed() {
+    fn grounded_movement_starts_and_reverses_at_full_speed() {
         let mut horizontal = Vec2::ZERO;
-        for _ in 0..120 {
+        for direction in [Vec2::NEG_Y, Vec2::X, Vec2::NEG_X] {
             horizontal = horizontal_acceleration(
                 horizontal,
                 true,
-                Vec2::new(0.0, -1.0),
+                direction,
                 DEFAULT_WALK_SPEED,
                 1.0 / 60.0,
                 SpeedResponse::Linear,
             );
+            assert_eq!(horizontal, direction * DEFAULT_WALK_SPEED);
         }
-        assert!((horizontal.y + DEFAULT_WALK_SPEED).abs() < 0.01);
     }
 
     #[test]
@@ -399,19 +399,16 @@ use bevy::prelude::*;
     }
 
     #[test]
-    fn decelerates_to_stop_without_input() {
-        let mut horizontal = Vec2::new(0.0, -DEFAULT_WALK_SPEED);
-        for _ in 0..120 {
-            horizontal = horizontal_acceleration(
-                horizontal,
-                true,
-                Vec2::ZERO,
-                DEFAULT_WALK_SPEED,
-                1.0 / 60.0,
-                SpeedResponse::Linear,
-            );
-        }
-        assert!(horizontal.length() < 0.01);
+    fn grounded_movement_stops_without_input() {
+        let horizontal = horizontal_acceleration(
+            Vec2::NEG_Y * DEFAULT_WALK_SPEED,
+            true,
+            Vec2::ZERO,
+            DEFAULT_WALK_SPEED,
+            1.0 / 60.0,
+            SpeedResponse::Linear,
+        );
+        assert_eq!(horizontal, Vec2::ZERO);
     }
 
     #[test]
@@ -494,10 +491,12 @@ use bevy::prelude::*;
     }
 
     #[test]
-    fn no_jump_after_leaving_ground() {
+    fn coyote_jump_works_once_after_leaving_ground() {
         let mut state = CharacterMoveState::default();
         assert!(!update_jump(&mut state, true, false, 0.0));
-        assert!(!update_jump(&mut state, false, true, 0.05));
+        assert!(update_jump(&mut state, false, true, 0.075));
+        assert!(!update_jump(&mut state, false, false, 0.08));
+        assert!(!update_jump(&mut state, false, true, 0.09));
     }
 
     #[test]
@@ -509,14 +508,11 @@ use bevy::prelude::*;
     }
 
     #[test]
-    fn held_jump_repeats_only_after_landing_beat() {
-        let mut state = CharacterMoveState {
-            prev_jump_held: true,
-            ..default()
-        };
-        assert!(!update_jump(&mut state, true, true, 0.0));
-        assert!(!update_jump(&mut state, true, true, 0.016));
-        assert!(update_jump(&mut state, true, true, 0.032));
+    fn held_jump_repeats_on_first_landing_contact() {
+        let mut state = CharacterMoveState::default();
+        assert!(update_jump(&mut state, true, true, 0.0));
+        assert!(!update_jump(&mut state, false, true, 0.016));
+        assert!(update_jump(&mut state, true, true, 0.5));
     }
 
     #[test]
@@ -531,4 +527,85 @@ use bevy::prelude::*;
                 "held jump fired mid-air on step {step}"
             );
         }
+    }
+
+    #[test]
+    fn held_jump_lifts_off_on_press_and_repeats_on_floor_contact() {
+        use avian3d::prelude::{Collider, MoveAndSlide, PhysicsPlugins, RigidBody, SpatialQueryFilter};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            1.0 / 60.0,
+        )));
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(20.0, 1.0, 20.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        app.finish();
+        app.cleanup();
+        app.update();
+        app.update();
+        app.world_mut()
+            .run_system_once(|move_and_slide: MoveAndSlide| {
+                let mut state = CharacterMoveState::default();
+                let collider = Collider::cuboid(0.56, 1.4, 0.3276);
+                let filter = SpatialQueryFilter::default();
+                let mut center = Vec3::Y * 0.72;
+                let mut velocity = Vec3::ZERO;
+                let mut jumps = 0;
+                let mut last_ground_y = 0.0;
+                for step in 0..90 {
+                    let output = character_move(
+                        center,
+                        velocity,
+                        0.0,
+                        &mut state,
+                        &CharacterMoveParams {
+                            wish_direction: Vec2::ZERO,
+                            jump_held: step >= 8,
+                            speed: DEFAULT_WALK_SPEED,
+                            jump_power: 14.0,
+                            gravity: DEFAULT_PLAYER_GRAVITY,
+                            speed_response: SpeedResponse::Linear,
+                            dt: 1.0 / 60.0,
+                            elapsed: step as f32 / 60.0,
+                        },
+                        &collider,
+                        &move_and_slide,
+                        &filter,
+                        None,
+                    );
+                    center.y = output.position_y.unwrap();
+                    velocity = output.velocity;
+                    if step == 7 {
+                        assert!(output.grounded);
+                        last_ground_y = center.y;
+                    } else if step == 8 {
+                        assert!(output.jumped);
+                        assert!(center.y > last_ground_y);
+                    } else if step > 8 {
+                        assert!(!output.grounded);
+                    }
+                    if output.jumped {
+                        jumps += 1;
+                        if jumps == 2 {
+                            assert!((center.y - last_ground_y).abs() < 0.001);
+                            break;
+                        }
+                    }
+                }
+                assert_eq!(jumps, 2);
+            })
+            .unwrap();
     }

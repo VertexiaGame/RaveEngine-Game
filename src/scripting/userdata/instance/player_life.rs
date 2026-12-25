@@ -2,12 +2,11 @@ use super::{Instance, RBXScriptSignal};
 use crate::common::net::player_life::PlayerLife;
 use crate::scripting::plugin::player_life::{CharacterLink, CharacterModel, ForceField, Humanoid};
 use crate::scripting::services::players::{GET_PLAYER_FROM_CHARACTER, LOCAL_PLAYER};
+use crate::scripting::vm::client_vm::ClientScriptContext;
 use crate::scripting::vm::server_vm::WorldRef;
 use crate::server::player::life::{HealthAction, HealthChanges};
 use bevy::prelude::*;
 use mlua::prelude::*;
-
-pub(crate) struct ClientHealthView;
 
 pub(crate) fn register_health_enum(lua: &Lua) -> LuaResult<()> {
     let enums = lua.create_table()?;
@@ -172,7 +171,7 @@ fn mutate_health(
     humanoid: Humanoid,
     action: HealthAction,
 ) -> LuaResult<()> {
-    if lua.app_data_ref::<ClientHealthView>().is_some() {
+    if lua.app_data_ref::<ClientScriptContext>().is_some() {
         return Ok(());
     }
     let mut query = world.query::<(&mut PlayerLife, &mut HealthChanges)>();

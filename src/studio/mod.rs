@@ -161,11 +161,7 @@ impl Plugin for StudioPlugin {
             )
             .add_systems(
                 Update,
-                (
-                    ui::updatecameraspeedindicator,
-                    ui::update_camera_fov
-                        .before(bevy::camera_controller::free_camera::run_freecamera_controller),
-                ),
+                (ui::updatecameraspeedindicator, ui::update_camera_fov),
             )
             .add_systems(
                 Update,

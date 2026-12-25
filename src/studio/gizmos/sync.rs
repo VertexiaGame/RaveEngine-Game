@@ -286,6 +286,10 @@ pub fn sync_gizmos(
         } else {
             continue;
         };
+        let center = match drag_state.group_rotation {
+            Some(group) if drag_state.active && gizmo.tool == ToolState::Rotate => group.pivot,
+            _ => center,
+        };
         place_gizmo(
             &mut transform,
             &gizmo,

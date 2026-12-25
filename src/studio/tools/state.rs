@@ -57,10 +57,17 @@ pub struct DragState {
     pub(crate) tool_bounds: Option<crate::studio::gizmos::ToolBounds>,
     pub start_cursor: Option<Vec2>,
     pub start_rotation_angle: Option<f32>,
+    pub(crate) group_rotation: Option<GroupRotation>,
     pub accumulated_displacement: f32,
     pub accumulated_rotation: f32,
     pub applied_rotation: f32,
     pub start_entities: Vec<DragStartData>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct GroupRotation {
+    pub pivot: Vec3,
+    pub axis: Vec3,
 }
 
 #[derive(Resource, Default)]
@@ -75,7 +82,6 @@ pub(crate) const PART_DRAG_THRESHOLD_PX: f32 = 5.0;
 #[derive(Resource, Default)]
 pub struct HoverState {
     pub hovered_gizmo: Option<Entity>,
-    pub is_hovering_ui: bool,
 }
 
 #[derive(Resource, Default)]

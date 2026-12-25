@@ -81,6 +81,10 @@ impl Plugin for ClientPlugin {
                 ),
             )
             .add_systems(
+                FixedFirst,
+                restore_local_player_transform.run_if(is_playtesting),
+            )
+            .add_systems(
                 FixedPostUpdate,
                 (apply_local_player_teleport, predict_local_player_transform, apply_local_player_movement)
                     .chain()
