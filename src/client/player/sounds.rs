@@ -1,6 +1,7 @@
 use bevy::audio::{
     AudioPlayer, AudioSource, PlaybackSettings, SpatialListener, SpatialScale, Volume,
 };
+use bevy::ecs::schedule::common_conditions::not;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
@@ -56,6 +57,10 @@ impl Plugin for PlayerSoundsPlugin {
                     sync_step_loops.after(manage_local_step_loop).after(handle_sound_broadcasts),
                 )
                     .run_if(crate::client::is_playtesting),
+            )
+            .add_systems(
+                Last,
+                clear_step_loops.run_if(not(crate::client::is_playtesting)),
             );
     }
 }
@@ -152,6 +157,22 @@ fn spawn_step_loop(
 fn despawn_step_loop(commands: &mut Commands, entity: Entity) {
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
         entity_commands.despawn();
+    }
+}
+
+fn clear_step_loops(
+    mut commands: Commands,
+    mut clock: ResMut<LocalSoundClock>,
+    mut loops: ResMut<ActiveStepLoops>,
+) {
+    if let Some(entity) = loops.local.take() {
+        despawn_step_loop(&mut commands, entity);
+    }
+    for (_, (entity, _)) in loops.remote.drain() {
+        despawn_step_loop(&mut commands, entity);
+    }
+    if clock.generation.is_some() {
+        *clock = LocalSoundClock::default();
     }
 }
 
@@ -440,6 +461,47 @@ mod tests {
             .expect("remote loop was despawned")
             .translation;
         assert_eq!(remote_position, Vec3::new(4.0, 5.0, 6.0));
+    }
+
+    #[test]
+    fn stopping_playtest_clears_active_step_loops() {
+        let mut app = sound_test_app();
+        let world = app.world_mut();
+        world.spawn((
+            crate::client::LocalPlayer,
+            Player { client_id: 1, ..default() },
+            Transform::IDENTITY,
+            PlayerMovementPlan {
+                velocity: Vec3::X * 4.0,
+                grounded: true,
+                ..default()
+            },
+        ));
+        world.spawn((Player { client_id: 7, ..default() }, Transform::IDENTITY));
+        let local_loop = world.spawn(Transform::IDENTITY).id();
+        let remote_loop = world.spawn(Transform::IDENTITY).id();
+        {
+            let mut loops = world.resource_mut::<ActiveStepLoops>();
+            loops.local = Some(local_loop);
+            loops.remote.insert(7, (remote_loop, 0));
+        }
+        app.update();
+        assert!(app.world().resource::<LocalSoundClock>().was_walking);
+        for entity in [local_loop, remote_loop] {
+            assert!(app.world().get_entity(entity).is_ok());
+        }
+
+        app.world_mut().resource_mut::<crate::client::PlaytestState>().active = false;
+        app.update();
+
+        let world = app.world();
+        for entity in [local_loop, remote_loop] {
+            assert!(world.get_entity(entity).is_err());
+        }
+        let loops = world.resource::<ActiveStepLoops>();
+        assert!(loops.local.is_none());
+        assert!(loops.remote.is_empty());
+        assert!(!world.resource::<LocalSoundClock>().was_walking);
     }
 
     #[test]

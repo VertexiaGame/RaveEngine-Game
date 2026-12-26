@@ -69,21 +69,29 @@ pub(crate) fn image_alpha_mode(img: &Image) -> AlphaMode {
     };
     let (width, height) = (width as usize, height as usize);
     let mut cutout = false;
-    let mut antialiased = false;
+    let mut edge_pixels = 0;
+    let mut edge_outliers = 0;
     for (index, pixel) in data.chunks_exact(4).enumerate() {
         match pixel[3] {
             255 => {}
             0 => cutout = true,
             _ => {
                 let (x, y) = (index % width, index / width);
-                if !borders_cutout(data, width, height, x, y) {
+                let (transparent, opaque) = alpha_neighbors(data, width, height, x, y);
+                if !opaque {
                     return AlphaMode::Blend;
                 }
-                antialiased = true;
+                if transparent {
+                    edge_pixels += 1;
+                } else {
+                    edge_outliers += 1;
+                }
             }
         }
     }
-    if antialiased {
+    if edge_outliers > (edge_pixels + edge_outliers) / 100 {
+        AlphaMode::Blend
+    } else if edge_pixels > 0 {
         AlphaMode::AlphaToCoverage
     } else if cutout {
         AlphaMode::Mask(0.5)
@@ -92,7 +100,7 @@ pub(crate) fn image_alpha_mode(img: &Image) -> AlphaMode {
     }
 }
 
-fn borders_cutout(data: &[u8], width: usize, height: usize, x: usize, y: usize) -> bool {
+fn alpha_neighbors(data: &[u8], width: usize, height: usize, x: usize, y: usize) -> (bool, bool) {
     let mut transparent = false;
     let mut opaque = false;
     for row in y.saturating_sub(1)..=(y + 1).min(height - 1) {
@@ -102,7 +110,7 @@ fn borders_cutout(data: &[u8], width: usize, height: usize, x: usize, y: usize) 
             opaque |= alpha == 255;
         }
     }
-    transparent && opaque
+    (transparent, opaque)
 }
 
 pub(crate) fn to_rgba8(mut img: Image) -> Option<Image> {
@@ -380,21 +388,7 @@ pub(crate) fn blend_layers(base: Color, layers: &[&Image]) -> Option<Image> {
 }
 
 pub fn load_accessory_mesh(bytes: &[u8]) -> Option<Mesh> {
-    let mut mesh = load_obj_preserve_origin(bytes).ok()?;
-    for triangle in mesh.indices.chunks_exact_mut(3) {
-        let corners = [triangle[0], triangle[1], triangle[2]].map(|index| index as usize);
-        let [a, b, c] = corners.map(|index| Vec3::from(mesh.positions[index]));
-        let Some(face_normal) = (b - a).cross(c - a).try_normalize() else {
-            continue;
-        };
-        if corners
-            .into_iter()
-            .all(|index| face_normal.dot(Vec3::from(mesh.normals[index])) < -1e-4)
-        {
-            triangle.swap(1, 2);
-        }
-    }
-    Some(mesh.into_bevy_mesh())
+    Some(load_obj_preserve_origin(bytes).ok()?.into_bevy_mesh())
 }
 
 pub use load_accessory_mesh as load_hat;

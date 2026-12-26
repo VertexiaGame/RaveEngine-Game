@@ -202,7 +202,6 @@ pub fn draw_onboarding(
                                 gravity: Vec3::new(0.0, -186.9 * 0.28, 0.0),
                                 settings: crate::common::core::vrtx::VrtxSettings {
                                     ssao: false,
-                                    contact_shadows: false,
                                     bloom: true,
                                     show_studs: true,
                                 },

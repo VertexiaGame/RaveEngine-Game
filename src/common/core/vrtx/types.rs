@@ -132,7 +132,6 @@ pub struct VrtxSound {
 #[derive(Debug, Clone, PartialEq)]
 pub struct VrtxSettings {
     pub ssao: bool,
-    pub contact_shadows: bool,
     pub bloom: bool,
     pub show_studs: bool,
 }

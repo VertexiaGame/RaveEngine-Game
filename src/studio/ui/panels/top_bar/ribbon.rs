@@ -401,7 +401,6 @@ pub(super) fn play_controls(
                 gravity: Vec3::new(0.0, -186.9 * 0.28, 0.0),
                 settings: crate::common::core::vrtx::VrtxSettings {
                     ssao: graphics_settings.ssao,
-                    contact_shadows: graphics_settings.contact_shadows,
                     bloom: graphics_settings.bloom,
                     show_studs: workspace_studs.enabled,
                 },

@@ -307,7 +307,6 @@ pub(super) fn draw_publishing(
                         gravity: gravity_val,
                         settings: crate::common::core::vrtx::VrtxSettings {
                             ssao: ui_state.graphics_settings.ssao,
-                            contact_shadows: ui_state.graphics_settings.contact_shadows,
                             bloom: ui_state.graphics_settings.bloom,
                             show_studs: ui_res.workspace_studs.enabled,
                         },

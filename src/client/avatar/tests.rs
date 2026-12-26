@@ -365,6 +365,14 @@ use bevy::prelude::*;
     }
 
     #[test]
+    fn alpha_mode_keeps_depth_writes_for_cutouts_with_stray_atlas_alpha() {
+        let mut pixels = [255, 195, 0].map(|alpha| [255, 255, 255, alpha]).repeat(100);
+        pixels[0][3] = 233;
+        let img = make_image(3, 100, pixels.concat()).expect("image");
+        assert_eq!(image_alpha_mode(&img), AlphaMode::AlphaToCoverage);
+    }
+
+    #[test]
     fn alpha_mode_blends_translucent_regions_in_a_cutout_texture() {
         let pixels = [255, 195, 128, 79, 0].map(|alpha| [255, 255, 255, alpha]);
         let img = make_image(5, 1, pixels.concat()).expect("image");

@@ -6,6 +6,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
+use std::sync::OnceLock;
 
 pub(crate) const BLOCK_HALF_EXTENTS: [f32; 3] = [2.0 * 0.28, 0.5 * 0.28, 1.0 * 0.28];
 
@@ -135,7 +136,7 @@ pub fn corner_wedge_hull_points() -> Vec<Vec3> {
     ]
 }
 
-pub const CYLINDER_HULL_SIDES: usize = 12;
+pub const CYLINDER_HULL_SIDES: usize = 96;
 
 pub fn cylinder_hull_points() -> Vec<Vec3> {
     let mut points = Vec::with_capacity(CYLINDER_HULL_SIDES * 2);
@@ -158,14 +159,15 @@ pub fn brick_collider_for_shape(shape: components::BrickShape) -> avian3d::prelu
             Collider::cuboid(4.0 * 0.28, 1.0 * 0.28, 2.0 * 0.28)
         }
         components::BrickShape::Sphere => Collider::sphere(1.0 * 0.28),
-        components::BrickShape::Cylinder => Collider::convex_hull(cylinder_hull_points())
-            .unwrap_or_else(|| {
-                Collider::cuboid(
-                    CYLINDER_HALF_HEIGHT * 2.0,
-                    CYLINDER_RADIUS * 2.0,
-                    CYLINDER_RADIUS * 2.0,
-                )
-            }),
+        components::BrickShape::Cylinder => {
+            static CYLINDER_COLLIDER: OnceLock<Collider> = OnceLock::new();
+            CYLINDER_COLLIDER
+                .get_or_init(|| {
+                    Collider::convex_hull(cylinder_hull_points())
+                        .expect("cylinder hull points form a convex polyhedron")
+                })
+                .clone()
+        }
         components::BrickShape::Wedge => Collider::convex_hull(wedge_hull_points())
             .unwrap_or_else(|| Collider::cuboid(4.0 * 0.28, 1.0 * 0.28, 2.0 * 0.28)),
         components::BrickShape::CornerWedge => {

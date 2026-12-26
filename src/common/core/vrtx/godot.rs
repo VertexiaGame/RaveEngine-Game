@@ -776,7 +776,6 @@ pub(crate) fn parse_godot_vrtx(decompressed: &[u8]) -> std::io::Result<VrtxFileS
 
         let settings = VrtxSettings {
             ssao: false,
-            contact_shadows: false,
             bloom: true,
             show_studs: true,
         };

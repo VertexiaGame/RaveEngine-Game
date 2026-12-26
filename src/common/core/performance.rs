@@ -147,7 +147,6 @@ impl ViewDistance {
 #[derive(Resource)]
 pub struct GraphicsSettings {
     pub ssao: bool,
-    pub contact_shadows: bool,
     pub bloom: bool,
     pub taa: bool,
     pub msaa: MsaaQuality,
@@ -227,18 +226,6 @@ impl GraphicsSettings {
                 max_mip_dimension: 512,
                 scale: Vec2::ONE,
             }
-        }
-    }
-
-    pub fn contact_shadow_settings(&self) -> bevy::pbr::ContactShadows {
-        if self.shadow_quality == ShadowQuality::High {
-            bevy::pbr::ContactShadows {
-                linear_steps: 32,
-                thickness: 0.06,
-                length: 0.5,
-            }
-        } else {
-            bevy::pbr::ContactShadows::default()
         }
     }
 
@@ -350,7 +337,6 @@ impl Default for GraphicsSettings {
         };
         Self {
             ssao: false,
-            contact_shadows: false,
             bloom: false,
             taa: false,
             msaa,
@@ -403,7 +389,6 @@ pub fn apply_graphics_settings(
             Option<&bevy::light::ShadowFilteringMethod>,
             Option<&bevy::post_process::bloom::Bloom>,
             Option<&bevy::pbr::ScreenSpaceAmbientOcclusion>,
-            Option<&bevy::pbr::ContactShadows>,
             Option<&bevy::anti_alias::taa::TemporalAntiAliasing>,
             Option<&bevy::anti_alias::fxaa::Fxaa>,
             Option<&bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening>,
@@ -449,7 +434,6 @@ pub fn apply_graphics_settings(
     let want_bloom = settings.bloom;
     let desired_bloom = settings.bloom_settings();
     let desired_ssao_quality = settings.ssao_quality();
-    let desired_contact = settings.contact_shadow_settings();
     let desired_cascade = settings.cascade_config();
     let (desired_depth_bias, desired_normal_bias) = settings.shadow_quality.shadow_bias();
 
@@ -460,7 +444,6 @@ pub fn apply_graphics_settings(
         filter_opt,
         bloom_opt,
         ssao_opt,
-        contact_opt,
         taa_opt,
         fxaa_opt,
         cas_opt,
@@ -488,7 +471,6 @@ pub fn apply_graphics_settings(
         let full_target = camera.viewport.is_none();
         let want_taa = settings.taa && full_target;
         let want_ssao = settings.ssao && full_target;
-        let want_contact = settings.contact_shadows && full_target;
         let want_fxaa = !want_taa && effective_msaa == Msaa::Off;
         let want_cas = want_taa && settings.sharpening_enabled();
         let effective_filter = if settings.taa && !want_taa {
@@ -537,24 +519,6 @@ pub fn apply_graphics_settings(
             commands
                 .entity(entity)
                 .remove::<bevy::pbr::ScreenSpaceAmbientOcclusion>();
-        }
-
-        if want_contact {
-            let needs_insert = match contact_opt {
-                None => true,
-                Some(current) => {
-                    current.linear_steps != desired_contact.linear_steps
-                        || current.thickness != desired_contact.thickness
-                        || current.length != desired_contact.length
-                }
-            };
-            if needs_insert {
-                commands.entity(entity).insert(desired_contact);
-            }
-        } else if contact_opt.is_some() {
-            commands
-                .entity(entity)
-                .remove::<bevy::pbr::ContactShadows>();
         }
 
         if want_taa {
@@ -631,10 +595,7 @@ pub fn apply_graphics_settings(
             let want_taa = settings.taa && full_target;
             let need_motion = want_taa;
             let need_normal = settings.ssao && full_target;
-            let need_depth = need_normal
-                || (settings.contact_shadows && full_target)
-                || want_taa
-                || occlusion_opt.is_some();
+            let need_depth = need_normal || want_taa || occlusion_opt.is_some();
             if need_depth && depth_opt.is_none() {
                 commands
                     .entity(entity)
@@ -703,9 +664,6 @@ pub fn apply_graphics_settings(
             }
             if (light.shadow_normal_bias - desired_normal_bias).abs() > f32::EPSILON {
                 light.shadow_normal_bias = desired_normal_bias;
-            }
-            if light.contact_shadows_enabled != settings.contact_shadows {
-                light.contact_shadows_enabled = settings.contact_shadows;
             }
         }
     }
@@ -872,7 +830,6 @@ mod tests {
     fn settings_with(shadow: ShadowQuality, taa: bool, msaa: MsaaQuality) -> GraphicsSettings {
         GraphicsSettings {
             ssao: false,
-            contact_shadows: false,
             bloom: false,
             taa,
             msaa,
@@ -926,7 +883,6 @@ mod tests {
             medium.ssao_quality(),
             bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::High
         );
-        assert!(high.contact_shadow_settings().linear_steps >= 32);
     }
 
     #[test]
@@ -987,7 +943,6 @@ mod tests {
             settings.taa = true;
             settings.bloom = true;
             settings.ssao = true;
-            settings.contact_shadows = true;
         }
         app.update();
         assert!(app.world().get::<bevy::post_process::bloom::Bloom>(cam).is_some());
@@ -999,7 +954,6 @@ mod tests {
             .world()
             .get::<bevy::pbr::ScreenSpaceAmbientOcclusion>(cam)
             .is_some());
-        assert!(app.world().get::<bevy::pbr::ContactShadows>(cam).is_some());
         assert!(app
             .world()
             .get::<bevy::anti_alias::taa::TemporalAntiAliasing>(cam)
@@ -1059,7 +1013,6 @@ mod tests {
         let mut app = App::new();
         let mut settings = settings_with(ShadowQuality::High, true, MsaaQuality::Off);
         settings.ssao = true;
-        settings.contact_shadows = true;
         settings.bloom = true;
         app.insert_resource(settings)
             .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
@@ -1068,7 +1021,6 @@ mod tests {
         app.update();
         assert!(app.world().get::<TemporalAntiAliasing>(camera).is_some());
         assert!(app.world().get::<bevy::pbr::ScreenSpaceAmbientOcclusion>(camera).is_some());
-        assert!(app.world().get::<bevy::pbr::ContactShadows>(camera).is_some());
 
         app.world_mut().get_mut::<Camera>(camera).unwrap().viewport = Some(bevy::camera::Viewport {
             physical_position: UVec2::new(160, 100),
@@ -1081,7 +1033,6 @@ mod tests {
         assert!(world.get::<TemporalAntiAliasing>(camera).is_none());
         assert!(world.get::<ContrastAdaptiveSharpening>(camera).is_none());
         assert!(world.get::<bevy::pbr::ScreenSpaceAmbientOcclusion>(camera).is_none());
-        assert!(world.get::<bevy::pbr::ContactShadows>(camera).is_none());
         assert!(world.get::<bevy::post_process::bloom::Bloom>(camera).is_some());
         assert_eq!(world.get::<bevy::light::ShadowFilteringMethod>(camera),
             Some(&bevy::light::ShadowFilteringMethod::Gaussian));

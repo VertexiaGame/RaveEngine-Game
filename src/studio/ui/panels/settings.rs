@@ -24,7 +24,6 @@ struct GraphicsPreset {
     view_distance: ViewDistance,
     cloud_quality: CloudQuality,
     ssao: bool,
-    contact_shadows: bool,
     bloom: bool,
     taa: bool,
 }
@@ -39,7 +38,6 @@ const QUALITY_PRESETS: [GraphicsPreset; 3] = [
         view_distance: ViewDistance::Low,
         cloud_quality: CloudQuality::Off,
         ssao: false,
-        contact_shadows: false,
         bloom: false,
         taa: false,
     },
@@ -52,7 +50,6 @@ const QUALITY_PRESETS: [GraphicsPreset; 3] = [
         view_distance: ViewDistance::Medium,
         cloud_quality: CloudQuality::Medium,
         ssao: false,
-        contact_shadows: false,
         bloom: true,
         taa: false,
     },
@@ -65,7 +62,6 @@ const QUALITY_PRESETS: [GraphicsPreset; 3] = [
         view_distance: ViewDistance::High,
         cloud_quality: CloudQuality::High,
         ssao: true,
-        contact_shadows: true,
         bloom: true,
         taa: true,
     },
@@ -79,7 +75,6 @@ impl GraphicsPreset {
             && self.view_distance == g.view_distance
             && self.cloud_quality == g.cloud_quality
             && self.ssao == g.ssao
-            && self.contact_shadows == g.contact_shadows
             && self.bloom == g.bloom
             && self.taa == g.taa
     }
@@ -91,7 +86,6 @@ impl GraphicsPreset {
         g.view_distance = self.view_distance;
         g.cloud_quality = self.cloud_quality;
         g.ssao = self.ssao;
-        g.contact_shadows = self.contact_shadows;
         g.bloom = self.bloom;
         g.taa = self.taa;
     }
@@ -335,14 +329,12 @@ fn draw_graphics_tab(ui: &mut egui::Ui, graphics_settings: &mut GraphicsSettings
         "Screen Space Ambient Occlusion (SSAO)",
     )
     .on_hover_text("Depth shading where surfaces meet in play mode. High tier uses Ultra quality.");
-    ui.checkbox(&mut graphics_settings.contact_shadows, "Contact Shadows")
-        .on_hover_text("Tight shadows where objects touch surfaces in play mode. High tier uses 32-step rays.");
     ui.checkbox(&mut graphics_settings.bloom, "Bloom")
         .on_hover_text("Soft glow around bright areas. High tier uses a stronger tuned preset.");
 
     ui.add_space(8.0);
     ui.label(muted(
-        "Tip: Disabling SSAO, Contact Shadows and lowering quality is highly recommended on integrated graphics to minimize GPU usage.",
+        "Turning off SSAO and lowering graphics quality can reduce GPU usage on integrated graphics.",
     ));
 }
 
@@ -355,7 +347,7 @@ fn draw_vrtx_tab(ui: &mut egui::Ui, vrtx_save_settings: &mut VrtxSaveSettings) {
     .on_hover_text("Store the editor camera transform.");
     ui.checkbox(
         &mut vrtx_save_settings.include_graphics_settings,
-        "Include Graphics Settings (SSAO, Contact Shadows, Bloom)",
+        "Include Graphics Settings (SSAO, Bloom)",
     );
 
     ui.add_space(8.0);

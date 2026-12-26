@@ -55,7 +55,7 @@ fn write_transform(w: &mut impl Write, transform: &Transform) -> std::io::Result
 fn write_settings(w: &mut impl Write, settings: &VrtxSettings, version: u32) -> std::io::Result<()> {
     w.write_all(&[
         if settings.ssao { 1 } else { 0 },
-        if settings.contact_shadows { 1 } else { 0 },
+        0,
         if settings.bloom { 1 } else { 0 },
     ])?;
     if version >= 16 {

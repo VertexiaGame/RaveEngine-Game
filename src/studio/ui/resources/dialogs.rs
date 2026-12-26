@@ -202,7 +202,6 @@ pub fn handle_file_dialog_results(
                         }
                     }
                     graphics_settings.ssao = state.settings.ssao;
-                    graphics_settings.contact_shadows = state.settings.contact_shadows;
                     graphics_settings.bloom = state.settings.bloom;
                     if let Some(ref mut workspace_studs) = service_resources.workspace_studs {
                         workspace_studs.enabled = state.settings.show_studs;
@@ -725,7 +724,6 @@ pub fn handle_file_dialog_results(
                 };
                 let saved_settings = crate::common::core::vrtx::VrtxSettings {
                     ssao: if vrtx_save_settings.include_graphics_settings { graphics_settings.ssao } else { false },
-                    contact_shadows: if vrtx_save_settings.include_graphics_settings { graphics_settings.contact_shadows } else { false },
                     bloom: if vrtx_save_settings.include_graphics_settings { graphics_settings.bloom } else { true },
                     show_studs: if let Some(workspace_studs) = service_resources.workspace_studs.as_ref() { workspace_studs.enabled } else { true },
                 };

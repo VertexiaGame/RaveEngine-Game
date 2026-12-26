@@ -357,7 +357,6 @@ mod tests {
                 gravity: Vec3::ZERO,
                 settings: VrtxSettings {
                     ssao: false,
-                    contact_shadows: false,
                     bloom: false,
                     show_studs: false,
                 },
@@ -419,7 +418,6 @@ mod tests {
             gravity: Vec3::ZERO,
             settings: VrtxSettings {
                 ssao: false,
-                contact_shadows: false,
                 bloom: false,
                 show_studs: false,
             },

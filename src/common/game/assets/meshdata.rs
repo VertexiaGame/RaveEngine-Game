@@ -1,9 +1,10 @@
-use std::collections::HashMap;
-use std::io::Cursor;
-
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::mesh::Indices;
+use std::collections::HashMap;
+
+mod obj;
+pub use obj::load_obj_preserve_origin;
 
 const GLB_MAGIC: u32 = 0x4654_6C67;
 const CHUNK_JSON: u32 = 0x4E4F_534A;
@@ -437,45 +438,6 @@ pub fn load_glb(bytes: &[u8]) -> Result<LoadedMeshAsset, String> {
     })
 }
 
-pub fn load_obj_preserve_origin(bytes: &[u8]) -> Result<LoadedMeshData, String> {
-    let load_options = tobj::LoadOptions {
-        single_index: true,
-        triangulate: true,
-        ..Default::default()
-    };
-    let (models, _mtl) = tobj::load_obj_buf(&mut Cursor::new(bytes), &load_options, |_| {
-        Ok((vec![tobj::Material::default()], Default::default()))
-    })
-    .map_err(|e| format!("failed to parse obj: {e}"))?;
-
-    let mut out = LoadedMeshData::default();
-    for model in models {
-        let m = &model.mesh;
-        let positions: Vec<_> = m
-            .positions
-            .chunks_exact(3)
-            .map(|p| [p[0], p[1], p[2]])
-            .collect();
-        let normals: Vec<_> = m
-            .normals
-            .chunks_exact(3)
-            .map(|n| [n[0], n[1], n[2]])
-            .collect();
-        let uvs: Vec<_> = m
-            .texcoords
-            .chunks_exact(2)
-            .map(|uv| [uv[0], uv[1]])
-            .collect();
-        append_triangles(&mut out, &positions, &normals, &uvs, &m.indices);
-    }
-
-    if out.positions.is_empty() {
-        return Err("no geometry found in obj".to_string());
-    }
-
-    Ok(out)
-}
-
 pub fn load_obj(bytes: &[u8]) -> Result<LoadedMeshData, String> {
     let mut out = load_obj_preserve_origin(bytes)?;
     center_mesh_data(&mut out);
@@ -627,6 +589,7 @@ impl LoadedMeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     fn build_glb(json: &str, bin: &[u8]) -> Vec<u8> {
         let json = json.as_bytes();

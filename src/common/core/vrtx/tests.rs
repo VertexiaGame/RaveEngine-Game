@@ -93,7 +93,6 @@ fn sample_state() -> VrtxFileState {
         gravity: Vec3::new(0.0, -52.332, 0.0),
         settings: VrtxSettings {
             ssao: true,
-            contact_shadows: false,
             bloom: true,
             show_studs: false,
         },
@@ -397,15 +396,18 @@ fn scripts_round_trip_preserves_all_properties() {
 #[test]
 fn settings_gravity_and_camera_round_trip() {
     let state = sample_state();
-    let loaded = round_trip(&state);
+    let mut bytes = state.to_bytes().expect("serialize map");
+    bytes[21] = 1;
+    let loaded = load_bytes(bytes).expect("load map with legacy contact shadows enabled");
 
     assert_eq!(loaded.version, FORMAT_VERSION);
     assert_eq!(loaded.settings.ssao, true);
-    assert_eq!(loaded.settings.contact_shadows, false);
     assert_eq!(loaded.settings.bloom, true);
     assert_eq!(loaded.settings.show_studs, false);
     assert_vec3_eq(loaded.gravity, state.gravity);
     assert_transform_eq(&loaded.camera_transform, &state.camera_transform);
+    let saved = loaded.to_bytes().expect("reserialize map");
+    assert_eq!(saved[20..24], [1, 0, 1, 0]);
 }
 
 #[test]
@@ -562,7 +564,6 @@ fn empty_state_round_trip() {
         gravity: Vec3::ZERO,
         settings: VrtxSettings {
             ssao: false,
-            contact_shadows: false,
             bloom: false,
             show_studs: true,
         },
@@ -673,7 +674,6 @@ fn version_zero_file_loads_with_expected_defaults() {
     assert_eq!(state.version, 0);
     assert_vec3_eq(state.gravity, Vec3::new(0.0, -52.332, 0.0));
     assert_eq!(state.settings.ssao, false);
-    assert_eq!(state.settings.contact_shadows, false);
     assert_eq!(state.settings.bloom, true);
     assert_eq!(state.settings.show_studs, true);
     assert!(state.bricks.is_empty());

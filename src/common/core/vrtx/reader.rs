@@ -422,11 +422,11 @@ fn read_v1_header(r: &mut impl Read, version: u32) -> std::io::Result<(Vec3, Vrt
     let gravity = read_vec3(r)?;
     let mut settings_bytes = [0u8; 3];
     r.read_exact(&mut settings_bytes)?;
+    let [ssao, _, bloom] = settings_bytes;
     let show_studs = if version >= 16 { read_u8(r)? != 0 } else { true };
     let settings = VrtxSettings {
-        ssao: settings_bytes[0] != 0,
-        contact_shadows: settings_bytes[1] != 0,
-        bloom: settings_bytes[2] != 0,
+        ssao: ssao != 0,
+        bloom: bloom != 0,
         show_studs,
     };
 
@@ -466,7 +466,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
             let gravity = read_vec3(&mut reader)?;
             let settings = VrtxSettings {
                 ssao: false,
-                contact_shadows: false,
                 bloom: true,
                 show_studs: true,
             };

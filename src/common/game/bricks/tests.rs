@@ -514,6 +514,21 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
     }
 
     #[test]
+    fn cylinder_collider_keeps_a_consistent_radius_as_it_rolls() {
+        use avian3d::prelude::SimpleCollider;
+
+        let mut collider = brick_collider_for_shape(components::BrickShape::Cylinder);
+        collider.set_scale(Vec3::new(0.5, 2.0, 2.0), 32);
+        let radius = CYLINDER_RADIUS * 2.0;
+
+        for degrees in 0..360 {
+            let rotation = Quat::from_rotation_x((degrees as f32).to_radians());
+            let height = collider.aabb(Vec3::ZERO, rotation).max.y;
+            assert!((height - radius).abs() <= radius * 0.001);
+        }
+    }
+
+    #[test]
     fn cylinder_collider_matches_mesh_under_non_uniform_scale() {
         use avian3d::prelude::SimpleCollider;
         let rotations = [
