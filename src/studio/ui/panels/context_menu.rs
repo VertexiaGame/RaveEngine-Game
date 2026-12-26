@@ -111,7 +111,7 @@ impl AddParent {
             Self::StarterPack => matches!(item, AddItem::Tool),
             Self::Tool => matches!(
                 item,
-                AddItem::Part(_, false) | AddItem::Mesh | AddItem::Script(ScriptKind::Server)
+                AddItem::Part(_, false) | AddItem::Mesh | AddItem::Script(_)
             ),
             Self::ToolPart => matches!(item, AddItem::Detector(_)) || Self::Tool.accepts(item),
             Self::Workspace => !matches!(item, AddItem::Decal | AddItem::Texture | AddItem::Detector(_)),
@@ -526,8 +526,17 @@ pub(super) fn spawn_added_item(
         AddItem::Part(new_shape, is_spawn) => {
             part_above(global, shape, new_shape, is_spawn, count, studs_enabled)
         }
-        AddItem::Script(ScriptKind::Server) if parent == AddParent::Tool => {
-            BrickData::tool_script(&Name::new("Script"), &ServerScript { code: "".into(), enabled: true, ..default() }, entity)
+        AddItem::Script(kind) if parent == AddParent::Tool => {
+            BrickData {
+                server_script: Some(crate::common::core::vrtx::VrtxScript {
+                    name: kind.label().into(),
+                    script_type: match kind { ScriptKind::Server => 0, ScriptKind::Local => 1, ScriptKind::Module => 2 },
+                    code: String::new(),
+                    parent_name: None,
+                    enabled: true,
+                }),
+                ..BrickData::object(kind.label(), entity)
+            }
         }
         AddItem::Script(kind) => {
             let script = kind.spawn(commands, entity);

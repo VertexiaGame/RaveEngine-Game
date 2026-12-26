@@ -378,6 +378,7 @@ pub(crate) fn sync_tool_inventories(world: &mut World) {
             let model = held.and_then(|tool| capture_held_tool(world, tool));
             world.entity_mut(player).insert(EquippedTool {
                 id: equipped_id,
+                generation: inventory.generation,
                 model,
             });
         } else if held_id.is_none() {

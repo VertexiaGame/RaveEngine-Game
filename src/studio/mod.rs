@@ -201,6 +201,8 @@ impl Plugin for StudioPlugin {
                     .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
                     .run_if(in_state(tools::OnboardingState::Inactive)),
             )
+            .add_observer(ui::resources::start_playtest_client_scripts)
+            .add_observer(ui::resources::stop_playtest_client_scripts)
             .add_systems(EguiPrimaryContextPass, ui::studio_ui);
     }
 }

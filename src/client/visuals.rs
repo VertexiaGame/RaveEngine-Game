@@ -249,9 +249,6 @@ pub(crate) fn sync_local_player(
                 player_filter,
             ));
 
-            if app_mode() == "client" {
-                cam_cmd.insert(bevy_egui::PrimaryEguiContext);
-            }
             if crate::common::core::performance::indirect_drawing_disabled_by_env() {
                 cam_cmd.insert(bevy::render::view::NoIndirectDrawing);
             }
@@ -290,6 +287,7 @@ fn local_body_waits_for_the_authoritative_pose_and_replaces_a_stale_position() {
 
     let player = app.world().entity(entity);
     assert!(player.contains::<LocalPlayer>());
+    assert_eq!(player.get::<RigidBody>(), Some(&RigidBody::Kinematic));
     assert_eq!(player.get::<Position>().unwrap().0, above_pad);
     assert_eq!(player.get::<Transform>().unwrap().translation, above_pad);
     let interpolation = player.get::<LocalInterpState>().unwrap();

@@ -9,6 +9,9 @@ pub(crate) fn try_get_event(
     world: &mut World,
     key: &str,
 ) -> Option<LuaResult<LuaValue>> {
+    if world.get::<crate::scripting::ecs::RemoteEvent>(this.entity).is_some() {
+        return crate::scripting::remote_event::member(lua, this.entity, key);
+    }
     match key {
         "Equipped" | "Unequipped" | "Activated" if world.get::<crate::common::game::tools::Tool>(this.entity).is_some() => {
             let name = match key { "Equipped" => "Equipped", "Unequipped" => "Unequipped", _ => "Activated" };

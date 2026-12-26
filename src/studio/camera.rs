@@ -40,7 +40,7 @@ pub fn setup_studio(
     ));
 
     if graphics_settings.bloom {
-        camera.insert((bevy::camera::Hdr, graphics_settings.bloom_settings()));
+        camera.insert(graphics_settings.bloom_settings());
     }
     if editor_msaa == Msaa::Off {
         camera.insert(bevy::anti_alias::fxaa::Fxaa::default());
@@ -242,13 +242,22 @@ pub(crate) fn sync_editor_viewport(
     viewport: Res<crate::studio::ui::EditorViewport>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     playtest: Option<Res<crate::client::PlaytestState>>,
-    mut cameras: Query<(&mut Camera, Has<GizmoCamera>), Or<(With<FreeCamera>, With<GizmoCamera>)>>,
+    mut cameras: Query<
+        (&mut Camera, Has<GizmoCamera>),
+        (Or<(With<FreeCamera>, With<GizmoCamera>)>, Without<Camera2d>, Without<crate::client::player::PlayerCamera>),
+    >,
+    player_camera: Query<&Camera, With<crate::client::player::PlayerCamera>>,
+    mut overlay: Query<
+        &mut Camera,
+        (With<Camera2d>, With<bevy_egui::PrimaryEguiContext>, Without<crate::client::player::PlayerCamera>),
+    >,
 ) {
     let window_size = windows.single().map_or(UVec2::ZERO, Window::physical_size);
     let playtesting = playtest.is_some_and(|state| state.active);
     let bounds = (!playtesting).then(|| viewport.physical_bounds(window_size)).flatten();
+    let player_camera_active = playtesting && player_camera.iter().any(|camera| camera.is_active);
     for (mut camera, gizmo) in &mut cameras {
-        let active = bounds.is_some() || (gizmo && playtesting && window_size.min_element() > 0);
+        let active = bounds.is_some() || (gizmo && player_camera_active && window_size.min_element() > 0);
         if camera.is_active != active {
             camera.is_active = active;
         }
@@ -256,6 +265,14 @@ pub(crate) fn sync_editor_viewport(
         let next = bounds.as_ref().map(|view| (view.physical_position, view.physical_size));
         if previous != next {
             camera.viewport = bounds.clone();
+        }
+    }
+    if let Ok(mut camera) = overlay.single_mut() {
+        let world_clears = bounds.is_some() || player_camera_active;
+        if world_clears && !matches!(camera.clear_color, ClearColorConfig::None) {
+            camera.clear_color = ClearColorConfig::None;
+        } else if !world_clears && !matches!(camera.clear_color, ClearColorConfig::Default) {
+            camera.clear_color = ClearColorConfig::Default;
         }
     }
 }
@@ -287,4 +304,36 @@ pub fn disable_cameras_on_minimization(
         }
         previous_active_states.clear();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn playtest_overlay_clears_during_the_player_camera_handoff() {
+    use crate::client::{PlaytestState, player::PlayerCamera};
+    use crate::studio::ui::EditorViewport;
+
+    let mut app = App::new();
+    app.init_resource::<EditorViewport>()
+        .insert_resource(PlaytestState { active: true })
+        .add_systems(PostUpdate, sync_editor_viewport);
+    app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+    let gizmo = app.world_mut().spawn((Camera3d::default(), GizmoCamera)).id();
+    let overlay = app.world_mut().spawn((Camera2d, bevy_egui::PrimaryEguiContext)).id();
+
+    app.update();
+    let overlay_clears = |app: &App| {
+        matches!(app.world().get::<Camera>(overlay).unwrap().clear_color, ClearColorConfig::Default)
+    };
+    let gizmo_active = |app: &App| app.world().get::<Camera>(gizmo).unwrap().is_active;
+    assert!(overlay_clears(&app));
+    assert!(!gizmo_active(&app));
+
+    let player = app.world_mut().spawn((Camera3d::default(), PlayerCamera)).id();
+    app.update();
+    assert!(!overlay_clears(&app));
+    assert!(gizmo_active(&app));
+
+    app.world_mut().despawn(player);
+    app.update();
+    assert!(overlay_clears(&app));
 }

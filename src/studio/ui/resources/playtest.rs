@@ -152,6 +152,20 @@ impl PlaytestBackup {
 }
 #[derive(Component)]
 pub struct InEditorPlaytestClient;
+
+pub(crate) fn start_playtest_client_scripts(
+    _: On<Add, InEditorPlaytestClient>,
+    mut commands: Commands,
+) {
+    commands.insert_resource(crate::scripting::vm::client_vm::ClientScriptVM::new());
+}
+
+pub(crate) fn stop_playtest_client_scripts(
+    _: On<Remove, InEditorPlaytestClient>,
+    mut commands: Commands,
+) {
+    commands.remove_resource::<crate::scripting::vm::client_vm::ClientScriptVM>();
+}
 #[derive(Resource, Default)]
 pub struct ActiveScriptEditor {
     pub entity: Option<Entity>,

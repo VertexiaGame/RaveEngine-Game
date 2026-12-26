@@ -30,7 +30,7 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
             let replicate = matches!(
                 class_name.as_str(),
                 "Part" | "Image" | "Mesh" | "Texture" | "Sound" | "Tool"
-                    | "ClickDetector" | "DragDetector" | "Model" | "Folder"
+                    | "ClickDetector" | "DragDetector" | "Model" | "Folder" | "RemoteEvent"
             );
             if !replicate
                 && !matches!(
@@ -73,6 +73,7 @@ pub fn register_instance(lua: &Lua) -> mlua::Result<()> {
                     Name::new(class_name), crate::common::game::tools::Tool::default(),
                     lightyear::prelude::DisableReplicateHierarchy,
                 )).id(),
+                "RemoteEvent" => world.spawn((Name::new(class_name), crate::scripting::ecs::RemoteEvent)).id(),
                 "Folder" => world
                     .spawn((Name::new(class_name), Folder))
                     .id(),

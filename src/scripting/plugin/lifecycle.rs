@@ -155,6 +155,9 @@ pub fn discover_and_run_server_scripts(world: &mut World) {
 }
 
 pub fn discover_and_run_local_scripts(world: &mut World) {
+    if !world.contains_resource::<ClientScriptVM>() {
+        return;
+    }
     let mut scripts_to_run = Vec::new();
     let mut query = world.query_filtered::<(Entity, &mut LocalScript), (Changed<LocalScript>, Without<DetachedInstance>)>();
     for (entity, mut script) in query.iter_mut(world) {

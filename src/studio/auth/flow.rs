@@ -74,7 +74,7 @@ fn try_register_uri_scheme() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_str = exe.display().to_string();
     let ps_script = format!(
-        "$p='HKCU:\\Software\\Classes\\vertexia-studio'; if(!(Test-Path $p)){{New-Item -Path $p -Force | Out-Null}}; Set-ItemProperty -Path $p -Name '(Default)' -Value 'URL:VERTEXIA Studio'; Set-ItemProperty -Path $p -Name 'URL Protocol' -Value ''; $c=\"$p\\shell\\open\\command\"; if(!(Test-Path $c)){{New-Item -Path $c -Force | Out-Null}}; Set-ItemProperty -Path $c -Name '(Default)' -Value '\"{exe_str}\" \"%1\"'; $p2='HKCU:\\Software\\Classes\\vertexia'; if(!(Test-Path $p2)){{New-Item -Path $p2 -Force | Out-Null}}; Set-ItemProperty -Path $p2 -Name '(Default)' -Value 'URL:VERTEXIA'; Set-ItemProperty -Path $p2 -Name 'URL Protocol' -Value ''; $c2=\"$p2\\shell\\open\\command\"; if(!(Test-Path $c2)){{New-Item -Path $c2 -Force | Out-Null}}; Set-ItemProperty -Path $c2 -Name '(Default)' -Value '\"{exe_str}\" \"%1\"'",
+        "$p='HKCU:\\Software\\Classes\\vertexia'; if(!(Test-Path $p)){{New-Item -Path $p -Force | Out-Null}}; Set-ItemProperty -Path $p -Name '(Default)' -Value 'URL:VERTEXIA'; Set-ItemProperty -Path $p -Name 'URL Protocol' -Value ''; $c=\"$p\\shell\\open\\command\"; if(!(Test-Path $c)){{New-Item -Path $c -Force | Out-Null}}; Set-ItemProperty -Path $c -Name '(Default)' -Value '\"{exe_str}\" \"%1\"'",
     );
     let _ = Command::new("powershell")
         .args(["-NoProfile", "-Command", &ps_script])

@@ -752,13 +752,13 @@ pub(crate) fn try_set_property(
                     _ => None,
                 };
                 if let Some(val) = opt_val {
-                    if world
-                        .get::<crate::common::net::components::Player>(this.entity)
-                        .is_some()
+                    if let Some(mut player) =
+                        world.get_mut::<crate::common::net::components::Player>(this.entity)
                     {
-                        if let Some(mut player) = world.get_mut::<crate::common::net::components::Player>(this.entity) {
-                            player.gravity = val as f32 * 0.28;
-                        }
+                        player.gravity = val as f32 * 0.28;
+                        world
+                            .entity_mut(this.entity)
+                            .insert(crate::common::net::components::PlayerGravityOverride);
                     } else if let Some(mut g) =
                         world.get_resource_mut::<avian3d::prelude::Gravity>()
                     {

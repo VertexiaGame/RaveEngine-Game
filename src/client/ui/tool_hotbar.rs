@@ -45,8 +45,10 @@ pub(crate) fn draw_tool_hud(
     menu: Res<MainMenuState>,
     mouse: Res<ButtonInput<MouseButton>>,
     players: Query<(&PlayerLife, Option<&ToolLoadout>), With<LocalPlayer>>,
-    mut senders: Query<(&mut MessageSender<ToggleToolRequest>, &mut MessageSender<ActivateToolRequest>), With<Connected>>,
+    mut senders: Query<&mut MessageSender<ToggleToolRequest>, With<Connected>>,
+    mut activation: ResMut<crate::client::tool_scripts::PendingToolActivation>,
 ) {
+    activation.0 = None;
     let Some((life, loadout)) = players.iter().next() else {
         return;
     };
@@ -172,16 +174,21 @@ pub(crate) fn draw_tool_hud(
             });
     }
 
-    if let Some((mut toggles, mut activations)) = senders.iter_mut().next() {
-        if let Some(slot) = clicked.or(backpack_slot).or(shortcut) {
+    if let Some(slot) = clicked.or(backpack_slot).or(shortcut) {
+        if let Some(mut toggles) = senders.iter_mut().next() {
             toggles.send::<GameChannel>(ToggleToolRequest { generation: life.generation(), slot: slot as u32 });
-        } else if can_toggle && !textures.backpack_open && !ctx.egui_wants_pointer_input()
-            && mouse.just_pressed(MouseButton::Left)
-            && let Some(tool) = loadout.and_then(ToolLoadout::equipped_id).filter(|id| *id < 0)
-        {
-            activations.send::<GameChannel>(ActivateToolRequest { generation: life.generation(), tool });
         }
+    } else if can_toggle && !textures.backpack_open
+        && world_pointer_available(ctx)
+        && mouse.just_pressed(MouseButton::Left)
+        && let Some(tool) = loadout.and_then(ToolLoadout::equipped_id).filter(|id| *id < 0)
+    {
+        activation.0 = Some(ActivateToolRequest { generation: life.generation(), tool });
     }
+}
+
+fn world_pointer_available(ctx: &egui::Context) -> bool {
+    !ctx.egui_wants_pointer_input() && !ctx.is_pointer_over_egui()
 }
 
 fn paint_slot(
@@ -216,6 +223,41 @@ fn paint_slot(
         egui::FontId::proportional(14.0 * scale),
         egui::Color32::WHITE,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_aim_ignores_pointer_presses_over_ui() {
+        let ctx = egui::Context::default();
+        for (position, expected) in [(egui::pos2(30.0, 30.0), false), (egui::pos2(280.0, 180.0), true)] {
+            let draw = |ui: &mut egui::Ui| {
+                egui::Area::new(egui::Id::new("test_hotbar"))
+                    .fixed_pos(egui::pos2(20.0, 20.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.allocate_exact_size(egui::vec2(80.0, 40.0), egui::Sense::click());
+                    });
+            };
+            let _ = ctx.run_ui(egui::RawInput::default(), draw);
+            let _ = ctx.run_ui(egui::RawInput {
+                events: vec![egui::Event::PointerMoved(position), egui::Event::PointerButton {
+                    pos: position, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE,
+                }],
+                ..default()
+            }, |ui| {
+                draw(ui);
+                assert_eq!(world_pointer_available(ui.ctx()), expected);
+            });
+            let _ = ctx.run_ui(egui::RawInput {
+                events: vec![egui::Event::PointerButton {
+                    pos: position, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE,
+                }],
+                ..default()
+            }, draw);
+        }
+    }
 }
 
 fn paint_shield(

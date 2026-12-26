@@ -56,6 +56,52 @@ pub(super) struct DetectorInputParams<'w, 's> {
     contexts: bevy_egui::EguiContexts<'w, 's>,
 }
 
+fn project_pointer(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    position: Vec2,
+) -> Option<Ray3d> {
+    camera.logical_viewport_rect()?.contains(position)
+        .then(|| camera.viewport_to_world(transform, position).ok())
+        .flatten()
+}
+
+fn cursor_position(camera: &Camera, settings: &CameraSettings, cursor: Option<Vec2>) -> Option<Vec2> {
+    if settings.shift_lock || settings.current_distance <= 0.6 {
+        Some(camera.logical_viewport_rect()?.center())
+    } else {
+        cursor
+    }
+}
+
+pub(super) fn sample_mouse_ray(
+    playtest: Option<Res<PlaytestState>>,
+    players: Query<Entity, With<LocalPlayer>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform, &CameraSettings), With<PlayerCamera>>,
+    mut sample: ResMut<crate::scripting::userdata::mouse::CursorRay>,
+) {
+    use crate::scripting::userdata::{ray::Ray, raycast::STUD};
+    sample.0 = (|| {
+        if !is_playtesting(playtest) {
+            return None;
+        }
+        let player = players.single().ok()?;
+        let (camera, transform, settings) = cameras.single().ok()?;
+        let window = windows.single().ok()?;
+        if !window.focused {
+            return None;
+        }
+        let cursor = window.cursor_position();
+        let position = cursor_position(camera, settings, cursor)?;
+        let ray = project_pointer(camera, transform, position)?;
+        Some((player, Ray {
+            origin: transform.translation() / STUD,
+            direction: *ray.direction,
+        }))
+    })();
+}
+
 struct Sample {
     player: Entity,
     generation: u32,
@@ -162,19 +208,18 @@ impl DetectorPointer {
                     actions.push(action);
                 }
             }
-            if self.gamepad_active || settings.shift_lock || settings.current_distance <= 0.6 {
+            if self.gamepad_active {
                 Some(rect.center())
             } else {
-                cursor
+                cursor_position(camera, settings, cursor)
             }
         };
         let modifier = input.keys.pressed(KeyCode::ControlLeft)
             || (self.gamepad_active
                 && pad.is_some_and(|pad| pad.pressed(GamepadButton::RightTrigger)));
         let ray = position
-            .filter(|&position| rect.contains(position))
             .and_then(|position| {
-                let ray = camera.viewport_to_world(transform, position).ok()?;
+                let ray = project_pointer(camera, transform, position)?;
                 Some(PointerRay {
                     origin: transform.translation(),
                     direction: ray.direction,

@@ -136,6 +136,17 @@ impl Plugin for ClientPlugin {
             .add_systems(Update, cleanup_orphaned_visuals)
             .add_systems(Update, (reset_playtest_transient_state, crate::client::avatar::reset_on_exit))
             .add_systems(Update, crate::client::ui::toggle_main_menu.run_if(is_playtesting))
+            .init_resource::<crate::scripting::userdata::mouse::CursorRay>()
+            .init_resource::<super::tool_scripts::PendingToolActivation>()
+            .add_systems(
+                PostUpdate,
+                (
+                    super::detectors::sample_mouse_ray,
+                    super::tool_scripts::dispatch_activation,
+                ).chain()
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .after(bevy_egui::EguiPostUpdateSet::ProcessOutput),
+            )
             .add_systems(
                 PostUpdate,
                 super::detectors::update_detectors

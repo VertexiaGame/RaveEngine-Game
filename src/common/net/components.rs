@@ -40,6 +40,9 @@ impl Default for Player {
     }
 }
 
+#[derive(Component)]
+pub(crate) struct PlayerGravityOverride;
+
 #[derive(Component, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct NetworkTransform {

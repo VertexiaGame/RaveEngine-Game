@@ -94,8 +94,8 @@ pub(crate) fn setup_physics_initializer(
         .as_ref()
         .map(|settings| {
             (
-                settings.msaa.to_msaa(),
-                settings.shadow_filter.method(),
+                settings.effective_msaa(),
+                settings.effective_shadow_filter(),
             )
         })
         .unwrap_or((Msaa::Sample4, bevy::light::ShadowFilteringMethod::Gaussian));
@@ -107,7 +107,6 @@ pub(crate) fn setup_physics_initializer(
         Transform::from_xyz(0.0, 15.0, 30.0).looking_at(Vec3::ZERO, Vec3::Y),
         startup_msaa,
         startup_filter,
-        bevy_egui::PrimaryEguiContext,
     ));
     if crate::common::core::performance::indirect_drawing_disabled_by_env() {
         startup_camera.insert(bevy::render::view::NoIndirectDrawing);
@@ -121,6 +120,7 @@ pub(crate) fn setup_physics_initializer(
         },
         bevy::core_pipeline::tonemapping::Tonemapping::None,
         bevy::ui::prelude::IsDefaultUiCamera,
+        bevy_egui::PrimaryEguiContext,
         startup_msaa,
     ));
 }

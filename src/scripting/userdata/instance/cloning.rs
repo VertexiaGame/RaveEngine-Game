@@ -57,10 +57,11 @@ pub(crate) fn instance_tree(world: &World, root: Entity, limit: usize) -> Option
 }
 
 pub(crate) fn clone_tree(world: &mut World, originals: &[(Entity, Option<usize>)]) -> Entity {
+    use crate::scripting::ecs::RemoteEvent;
     let mut builder = EntityCloner::build_opt_in(world);
     builder.without_required_components(|builder| {
         builder
-            .allow::<(Name, Transform, Image, Mesh, Texture, TexturePixels, Sound)>()
+            .allow::<(Name, Transform, Image, Mesh, Texture, TexturePixels, Sound, RemoteEvent)>()
             .allow::<(
                 Brick,
                 BrickColor,
@@ -112,6 +113,7 @@ fn finish_clone(world: &mut World, original: Entity, clone: Entity) {
             || world.get::<Image>(clone).is_some()
             || world.get::<Texture>(clone).is_some()
             || world.get::<Sound>(clone).is_some()
+            || world.get::<crate::scripting::ecs::RemoteEvent>(clone).is_some()
             || world.get::<ClickDetector>(clone).is_some()
             || world.get::<Folder>(clone).is_some()
             || world.get::<Model>(clone).is_some()

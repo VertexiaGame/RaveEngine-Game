@@ -65,6 +65,7 @@ pub(crate) fn find_handle(world: &World, tool: Entity) -> Option<(Entity, Transf
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EquippedTool {
     pub id: i32,
+    pub generation: u32,
     pub model: Option<VrtxTool>,
 }
 
@@ -293,6 +294,21 @@ pub(crate) fn record_tool_part(
     }
 }
 
+pub(crate) fn client_tool_script(
+    name: &Name,
+    local: Option<&crate::scripting::ecs::LocalScript>,
+    module: Option<&crate::scripting::ecs::ModuleScript>,
+) -> Option<crate::common::core::vrtx::VrtxScript> {
+    let (script_type, code, enabled) = match (local, module) {
+        (Some(script), _) => (1, &script.code, script.enabled),
+        (_, Some(script)) => (2, &script.code, true),
+        _ => return None,
+    };
+    Some(crate::common::core::vrtx::VrtxScript {
+        name: name.to_string(), script_type, code: code.clone(), parent_name: None, enabled,
+    })
+}
+
 pub(crate) fn capture_held_tool(world: &World, root: Entity) -> Option<VrtxTool> {
     let mut tool = VrtxTool {
         name: world.get::<Name>(root)?.to_string(),
@@ -303,6 +319,15 @@ pub(crate) fn capture_held_tool(world: &World, root: Entity) -> Option<VrtxTool>
         bricks: Vec::new(),
         meshes: Vec::new(),
     };
+    tool.scripts.extend(
+        world.get::<Children>(root).into_iter().flat_map(Children::iter).filter_map(|child| {
+            client_tool_script(
+                world.get::<Name>(child)?,
+                world.get::<crate::scripting::ecs::LocalScript>(child),
+                world.get::<crate::scripting::ecs::ModuleScript>(child),
+            )
+        })
+    );
     let pose = world.get::<WorldToolPlacement>(root).map_or_else(
         || {
             Transform::from_scale(

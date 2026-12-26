@@ -170,7 +170,7 @@ pub fn handle_auth_results(
                 ) = (
                     shared_cloned.speed,
                     shared_cloned.jump_power,
-                    shared_cloned.gravity,
+                    shared_cloned.gravity_for_world(world_gravity.0),
                     shared_cloned.speed_response,
                     shared_cloned.friction,
                     shared_cloned.bounciness,

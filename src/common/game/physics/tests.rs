@@ -77,6 +77,38 @@ fn thin_wall_blocks_fast_player_pushes_without_disabling_direct_pushes() {
 }
 
 #[test]
+fn a_moving_part_cannot_impart_velocity_to_a_player() {
+    use crate::common::game::movement::PlayerMovementPlan;
+
+    let mut app = server_physics_test_app();
+    app.insert_resource(Gravity(Vec3::ZERO));
+    let player = app.world_mut().spawn((
+        RigidBody::Kinematic,
+        Collider::cuboid(0.56, 1.4, 0.3276),
+        CollisionLayers::from_bits(0b0010, 0b0011),
+        CustomPositionIntegration,
+        PlayerMovementPlan::default(),
+        Transform::IDENTITY,
+    )).id();
+    let part = app.world_mut().spawn((
+        RigidBody::Dynamic,
+        Collider::cuboid(0.4, 0.4, 0.4),
+        LinearVelocity(Vec3::X * 5.0),
+        Transform::from_xyz(-1.0, 0.0, 0.0),
+    )).id();
+
+    for _ in 0..24 {
+        app.update();
+    }
+
+    let world = app.world();
+    assert!(world.get::<Position>(part).unwrap().0.x > -0.75);
+    assert!(world.get::<LinearVelocity>(part).unwrap().0.x.abs() < 1.0);
+    assert_eq!(world.get::<Position>(player).unwrap().0, Vec3::ZERO);
+    assert_eq!(world.get::<LinearVelocity>(player).unwrap().0, Vec3::ZERO);
+}
+
+#[test]
 fn anchored_part_velocity_moves_a_sleeping_part_on_top() {
     use crate::scripting::testing::{entity_of, eval, run_script, test_vm};
 

@@ -113,6 +113,9 @@ pub fn class_name_of(world: &World, entity: Entity) -> &'static str {
     if world.get::<LocalScript>(entity).is_some() {
         return "LocalScript";
     }
+    if world.get::<crate::scripting::ecs::RemoteEvent>(entity).is_some() {
+        return "RemoteEvent";
+    }
     if world.get::<ModuleScript>(entity).is_some() {
         return "ModuleScript";
     }

@@ -158,6 +158,11 @@ fn player_gravity_round_trips() {
     run_script(&vm, "_G.p.Gravity = 60");
     let stored = world.get::<crate::common::net::components::Player>(player).unwrap();
     assert!((stored.gravity - 60.0 * 0.28).abs() < 1e-4);
+    assert!(
+        world
+            .get::<crate::common::net::components::PlayerGravityOverride>(player)
+            .is_some()
+    );
     let after: f64 = eval(&vm, "return _G.p.Gravity");
     assert_eq!(after, 60.0);
 }

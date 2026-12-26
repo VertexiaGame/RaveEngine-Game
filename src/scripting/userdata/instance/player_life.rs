@@ -12,6 +12,7 @@ pub(crate) fn register_health_enum(lua: &Lua) -> LuaResult<()> {
     let enums = lua.create_table()?;
     super::detectors::register_enum(lua, &enums, "HumanoidStateType", [("Running", 8), ("Dead", 15)])?;
     super::detectors::register_enums(lua, &enums)?;
+    super::detectors::register_enum(lua, &enums, "RaycastFilterType", [("Exclude", 0), ("Include", 1)])?;
     enums.set_readonly(true);
     lua.globals().set("Enum", enums)
 }
@@ -45,6 +46,11 @@ pub(super) fn get(
     use crate::common::net::components::{Player, PlayersServiceContainer};
     if world.get::<Player>(entity).is_some() {
         return match key {
+            "GetMouse" if lua.app_data_ref::<ClientScriptContext>().is_some()
+                && world.get::<crate::client::LocalPlayer>(entity).is_some() => Some(
+                lua.create_function(move |lua, _: LuaMultiValue| crate::scripting::userdata::mouse::Mouse::get(lua, entity))
+                    .map(LuaValue::Function),
+            ),
             "Character" => Some(match world.get::<CharacterLink>(entity) {
                 Some(link) => lua
                     .create_userdata(Instance { entity: link.model })
@@ -103,6 +109,19 @@ pub(super) fn get(
             lua.create_userdata(Instance { entity: child })
                 .map(LuaValue::UserData),
         );
+    }
+    if matches!(key, "Position" | "CFrame")
+        && world.get::<crate::scripting::plugin::player_life::CharacterRootPart>(entity).is_some()
+    {
+        let model = world.get::<ChildOf>(entity)?.parent();
+        let owner = world.get::<CharacterModel>(model)?.0;
+        let pose = world.get::<Transform>(owner)?;
+        let position = pose.translation / crate::scripting::userdata::raycast::STUD;
+        return Some(if key == "Position" {
+            crate::scripting::userdata::vector3::Vector3(position).into_lua(lua)
+        } else {
+            crate::scripting::userdata::cframe::CFrame { position, rotation: pose.rotation }.into_lua(lua)
+        });
     }
     let humanoid = world.get::<Humanoid>(entity)?;
     match key {

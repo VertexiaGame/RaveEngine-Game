@@ -19,7 +19,7 @@ pub struct ToolScene<'w, 's> {
             &'static Name,
             &'static GlobalTransform,
         ),
-        Without<lightyear::prelude::Replicated>,
+        (Without<lightyear::prelude::Replicated>, Without<crate::client::tool_scripts::ClientToolInstance>),
     >,
     starter_pack:
         Query<'w, 's, Entity, (With<StarterPack>, Without<lightyear::prelude::Replicated>)>,
@@ -29,6 +29,8 @@ pub struct ToolScene<'w, 's> {
     geometry: Query<'w, 's, (), Or<(With<Brick>, With<MeshAsset>)>>,
     meshes: Query<'w, 's, (), With<MeshAsset>>,
     scripts: Query<'w, 's, &'static crate::scripting::ecs::ServerScript>,
+    local_scripts: Query<'w, 's, &'static crate::scripting::ecs::LocalScript>,
+    module_scripts: Query<'w, 's, &'static crate::scripting::ecs::ModuleScript>,
     pub(crate) detectors: Query<'w, 's, &'static crate::common::game::detectors::ClickDetector>,
 }
 
@@ -96,7 +98,7 @@ impl ToolScene<'_, '_> {
     }
 
     pub fn owns_script(&self, entity: Entity) -> bool {
-        self.scripts.contains(entity)
+        (self.scripts.contains(entity) || self.local_scripts.contains(entity) || self.module_scripts.contains(entity))
             && self
                 .parents
                 .get(entity)
@@ -107,11 +109,27 @@ impl ToolScene<'_, '_> {
         &self,
         entity: Entity,
     ) -> Option<crate::common::game::bricks::data::BrickData> {
-        Some(crate::common::game::bricks::data::BrickData::tool_script(
-            self.names.get(entity).ok()?,
-            self.scripts.get(entity).ok()?,
-            self.parents.get(entity).ok().map(ChildOf::parent),
-        ))
+        let script = self.script_data(entity)?;
+        Some(crate::common::game::bricks::data::BrickData {
+            server_script: Some(script.clone()),
+            ..crate::common::game::bricks::data::BrickData::object(
+                script.name,
+                self.parents.get(entity).ok().map(ChildOf::parent),
+            )
+        })
+    }
+
+    fn script_data(&self, entity: Entity) -> Option<VrtxScript> {
+        let name = self.names.get(entity).ok()?;
+        if let Ok(script) = self.scripts.get(entity) {
+            return Some(VrtxScript {
+                name: name.to_string(), script_type: 0, code: script.code.clone(),
+                parent_name: None, enabled: script.enabled,
+            });
+        }
+        crate::common::game::tools::client_tool_script(
+            name, self.local_scripts.get(entity).ok(), self.module_scripts.get(entity).ok(),
+        )
     }
 
     pub(crate) fn tool_owner(&self, entity: Entity) -> Option<Entity> {
@@ -210,16 +228,8 @@ impl ToolScene<'_, '_> {
                 };
                 if let Ok(children) = self.children.get(root) {
                     for entity in children.iter() {
-                        if let (Ok(script), Ok(name)) =
-                            (self.scripts.get(entity), self.names.get(entity))
-                        {
-                            tool.scripts.push(VrtxScript {
-                                name: name.to_string(),
-                                script_type: 0,
-                                code: script.code.clone(),
-                                parent_name: None,
-                                enabled: script.enabled,
-                            });
+                        if let Some(script) = self.script_data(entity) {
+                            tool.scripts.push(script);
                         }
                     }
                 }

@@ -25,6 +25,7 @@ fn is_managed(world: &World, entity: Entity) -> bool {
         || world.get::<ServerScript>(entity).is_some()
         || world.get::<LocalScript>(entity).is_some()
         || world.get::<ModuleScript>(entity).is_some()
+        || world.get::<crate::scripting::ecs::RemoteEvent>(entity).is_some()
         || world.get::<Image>(entity).is_some()
         || world.get::<Texture>(entity).is_some()
         || world.get::<Mesh>(entity).is_some()

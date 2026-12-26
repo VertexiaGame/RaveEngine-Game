@@ -19,6 +19,7 @@ pub mod sky;
 pub mod state;
 #[cfg(test)]
 pub mod tests;
+pub(crate) mod tool_scripts;
 pub mod ui;
 pub mod uri;
 pub mod visuals;

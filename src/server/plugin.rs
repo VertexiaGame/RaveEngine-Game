@@ -79,7 +79,9 @@ impl Plugin for ServerPlugin {
                     .after(crate::scripting::plugin::trigger_run_service_events),
                 gameserver::tick_gameserver_heartbeat,
                 gameserver::apply_gameserver_capacity,
-                player::sync_players_service_properties,
+                player::sync_players_service_properties
+                    .after(crate::scripting::plugin::trigger_run_service_events)
+                    .before(player::handle_player_moves),
                 player::handle_chat_messages,
                 player::handle_sound_requests
                     .after(player::life::handle_reset_character)
@@ -92,6 +94,7 @@ impl Plugin for ServerPlugin {
                     player::tools::handle_tool_toggles,
                     player::tools::sync_tool_inventories,
                     player::tools::handle_tool_activation,
+                    crate::scripting::remote_event::receive,
                 ).chain().after(crate::scripting::plugin::trigger_run_service_events),
                 super::detectors::receive_detector_input
                     .after(crate::scripting::plugin::trigger_run_service_events),

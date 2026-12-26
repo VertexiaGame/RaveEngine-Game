@@ -18,7 +18,9 @@ pub struct ScriptingPlugin;
 impl Plugin for ScriptingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ServiceEntities>()
+            .init_resource::<crate::scripting::userdata::raycast::RaycastQuery>()
             .init_resource::<PreviousCollisions>()
+            .init_resource::<crate::client::tool_scripts::ClientToolScripts>()
             .register_type::<ServerScript>()
             .register_type::<LocalScript>()
             .register_type::<ModuleScript>()
@@ -27,7 +29,9 @@ impl Plugin for ScriptingPlugin {
                 (
                     super::player_life::prepare_characters,
                     discover_and_run_server_scripts,
+                    crate::client::tool_scripts::sync_tool_scripts,
                     discover_and_run_local_scripts,
+                    crate::client::tool_scripts::dispatch_equip_events,
                     detect_player_added_events,
                     super::player_life::dispatch_character_added,
                     detect_touched_collisions,

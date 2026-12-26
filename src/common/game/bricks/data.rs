@@ -208,7 +208,12 @@ fn spawn_tree(
         spawned.insert(detector.clone());
     }
     if let Some(script) = &data.server_script {
-        spawned.insert(crate::scripting::ecs::ServerScript { code: script.code.clone(), enabled: script.enabled, ..default() });
+        use crate::scripting::ecs::{LocalScript, ModuleScript, ServerScript};
+        match script.script_type {
+            0 => spawned.insert(ServerScript { code: script.code.clone(), enabled: script.enabled, ..default() }),
+            1 => spawned.insert(LocalScript { code: script.code.clone(), enabled: script.enabled, ..default() }),
+            _ => spawned.insert(ModuleScript { code: script.code.clone() }),
+        };
     } else {
         spawned.insert((data.transform, Pickable::default()));
     }

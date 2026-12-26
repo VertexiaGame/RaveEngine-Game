@@ -1,4 +1,5 @@
 pub mod ecs;
+pub(crate) mod remote_event;
 pub mod output;
 pub mod plugin;
 pub mod runtime;

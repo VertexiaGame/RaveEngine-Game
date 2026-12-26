@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 #[require(Transform, Visibility)]
 pub(crate) struct WorkspaceRoot;
 
+#[derive(Component, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct RemoteEvent;
+
 #[derive(Component, Default)]
 pub(crate) struct DetachedInstance {
     pub replication: Option<lightyear::prelude::Replicate>,

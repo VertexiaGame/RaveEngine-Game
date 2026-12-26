@@ -1,3 +1,4 @@
+use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow, WindowMode};
 use bevy::winit::{UpdateMode, WinitSettings};
@@ -407,6 +408,8 @@ pub fn apply_graphics_settings(
             Option<&bevy::anti_alias::fxaa::Fxaa>,
             Option<&bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening>,
             Option<&bevy::camera::visibility::RenderLayers>,
+            Has<bevy::camera::Hdr>,
+            Option<&DebandDither>,
         ),
         With<Camera3d>,
     >,
@@ -424,7 +427,10 @@ pub fn apply_graphics_settings(
         ),
         With<Camera3d>,
     >,
-    other_cameras: Query<(Entity, &Camera, Option<&Msaa>), (With<Camera>, Without<Camera3d>)>,
+    other_cameras: Query<
+        (Entity, Option<&Msaa>, Has<bevy::camera::Hdr>),
+        (With<Camera2d>, Without<Camera3d>),
+    >,
     mut directional_light_shadow_map: ResMut<bevy::light::DirectionalLightShadowMap>,
     mut directional_lights: Query<(
         Option<&mut bevy::light::CascadeShadowConfig>,
@@ -459,15 +465,22 @@ pub fn apply_graphics_settings(
         fxaa_opt,
         cas_opt,
         render_layers_opt,
+        hdr,
+        dither,
     ) in &main_cameras
     {
+        // World and overlay cameras share a color target across editor and play modes.
+        // Keep its format stable when a camera is replaced or bloom is toggled.
+        if !hdr {
+            commands.entity(entity).insert(bevy::camera::Hdr);
+        }
+        if !matches!(dither, Some(DebandDither::Disabled)) {
+            commands.entity(entity).insert(DebandDither::Disabled);
+        }
         let is_main = camera.order == 0 && render_layers_opt.is_none();
         if !is_main {
             if msaa_opt.map(|m| *m != effective_msaa).unwrap_or(true) {
                 commands.entity(entity).insert(effective_msaa);
-            }
-            if want_bloom {
-                commands.entity(entity).insert(bevy::camera::Hdr);
             }
             continue;
         }
@@ -500,9 +513,7 @@ pub fn apply_graphics_settings(
                     "Graphics: bloom enabled (intensity {:.2})",
                     desired_bloom.intensity
                 );
-                commands
-                    .entity(entity)
-                    .insert((bevy::camera::Hdr, desired_bloom.clone()));
+                commands.entity(entity).insert(desired_bloom.clone());
             }
         } else if bloom_opt.is_some() {
             info!("Graphics: bloom disabled");
@@ -670,11 +681,11 @@ pub fn apply_graphics_settings(
         }
     }
 
-    for (entity, _camera, msaa_opt) in &other_cameras {
+    for (entity, msaa_opt, hdr) in &other_cameras {
         if msaa_opt.map(|m| *m != effective_msaa).unwrap_or(true) {
             commands.entity(entity).insert(effective_msaa);
         }
-        if want_bloom {
+        if !hdr {
             commands.entity(entity).insert(bevy::camera::Hdr);
         }
     }
@@ -936,7 +947,7 @@ mod tests {
     #[test]
     fn post_stack_syncs_bloom_ssao_taa_to_cameras() {
         let mut app = App::new();
-        app.insert_resource(settings_with(ShadowQuality::High, true, MsaaQuality::Off));
+        app.insert_resource(settings_with(ShadowQuality::Off, false, MsaaQuality::Off));
         app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
         let cam = app
             .world_mut()
@@ -954,11 +965,26 @@ mod tests {
                 Msaa::Sample2,
             ))
             .id();
+        let ui = app.world_mut().spawn(Camera2d).id();
+        for camera in [cam, gizmo] {
+            app.world_mut().entity_mut(camera).insert(DebandDither::Enabled);
+        }
         app.add_systems(Last, apply_graphics_settings);
         app.update();
+        for camera in [cam, gizmo] {
+            assert!(matches!(
+                app.world().get::<DebandDither>(camera),
+                Some(DebandDither::Disabled)
+            ));
+        }
         assert!(app.world().get::<bevy::post_process::bloom::Bloom>(cam).is_none());
+        for camera in [cam, gizmo, ui] {
+            assert!(app.world().get::<bevy::camera::Hdr>(camera).is_some());
+        }
         {
             let mut settings = app.world_mut().resource_mut::<GraphicsSettings>();
+            settings.shadow_quality = ShadowQuality::High;
+            settings.taa = true;
             settings.bloom = true;
             settings.ssao = true;
             settings.contact_shadows = true;
@@ -1016,6 +1042,13 @@ mod tests {
                 .is_none(),
             "post effects stay on the main camera only"
         );
+
+        app.world_mut().resource_mut::<GraphicsSettings>().bloom = false;
+        app.update();
+        assert!(app.world().get::<bevy::post_process::bloom::Bloom>(cam).is_none());
+        for camera in [cam, gizmo, ui] {
+            assert!(app.world().get::<bevy::camera::Hdr>(camera).is_some());
+        }
     }
 
     #[test]

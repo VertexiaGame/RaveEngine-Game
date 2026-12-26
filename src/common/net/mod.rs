@@ -65,6 +65,7 @@ pub fn register_protocol(app: &mut App) {
         With<crate::common::game::assets::components::Mesh>,
         With<crate::common::game::assets::components::Texture>,
         With<crate::common::game::tools::Tool>,
+        With<crate::scripting::ecs::RemoteEvent>,
         With<crate::common::game::tools::StarterPack>,
         With<crate::common::game::tools::Backpack>,
         With<crate::common::game::detectors::ClickDetector>,
@@ -94,6 +95,7 @@ pub fn register_protocol(app: &mut App) {
         .replicate();
     app.component::<crate::common::game::bricks::components::BrickMaterial>()
         .replicate();
+    app.component::<crate::scripting::ecs::RemoteEvent>().replicate();
     app.component::<crate::scripting::ecs::LocalScript>()
         .replicate();
     app.component::<crate::scripting::ecs::ModuleScript>()
@@ -135,6 +137,9 @@ pub fn register_protocol(app: &mut App) {
     app.register_message::<messages::AvatarAssetUrl>()
         .add_direction(lightyear::prelude::NetworkDirection::ServerToClient);
 
+    app.register_message::<crate::scripting::remote_event::RemoteEventRequest>()
+        .add_map_entities()
+        .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
     app.register_message::<messages::ActivateToolRequest>()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
     app.register_message::<messages::ToggleToolRequest>()
@@ -152,6 +157,9 @@ mod tests {
     use lightyear::prelude::{client, server};
     use std::net::UdpSocket;
     use std::time::Instant;
+
+    #[path = "cursor_aim_tests.rs"]
+    mod cursor_aim_tests;
 
     const TEST_TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
     const TEST_PRIVATE_KEY: [u8; 32] = [27; 32];
