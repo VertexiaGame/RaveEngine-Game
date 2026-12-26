@@ -172,46 +172,57 @@ fn two_players_send_cursor_aim_and_keep_server_activation() {
             Collider::cuboid(1.0, 1.0, 1.0),
         ));
     }
-    let sample = include_str!("../../../../examples/cursor_aim/AimProbe.server.lua").replace(
-        "print(player.Name, surface)",
-        r#"
-            _G.report = player.Name .. ":" .. surface
-            _G.distance = result and result.Distance
-            _G.position = result and result.Position
-            _G.normal = result and result.Normal
-        "#,
-    );
     world.spawn(ServerScript {
-        code: sample,
+        code: r#"
+            local remote = Instance.new("RemoteEvent", workspace)
+            remote.Name = "CursorRay"
+            remote.OnServerEvent:Connect(function(player, origin, direction)
+                local character = player.Character
+                assert(character.Humanoid.Health > 0)
+                local tool = assert(character:FindFirstChild("Cursor Tool"))
+                assert(tool:IsA("Tool") and tool.Enabled)
+                assert(direction.Magnitude == 1)
+
+                local params = RaycastParams.new()
+                params.FilterDescendantsInstances = {character, tool}
+                local result = workspace:Raycast(origin, direction * 250, params)
+                local surface = result and result.Instance.Name or "miss"
+                _G.report = player.Name .. ":" .. surface
+                _G.distance = result and result.Distance
+                _G.position = result and result.Position
+                _G.normal = result and result.Normal
+            end)
+        "#
+        .into(),
         ..default()
     });
 
     let pack = world.spawn((StarterPack, DisableReplicateHierarchy)).id();
     let mut tool = new_tool(Transform::IDENTITY, true);
-    tool.name = "Aim Probe".into();
-    let client = include_str!("../../../../examples/cursor_aim/AimProbe.client.lua")
-        .replacen(
-            "    mouse = equippedMouse",
-            r#"
-    assert(equippedMouse == game:GetService("Players").LocalPlayer:GetMouse())
-    _G.equips = (_G.equips or 0) + 1
-    mouse = equippedMouse"#,
-            1,
-        )
-        .replacen(
-            "    mouse = nil",
-            "    _G.unequips = (_G.unequips or 0) + 1\n    mouse = nil",
-            1,
-        )
-        .replace(
-            "Connect(function()\n    local remote",
-            "Connect(function(...)\n    assert(select('#', ...) == 0)\n    local remote",
-        );
+    tool.name = "Cursor Tool".into();
+    let client = r#"
+        local tool = script.Parent
+        local mouse
+        tool.Equipped:Connect(function(equippedMouse)
+            assert(equippedMouse == game:GetService("Players").LocalPlayer:GetMouse())
+            _G.equips = (_G.equips or 0) + 1
+            mouse = equippedMouse
+        end)
+        tool.Unequipped:Connect(function()
+            _G.unequips = (_G.unequips or 0) + 1
+            mouse = nil
+        end)
+        tool.Activated:Connect(function(...)
+            assert(select('#', ...) == 0)
+            local ray = mouse.UnitRay
+            workspace.CursorRay:FireServer(ray.Origin, ray.Direction)
+        end)
+    "#;
     tool.scripts = vec![
         VrtxScript {
             name: "Aim".into(),
             script_type: 1,
-            code: client,
+            code: client.into(),
             enabled: true,
             parent_name: None,
         },
@@ -261,7 +272,7 @@ fn two_players_send_cursor_aim_and_keep_server_activation() {
                 && world
                     .query::<(&components::Player, &ToolLoadout)>()
                     .iter(world)
-                    .filter(|(_, loadout)| loadout.name(0) == Some("Aim Probe"))
+                    .filter(|(_, loadout)| loadout.name(0) == Some("Cursor Tool"))
                     .count()
                     == 2
         })
@@ -369,7 +380,7 @@ fn two_players_send_cursor_aim_and_keep_server_activation() {
             .single(world)
             .is_ok_and(|(life, loadout)| {
                 life.generation() == 1
-                    && loadout.name(0) == Some("Aim Probe")
+                    && loadout.name(0) == Some("Cursor Tool")
                     && loadout.equipped_id().is_none()
             })
     });
