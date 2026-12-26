@@ -63,23 +63,6 @@ pub fn init_studio_auth(mut store: ResMut<StudioAuthStore>, mut flow: ResMut<Stu
             }
         }
     }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = try_register_uri_scheme();
-    }
-}
-#[cfg(target_os = "windows")]
-fn try_register_uri_scheme() -> Result<(), String> {
-    use std::process::Command;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe_str = exe.display().to_string();
-    let ps_script = format!(
-        "$p='HKCU:\\Software\\Classes\\vertexia'; if(!(Test-Path $p)){{New-Item -Path $p -Force | Out-Null}}; Set-ItemProperty -Path $p -Name '(Default)' -Value 'URL:VERTEXIA'; Set-ItemProperty -Path $p -Name 'URL Protocol' -Value ''; $c=\"$p\\shell\\open\\command\"; if(!(Test-Path $c)){{New-Item -Path $c -Force | Out-Null}}; Set-ItemProperty -Path $c -Name '(Default)' -Value '\"{exe_str}\" \"%1\"'",
-    );
-    let _ = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps_script])
-        .output();
-    Ok(())
 }
 pub fn start_studio_auth_flow(flow: &mut StudioAuthFlow) -> Result<(), String> {
     start_studio_auth_flow_with_base(flow, &website_base())
