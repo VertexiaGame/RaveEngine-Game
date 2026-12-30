@@ -1,6 +1,8 @@
 use super::visuals as theme;
 use bevy_egui::egui::{self, Color32, Stroke};
 
+pub(crate) const TOOLBAR_BUTTON_HEIGHT: f32 = 29.0;
+
 pub(crate) fn divider(ui: &mut egui::Ui) {
     ui.add(egui::Separator::default().horizontal().spacing(1.0));
 }
@@ -71,7 +73,7 @@ pub(crate) fn toolbar_button(
             .image_tint_follows_text_color(false)
             .frame_when_inactive(active)
             .selected(active)
-            .min_size(egui::vec2(0.0, 29.0)),
+            .min_size(egui::vec2(0.0, TOOLBAR_BUTTON_HEIGHT)),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -10,6 +10,7 @@ use crate::common::net::components::Player;
 use crate::common::net::messages::{GameChannel, ResetCharacterRequest};
 use crate::common::net::player_life::PlayerLife;
 use lightyear::prelude::MessageSender;
+use crate::client::network::LeaveGame;
 
 use super::visuals::{
     CARD_RADIUS, SECONDARY_TEXT, SURFACE, SURFACE_HOVER, hover_progress, medium_font,
@@ -565,7 +566,7 @@ fn draw_action_row(
             BUTTON_ICON,
             false,
         );
-        draw_pill(
+        let leave_requested = draw_pill(
             ui,
             painter,
             leave,
@@ -580,17 +581,20 @@ fn draw_action_row(
             MenuAction::Close
         } else if reset_requested {
             MenuAction::Reset
+        } else if leave_requested {
+            MenuAction::Leave
         } else {
             MenuAction::None
         }
     }).inner
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAction {
     None,
     Close,
     Reset,
+    Leave,
 }
 
 pub fn draw_main_menu(
@@ -605,6 +609,7 @@ pub fn draw_main_menu(
     local_life: Query<&PlayerLife, With<crate::client::LocalPlayer>>,
     mut reset_sender: Query<&mut MessageSender<ResetCharacterRequest>>,
     mut settings_params: SettingsParams,
+    mut leave_requests: MessageWriter<LeaveGame>,
 ) {
     for (key, path) in ICON_PATHS {
         let handle = if let Some(handle) = textures.handles.get(key) {
@@ -670,6 +675,10 @@ pub fn draw_main_menu(
     settings_params.apply(settings);
     if action == MenuAction::Close {
         state.visible = false;
+    }
+    if action == MenuAction::Leave {
+        state.visible = false;
+        leave_requests.write(LeaveGame);
     }
     if action == MenuAction::Reset
         && let Some(life) = local_life.iter().next().filter(|life| life.is_alive())
@@ -1038,7 +1047,7 @@ mod tests {
             )),
             ..default()
         };
-        let requested = std::cell::Cell::new(false);
+        let requested = std::cell::Cell::new(MenuAction::None);
         let draw = |ctx: &egui::Context| {
             let result = egui::Area::new(egui::Id::new("reset_menu_test"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -1047,11 +1056,11 @@ mod tests {
                     show_menu(ui, &metrics, &icons, &[], &HashMap::new(), 1.0,
                         &mut MenuTab::Players, &mut MenuSettings::default())
                 });
-            requested.set(result.inner == MenuAction::Reset);
+            requested.set(result.inner);
         };
         let _ = ctx.run(input.clone(), draw);
         let output = ctx.run(input.clone(), draw);
-        for (label, expected) in [("Leave", false), ("Reset", true)] {
+        for (label, expected) in [("Leave", MenuAction::Leave), ("Reset", MenuAction::Reset)] {
             let pos = text_position(&output, label).unwrap();
             let mut action_input = input.clone();
             action_input.events.push(egui::Event::PointerMoved(pos));

@@ -2,7 +2,8 @@ use super::{
     EditorViewport, UiQueries, UiResources, UiStateResources, assets, components, indicator,
     layout, panels, playtest, publishing, script_editor, viewport, visuals, workspace,
 };
-use bevy::prelude::ResMut;
+use crate::client::network::LeaveGame;
+use bevy::prelude::{MessageReader, ResMut};
 use bevy_egui::{EguiContexts, EguiTextureHandle, egui};
 
 #[allow(deprecated)]
@@ -12,8 +13,13 @@ pub fn studio_ui(
     mut ui_state: UiStateResources<'_>,
     mut queries: UiQueries<'_, '_>,
     mut editor_viewport: ResMut<EditorViewport>,
+    mut leave_requests: MessageReader<LeaveGame>,
 ) {
     editor_viewport.canvas = None;
+    if leave_requests.read().next().is_some() && ui_state.playtest_state.active {
+        playtest::stop_playtest(&mut ui_res, &mut ui_state, &mut queries);
+        return;
+    }
     let Some(assets) = &ui_state.ui_assets else {
         return;
     };
@@ -153,4 +159,29 @@ pub fn studio_ui(
     }
 
     viewport::draw_selection_overlays(ctx, &ui_state, &queries, editor_viewport.canvas);
+    if *ui_res.physics_state == crate::common::game::physics::PhysicsSimulationState::Running {
+        ui_state.open_website.open = false;
+    }
+    if let Some(target) = ui_state.open_website.draw(ctx, studio_auth_creds.as_ref()) {
+        ui_res.commands.insert_resource(target);
+        ui_res
+            .commands
+            .insert_resource(crate::studio::edit::EditStudioState::default());
+    }
+    if let Some(edit_place) = ui_state.edit_place.as_deref_mut()
+        && crate::studio::edit::draw_open_place(ctx, edit_place, &mut ui_state.auth_flow)
+    {
+        *ui_state.auth_flow = crate::studio::auth::StudioAuthFlow::default();
+        ui_res
+            .commands
+            .remove_resource::<crate::studio::edit::EditStudioTarget>();
+        ui_res
+            .commands
+            .remove_resource::<crate::studio::edit::EditStudioState>();
+        if edit_place.started_at_launch {
+            ui_state
+                .next_onboarding_state
+                .set(crate::studio::tools::OnboardingState::TemplateSelection);
+        }
+    }
 }

@@ -8,7 +8,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CLIENT_ID: Option<&str> = option_env!("VERTIGO_DISCORD_CLIENT_ID");
 
-const NAME: &str = "VERTEXIA Studio";
 const DETAILS: &str = "Building something big";
 const BUTTON_LABEL: &str = "Play VERTEXIA";
 
@@ -22,7 +21,7 @@ fn normalize_client_id(raw: Option<&str>) -> Option<String> {
 
 fn build_activity(play_url: &str, started: i64) -> Activity<'static> {
     let activity = Activity::new()
-        .name(NAME)
+        .name(super::APP_NAME)
         .details(DETAILS)
         .buttons(vec![Button::new(BUTTON_LABEL, play_url.to_owned())]);
     if started > 0 {
@@ -112,7 +111,7 @@ pub(crate) fn tick_discord_presence(mut presence: ResMut<DiscordPresence>) {
         presence.next_retry = Some(Instant::now() + RETRY_INTERVAL);
         return;
     }
-    info!("Discord presence live: {NAME} - {DETAILS}");
+    info!("Discord presence live: {} - {DETAILS}", super::APP_NAME);
     presence.sent = true;
 }
 
@@ -124,7 +123,7 @@ mod tests {
     fn activity_carries_studio_identity() {
         let json =
             serde_json::to_value(build_activity("http://127.0.0.1:3000", 1_700_000_000)).unwrap();
-        assert_eq!(json["name"], NAME);
+        assert_eq!(json["name"], "VERTEXIA Studio");
         assert_eq!(json["details"], DETAILS);
         assert_eq!(json["buttons"][0]["label"], BUTTON_LABEL);
         assert_eq!(json["buttons"][0]["url"], "http://127.0.0.1:3000");

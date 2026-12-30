@@ -1,13 +1,17 @@
-name: Cross-platform Debug Build
+name: Cross-platform Build
 
 on:
   # allow manual workflow run
   workflow_dispatch:
-  
+
   push:
-    branches: [ main, workflows ]
+    branches: [main, workflows]
   pull_request:
-    branches: [ main, workflows ]
+    branches: [main, workflows]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,109 +21,75 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.os_name }} (${{ matrix.profile }})
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            os_name: Linux
-            profile: debug
-            cargo_flag: ""
-            target_dir: debug
-            artifact_ext: ""
+          - os: ubuntu-24.04
+            platform: Linux
             archive_ext: tar.gz
-
-          - os: ubuntu-latest
-            os_name: Linux
-            profile: release
-            cargo_flag: "--release"
-            target_dir: release
-            artifact_ext: ""
+            jobs: 4
+          - os: windows-latest
+            platform: Windows
+            archive_ext: zip
+            jobs: 4
+          - os: macos-15
+            platform: macOS-aarch64
             archive_ext: tar.gz
-
-          - os: windows-latest
-            os_name: Windows
-            profile: debug
-            cargo_flag: ""
-            target_dir: debug
-            artifact_ext: ".exe"
-            archive_ext: zip
-
-          - os: windows-latest
-            os_name: Windows
-            profile: release
-            cargo_flag: "--release"
-            target_dir: release
-            artifact_ext: ".exe"
-            archive_ext: zip
+            jobs: 2
+          - os: macos-15-intel
+            platform: macOS-x86_64
+            archive_ext: tar.gz
+            jobs: 4
 
     env:
-      BUILD_ARCHIVE: RaveEngine-Game-${{ matrix.os_name }}-${{ matrix.profile }}.${{ matrix.archive_ext }}
-            
+      BUILD_ARCHIVE: RaveEngine-Game-${{ matrix.platform }}-release.${{ matrix.archive_ext }}
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: recursive
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            cmake \
-            clang \
-            lld \
-            libasound2-dev \
-            libudev-dev \
-            libx11-dev \
-            libxi-dev \
-            libxcursor-dev \
-            libxrandr-dev \
-            libxinerama-dev \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libvulkan-dev \
-            libfontconfig-dev \
-            libssl-dev
-            
+            pkg-config cmake clang lld libasound2-dev libudev-dev \
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+            libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libssl-dev
+
+      - name: Use LLD on Linux
+        if: runner.os == 'Linux'
+        run: |
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo registry and build artifacts
+      - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os_name }}-${{ matrix.profile }}
+          key: ${{ github.event_name == 'pull_request' && 'check' || 'release' }}-${{ matrix.platform }}
 
-      - name: Build all binaries (${{ matrix.profile }})
-        run: cargo build --workspace --bins --verbose ${{ matrix.cargo_flag }}
+      - name: Check desktop binaries
+        if: github.event_name == 'pull_request'
+        run: cargo check --locked --bins
 
-      - name: Put binaries and assets together
+      - name: Build release binaries
+        if: github.event_name != 'pull_request'
+        run: cargo build --locked --release --bins
+
+      - name: Archive release binaries and assets
+        if: github.event_name != 'pull_request'
         shell: bash
-        run: |
-          rm -rf pkg
-          mkdir -p pkg
-          cp "target/${{ matrix.target_dir }}/RaveEngineStudio${{ matrix.artifact_ext }}" pkg/
-          cp "target/${{ matrix.target_dir }}/RaveEngineClient${{ matrix.artifact_ext }}" pkg/
-          cp "target/${{ matrix.target_dir }}/RaveEngineServer${{ matrix.artifact_ext }}" pkg/
-          if [ -d "assets" ]; then
-            cp -r assets pkg/assets
-          fi
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} .github/scripts/package_release.py "$BUILD_ARCHIVE"
 
-      - name: Archive Linux build
-        if: runner.os == 'Linux'
-        run: tar -czf "$BUILD_ARCHIVE" -C pkg .
-
-      - name: Archive Windows build
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: tar.exe -a -cf $env:BUILD_ARCHIVE -C pkg .
-
-      - name: Upload build archive
+      - name: Upload release archive
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           path: ${{ env.BUILD_ARCHIVE }}
@@ -131,7 +101,7 @@ jobs:
     name: Publish unstable build
     if: github.event_name == 'push'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     concurrency:
@@ -154,8 +124,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="unstable-$GITHUB_SHA"
-          assets=(release-assets/RaveEngine-Game-Linux-{debug,release}.tar.gz
-                  release-assets/RaveEngine-Game-Windows-{debug,release}.zip)
+          assets=(release-assets/RaveEngine-Game-Linux-release.tar.gz
+                  release-assets/RaveEngine-Game-Windows-release.zip
+                  release-assets/RaveEngine-Game-macOS-{aarch64,x86_64}-release.tar.gz)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "Missing release asset: $asset" >&2

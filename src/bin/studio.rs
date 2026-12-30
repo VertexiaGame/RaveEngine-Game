@@ -4,9 +4,10 @@ fn main() {}
 #[cfg(not(target_os = "android"))]
 mod desktop_studio {
     use RaveEngineLib::common::CommonPlugin;
-    use RaveEngineLib::studio::StudioPlugin;
+    use RaveEngineLib::studio::{APP_NAME, StudioPlugin};
     use bevy::log::LogPlugin;
     use bevy::prelude::*;
+    use bevy::window::WindowPlugin;
 
     pub fn main() {
         for arg in std::env::args().skip(1) {
@@ -34,12 +35,22 @@ mod desktop_studio {
                 auto_create_primary_context: false,
                 ..default()
             })
-            .add_plugins(DefaultPlugins.set(LogPlugin {
-                filter: "info,wgpu=warn,naga=warn,wgpu_hal=warn,wgpu_core=warn,offset_allocator=off".to_string(),
-                ..default()
-            }).set(RaveEngineLib::common::core::assets::asset_plugin()).set(
-                RaveEngineLib::common::core::render_plugin(),
-            ))
+            .add_plugins(
+                DefaultPlugins
+                    .set(LogPlugin {
+                        filter: "info,wgpu=warn,naga=warn,wgpu_hal=warn,wgpu_core=warn,offset_allocator=off".to_string(),
+                        ..default()
+                    })
+                    .set(WindowPlugin {
+                        primary_window: Some(Window {
+                            title: APP_NAME.to_owned(),
+                            ..default()
+                        }),
+                        ..default()
+                    })
+                    .set(RaveEngineLib::common::core::assets::asset_plugin())
+                    .set(RaveEngineLib::common::core::render_plugin()),
+            )
             .add_plugins(lightyear::prelude::client::ClientPlugins {
                 tick_duration: core::time::Duration::from_secs_f64(1.0 / 60.0),
             })

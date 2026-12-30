@@ -53,6 +53,7 @@ impl Plugin for ClientPlugin {
         }
 
         app.init_resource::<crate::client::ui::ChatboxState>()
+            .add_message::<LeaveGame>()
             .init_resource::<crate::client::ui::chat_container::ChatContState>()
             .init_resource::<crate::client::ui::chat_container::ChatPanelState>()
             .init_resource::<crate::client::ui::chat_container::LocalUsername>()
@@ -136,6 +137,12 @@ impl Plugin for ClientPlugin {
             .add_systems(Update, cleanup_orphaned_visuals)
             .add_systems(Update, (reset_playtest_transient_state, crate::client::avatar::reset_on_exit))
             .add_systems(Update, crate::client::ui::toggle_main_menu.run_if(is_playtesting))
+            .add_systems(
+                PostUpdate,
+                leave_client
+                    .before(ConnectionSystems::Send)
+                    .run_if(|| app_mode() == "client"),
+            )
             .init_resource::<crate::scripting::userdata::mouse::CursorRay>()
             .init_resource::<super::tool_scripts::PendingToolActivation>()
             .add_systems(

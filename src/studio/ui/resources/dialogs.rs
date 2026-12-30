@@ -40,6 +40,7 @@ pub fn save_file_dialog(filter_label: &str) -> Option<std::path::PathBuf> {
 pub enum FileDialogResult {
     BrowseSavePath(std::path::PathBuf),
     OpenFile(std::path::PathBuf),
+    OpenRemote(Box<crate::studio::edit::EditStudioDownload>),
     SaveAs(std::path::PathBuf),
     Cancel,
 }
@@ -62,7 +63,10 @@ impl Default for FileDialogState {
 pub fn handle_file_dialog_results(
     mut commands: Commands,
     file_dialog_state: Res<FileDialogState>,
-    mut onboarding_data: ResMut<crate::studio::ui::panels::onboarding::OnboardingData>,
+    (mut onboarding_data, mut publish_window): (
+        ResMut<crate::studio::ui::panels::onboarding::OnboardingData>,
+        ResMut<crate::studio::publish::PublishWindow>,
+    ),
     mut next_onboarding_state: ResMut<NextState<crate::studio::tools::OnboardingState>>,
     mut graphics_settings: ResMut<crate::common::core::performance::GraphicsSettings>,
     vrtx_save_settings: Res<VrtxSaveSettings>,
@@ -168,15 +172,54 @@ pub fn handle_file_dialog_results(
                     .is_open
                     .store(false, std::sync::atomic::Ordering::Relaxed);
             }
-            FileDialogResult::OpenFile(path) => {
-                let open_path_str = path.display().to_string();
-                if let Ok(state) =
-                    crate::common::core::vrtx::VrtxFileState::load_from_file(&open_path_str)
-                {
+            open @ (FileDialogResult::OpenFile(_) | FileDialogResult::OpenRemote(_)) => {
+                let state = match open {
+                    FileDialogResult::OpenFile(path) => {
+                        let path_text = path.display().to_string();
+                        crate::common::core::vrtx::VrtxFileState::load_from_file(&path_text)
+                            .inspect(|_| {
+                                onboarding_data.save_path = path_text;
+                                if publish_window.is_editing() {
+                                    if let Some(name) = path.file_stem() {
+                                        onboarding_data.name = name.to_string_lossy().into_owned();
+                                    }
+                                    onboarding_data.description.clear();
+                                    *publish_window = crate::studio::publish::PublishWindow::default();
+                                }
+                            })
+                    }
+                    FileDialogResult::OpenRemote(download) => {
+                        let crate::studio::edit::EditStudioDownload {
+                            target,
+                            project,
+                            title,
+                            description,
+                        } = *download;
+                        let title = if title.trim().is_empty() {
+                            format!("Place #{}", target.game_id)
+                        } else {
+                            title
+                        };
+                        onboarding_data.name.clone_from(&title);
+                        onboarding_data.description.clone_from(&description);
+                        onboarding_data.save_path.clear();
+                        *publish_window = crate::studio::publish::PublishWindow::default();
+                        publish_window.title = title;
+                        publish_window.description = description;
+                        publish_window.editing_game_id = Some(target.game_id);
+                        publish_window.editing_base_url = target.base_url;
+                        commands.insert_resource(crate::studio::tools::Selection::default());
+                        commands.insert_resource(crate::studio::tools::UndoRedoHistory::default());
+                        commands.insert_resource(super::ActiveScriptEditor::default());
+                        next_onboarding_state.set(crate::studio::tools::OnboardingState::Inactive);
+                        Ok(project)
+                    }
+                    _ => unreachable!(),
+                };
+                if let Ok(state) = state {
                     tool_scene.despawn(&mut commands);
                     tool_objects::restore_tools(&mut commands, tool_scene.starter_pack(), state.tools);
                     let is_logged_in = auth_store.is_logged_in();
-                    onboarding_data.save_path = open_path_str;
                     if onboarding_data.quick_open {
                         onboarding_data.quick_open = false;
                         next_onboarding_state.set(crate::studio::tools::OnboardingState::Inactive);

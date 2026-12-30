@@ -16,7 +16,17 @@ https://rust-lang.org/tools/install/
 
 Clone our repo, run `cargo build` (`cargo build` builds as debug, which is faster but may run worse and leave a bigger footprint in the disk; compile with the flag `--release` for a smaller file but longer compilation time), and **copy the `assets` folder you'll find the root of the project and paste it in `/target/[...]/`**. THIS IS A VERY IMPORTANT STEP!
 
-You can now launch the executable!
+Launch VERTEXIA Studio with `cargo run --bin VertexiaStudio` or open the `VertexiaStudio` executable (`VertexiaStudio.exe` on Windows).
+
+In Studio, sign in and choose **File → Open from Website…**. Select one of your games to load its latest published VRTX file. Use **Save As…** to make a local copy or **Publish to VERTEXIA** to update the game.
+
+## Unstable releases
+
+Release archives contain VERTEXIA Studio, the RaveEngine client and server, and the assets they use. Extract the full archive before running a binary. Choose the Windows or Linux x86-64 build, or the macOS build for Apple silicon or Intel.
+
+Install VERTEXIA Launcher 0.1.4 or newer for website edit links. The launcher handles the link, updates Studio, and opens the requested game. [Launcher prereleases](https://github.com/VertexiaGame/launcher/releases)
+
+Pushes to the release workflow's branches publish `unstable-<commit>` prereleases. Manual runs build the same archives as Actions artifacts.
 
 ## AI assistance disclosure
 

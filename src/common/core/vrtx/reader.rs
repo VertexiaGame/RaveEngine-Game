@@ -51,9 +51,12 @@ fn read_string_u16(r: &mut impl Read) -> std::io::Result<String> {
 }
 
 fn read_string_u32(r: &mut impl Read) -> std::io::Result<String> {
-    let len = read_u32(r)? as usize;
-    let mut bytes = vec![0u8; len];
-    r.read_exact(&mut bytes)?;
+    let len = u64::from(read_u32(r)?);
+    let mut bytes = Vec::new();
+    r.take(len).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != len {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
@@ -448,6 +451,10 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
     file.read_to_end(&mut data)?;
     debug!("load_from_file: Read {} bytes from {}", data.len(), path);
 
+    load_from_bytes(&data)
+}
+
+pub fn load_from_bytes(data: &[u8]) -> std::io::Result<VrtxFileState> {
     if data.len() >= 4 && &data[0..4] == b"VRTX" {
         let mut reader = BufReader::new(&data[4..]);
         let version = read_u32(&mut reader)?;
@@ -481,7 +488,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         };
 
         debug!("load_from_file: Expecting {} bricks", count);
-        let mut bricks = Vec::with_capacity(count as usize);
+        let mut bricks = Vec::new();
         for _ in 0..count {
             bricks.push(read_brick(&mut reader, version)?);
         }
@@ -489,7 +496,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         let mut scripts = Vec::new();
         if version >= 4 {
             let script_count = read_u32(&mut reader)?;
-            scripts.reserve(script_count as usize);
             for _ in 0..script_count {
                 scripts.push(read_script(&mut reader, version)?);
             }
@@ -504,7 +510,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         let mut images = Vec::new();
         if version >= 8 {
             let image_count = read_u32(&mut reader)?;
-            images.reserve(image_count as usize);
             for _ in 0..image_count {
                 images.push(read_image(&mut reader, version)?);
             }
@@ -513,7 +518,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         let mut meshes = Vec::new();
         if version >= 9 {
             let mesh_count = read_u32(&mut reader)?;
-            meshes.reserve(mesh_count as usize);
             for _ in 0..mesh_count {
                 meshes.push(read_mesh(&mut reader, version)?);
             }
@@ -522,7 +526,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         let mut textures = Vec::new();
         if version >= 10 {
             let texture_count = read_u32(&mut reader)?;
-            textures.reserve(texture_count as usize);
             for _ in 0..texture_count {
                 textures.push(read_texture(&mut reader)?);
             }
@@ -531,7 +534,6 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         let mut sounds = Vec::new();
         if version >= 14 {
             let sound_count = read_u32(&mut reader)?;
-            sounds.reserve(sound_count as usize);
             for _ in 0..sound_count {
                 sounds.push(read_sound(&mut reader)?);
             }
@@ -601,7 +603,7 @@ pub fn load_from_file(path: &str) -> std::io::Result<VrtxFileState> {
         })
     } else if data.len() >= 4 && &data[0..4] == b"GCPF" {
         debug!("load_from_file: Detected legacy GCPF (Godot) file format");
-        let decompressed = super::godot::decompress_gcpf_file(&data)?;
+        let decompressed = super::godot::decompress_gcpf_file(data)?;
         debug!(
             "load_from_file: Successfully decompressed GCPF file into {} bytes",
             decompressed.len()

@@ -11,6 +11,9 @@ pub(super) fn draw_publishing(
     queries: &UiQueries,
     studio_auth_creds: Option<&StoredCredentials>,
 ) {
+    if !ui_state.publish_window.open {
+        ui_state.publish_window.poll();
+    }
     if ui_state.publish_window.open {
         let publish_ukey = studio_auth_creds
             .map(|c| c.ukey.clone())

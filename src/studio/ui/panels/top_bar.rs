@@ -40,7 +40,7 @@ pub(in crate::studio::ui) fn draw_top_bar(
                         .ui(ui, |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             ui.label(
-                                egui::RichText::new("Studio")
+                                egui::RichText::new(crate::studio::APP_NAME)
                                     .size(14.0)
                                     .family(theme::medium(ui))
                                     .color(theme::INK),
@@ -79,20 +79,20 @@ pub(in crate::studio::ui) fn draw_top_bar(
         .inner_margin(egui::Margin::symmetric(9, 4))
         .show(ui, |ui| {
             ui.add_enabled_ui(!onboarding_active, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.horizontal(|ui| {
+                ribbon_row(ui, true, |ui| {
+                    ribbon_row(ui, false, |ui| {
                         ribbon::transform_tools(ui, state, icons);
                     });
-                    ui.horizontal(|ui| {
+                    ribbon_row(ui, false, |ui| {
                         components::toolbar_separator(ui);
                         draw_snap(ui, &mut res.snap_config);
                     });
-                    ui.horizontal(|ui| {
+                    ribbon_row(ui, false, |ui| {
                         components::toolbar_separator(ui);
                         let add = components::toolbar_button(ui, icons.add_tex, "Add", false);
                         ribbon::insert_palette(&add, res, state, queries, icons, auth_creds);
                     });
-                    ui.horizontal(|ui| {
+                    ribbon_row(ui, false, |ui| {
                         components::toolbar_separator(ui);
                         ribbon::play_controls(ui, res, state, queries, icons, auth_creds);
                     });
@@ -100,6 +100,15 @@ pub(in crate::studio::ui) fn draw_top_bar(
             });
         });
     components::divider(ui);
+}
+
+fn ribbon_row(ui: &mut egui::Ui, wrap: bool, add_contents: impl FnOnce(&mut egui::Ui)) {
+    let size = egui::vec2(
+        ui.available_size_before_wrap().x,
+        components::TOOLBAR_BUTTON_HEIGHT,
+    );
+    let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(wrap);
+    ui.allocate_ui_with_layout(size, layout, add_contents);
 }
 
 fn draw_status(

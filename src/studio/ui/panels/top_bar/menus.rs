@@ -364,9 +364,10 @@ pub(super) fn file(
         ui.close();
     }
     if ui
-        .add_enabled(!is_open, egui::Button::new("Open..."))
+        .add_enabled(!is_open && !publish_window.publishing, egui::Button::new("Open..."))
         .clicked()
     {
+        state.open_website.open = false;
         file_dialog_state
             .is_open
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -382,12 +383,28 @@ pub(super) fn file(
         });
         ui.close();
     }
+    let can_open_website = is_logged_in
+        && !is_open
+        && !publish_window.publishing
+        && *res.physics_state != crate::common::game::physics::PhysicsSimulationState::Running;
+    let open_website = ui.add_enabled(can_open_website, egui::Button::new("Open from Website…"));
+    let open_website = if is_logged_in {
+        open_website
+    } else {
+        open_website.on_disabled_hover_text("Sign in to VERTEXIA to open your games.")
+    };
+    if open_website.clicked() {
+        publish_window.open = false;
+        state.open_website.show();
+        ui.close();
+    }
     ui.separator();
     let publish_res = ui
         .add_enabled(is_logged_in, egui::Button::new("Publish to VERTEXIA"))
         .on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
     if publish_res.clicked() {
         if is_logged_in {
+            state.open_website.open = false;
             if publish_window.title.trim().is_empty() && !onboarding_data.name.trim().is_empty() {
                 publish_window.title = onboarding_data.name.clone();
             }

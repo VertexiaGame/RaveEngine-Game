@@ -33,26 +33,6 @@ fn url_decode(s: &str) -> String {
     }
     out
 }
-pub fn try_extract_edit_target_from_args() -> Option<(i32, String)> {
-    for arg in std::env::args().skip(1) {
-        let lower = arg.to_lowercase();
-        if lower.starts_with("vertexia-studio://") || lower.starts_with("vertexia://") {
-            let Some(q) = arg.split('?').nth(1) else {
-                continue;
-            };
-            let game_raw = parse_query_param(q, "game").or_else(|| parse_query_param(q, "game_id"))?;
-            let game_id: i32 = game_raw.trim().parse().ok()?;
-            if game_id <= 0 {
-                continue;
-            }
-            let base = parse_query_param(q, "base")
-                .or_else(|| parse_query_param(q, "api"))
-                .unwrap_or_default();
-            return Some((game_id, base.trim().trim_end_matches('/').to_string()));
-        }
-    }
-    None
-}
 pub fn urlencoding(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {

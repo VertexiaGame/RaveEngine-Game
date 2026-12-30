@@ -15,6 +15,8 @@ use bevy::camera_controller::free_camera::FreeCameraPlugin;
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 
+pub const APP_NAME: &str = "VERTEXIA Studio";
+
 pub struct StudioPlugin;
 
 impl Plugin for StudioPlugin {
@@ -106,6 +108,7 @@ impl Plugin for StudioPlugin {
             .init_resource::<ui::resources::PlayInClientProcesses>()
             .init_resource::<ui::resources::PlaytestBackup>()
             .init_resource::<ui::resources::FileDialogState>()
+            .init_resource::<edit::OpenWebsiteWindow>()
             .init_resource::<ui::panels::output::OutputPanelState>()
             .init_resource::<tools::SnapConfig>()
             .init_resource::<tools::UndoRedoHistory>()
@@ -202,7 +205,10 @@ impl Plugin for StudioPlugin {
             )
             .add_observer(ui::resources::start_playtest_client_scripts)
             .add_observer(ui::resources::stop_playtest_client_scripts)
-            .add_systems(EguiPrimaryContextPass, ui::studio_ui);
+            .add_systems(
+                EguiPrimaryContextPass,
+                ui::studio_ui.after(crate::client::ui::draw_main_menu),
+            );
     }
 }
 

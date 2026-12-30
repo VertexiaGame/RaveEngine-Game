@@ -15,6 +15,33 @@ use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use lightyear::prelude::*;
 
+#[derive(Message)]
+pub struct LeaveGame;
+
+pub(crate) fn leave_client(
+    mut requests: MessageReader<LeaveGame>,
+    clients: Query<Entity, (With<Client>, Or<(With<Connected>, With<Connecting>)>)>,
+    mut disconnect_queued: Local<bool>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if *disconnect_queued {
+        exit.write(AppExit::Success);
+        return;
+    }
+    if requests.read().next().is_none() {
+        return;
+    }
+    if clients.is_empty() {
+        exit.write(AppExit::Success);
+        return;
+    }
+    for entity in &clients {
+        commands.trigger(Disconnect { entity });
+    }
+    *disconnect_queued = true;
+}
+
 pub(crate) fn on_client_connected(
     trigger: On<Add, Connected>,
     query: Query<&LocalId>,
@@ -217,5 +244,100 @@ pub(crate) fn handle_auth_success(
             );
             local_username.0 = success.username.clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod leave_tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use lightyear::prelude::client::{ClientPlugins, NetcodeClient};
+    use lightyear::prelude::server::{
+        ClientOf, NetcodeServer, Server, ServerPlugins, ServerUdpIo, Start,
+    };
+    use std::net::UdpSocket;
+    use std::time::Duration;
+
+    #[test]
+    fn leave_notifies_the_server_before_exiting() {
+        let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let server_addr = probe.local_addr().unwrap();
+        drop(probe);
+        let tick_duration = Duration::from_secs_f64(1.0 / 60.0);
+
+        let mut server = App::new();
+        server
+            .add_plugins((MinimalPlugins, StatesPlugin, ServerPlugins { tick_duration }))
+            .add_plugins(crate::common::net::ProtocolPlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(tick_duration));
+        let server_entity = server.world_mut().spawn((
+            Server::default(),
+            ServerUdpIo::default(),
+            LocalAddr(server_addr),
+            NetcodeServer::new(lightyear::prelude::server::NetcodeConfig::default()),
+            Transport::new(PriorityConfig::default()),
+        )).id();
+        server.finish();
+        server.cleanup();
+        server.world_mut().trigger(Start { entity: server_entity });
+
+        let mut client = App::new();
+        client
+            .add_plugins((MinimalPlugins, StatesPlugin, ClientPlugins { tick_duration }))
+            .add_plugins(crate::common::net::ProtocolPlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(tick_duration))
+            .add_message::<LeaveGame>()
+            .add_systems(PostUpdate, leave_client.before(ConnectionSystems::Send));
+        let client_entity = client.world_mut().spawn((
+            Client::default(),
+            UdpIo::default(),
+            NetcodeClient::new(
+                Authentication::Manual {
+                    server_addr,
+                    client_id: 1,
+                    private_key: [0; 32],
+                    protocol_id: 0,
+                },
+                lightyear::prelude::client::NetcodeConfig::default(),
+            ).unwrap(),
+            LocalAddr("127.0.0.1:0".parse().unwrap()),
+            PeerAddr(server_addr),
+            Transport::new(PriorityConfig::default()),
+        )).id();
+        client.finish();
+        client.cleanup();
+        client.world_mut().trigger(Connect { entity: client_entity });
+
+        for _ in 0..120 {
+            client.update();
+            server.update();
+            if client.world().get::<Connected>(client_entity).is_some() {
+                break;
+            }
+        }
+        assert!(client.world().get::<Connected>(client_entity).is_some());
+        let server_peer = server.world_mut()
+            .query_filtered::<Entity, (With<ClientOf>, With<Connected>)>()
+            .single(server.world()).unwrap();
+
+        client.world_mut().write_message(LeaveGame);
+        client.update();
+        assert!(client.should_exit().is_none());
+        assert!(client.world().get::<Disconnected>(client_entity).is_some());
+
+        client.update();
+        assert_eq!(client.should_exit(), Some(AppExit::Success));
+        server.update();
+        assert!(server.world().get::<Connected>(server_peer).is_none());
+    }
+
+    #[test]
+    fn leave_exits_without_a_connection() {
+        let mut app = App::new();
+        app.add_message::<LeaveGame>().add_systems(PostUpdate, leave_client);
+        app.world_mut().write_message(LeaveGame);
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
     }
 }

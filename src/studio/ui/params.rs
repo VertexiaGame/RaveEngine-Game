@@ -83,6 +83,8 @@ pub struct UiStateResources<'w> {
     pub auth_store: ResMut<'w, crate::studio::auth::StudioAuthStore>,
     pub avatar_ui: ResMut<'w, crate::studio::avatar_display::AvatarUi>,
     pub publish_window: ResMut<'w, crate::studio::publish::PublishWindow>,
+    pub(crate) open_website: ResMut<'w, crate::studio::edit::OpenWebsiteWindow>,
+    pub edit_place: Option<ResMut<'w, crate::studio::edit::EditStudioState>>,
 }
 
 #[derive(SystemParam)]

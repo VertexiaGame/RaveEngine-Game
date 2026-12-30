@@ -16,6 +16,13 @@ pub struct StudioGameEntry {
     pub description: String,
 }
 
+#[derive(Default)]
+pub(super) struct StudioGameList {
+    requested_for: Option<(String, String)>,
+    receiver: Option<crossbeam_channel::Receiver<Result<Vec<StudioGameEntry>, String>>>,
+    result: Option<Result<Vec<StudioGameEntry>, String>>,
+}
+
 #[derive(Resource)]
 pub struct PublishWindow {
     pub open: bool,
@@ -27,11 +34,7 @@ pub struct PublishWindow {
     pub editing_game_id: Option<i32>,
     pub editing_base_url: String,
     pub show_create_form: bool,
-    games: Vec<StudioGameEntry>,
-    games_loading: bool,
-    games_error: Option<String>,
-    games_fetched_for: Option<String>,
-    games_receiver: Option<crossbeam_channel::Receiver<Result<Vec<StudioGameEntry>, String>>>,
+    games: StudioGameList,
     receiver: Option<crossbeam_channel::Receiver<Result<i32, String>>>,
 }
 
@@ -47,11 +50,7 @@ impl Default for PublishWindow {
             editing_game_id: None,
             editing_base_url: String::new(),
             show_create_form: false,
-            games: Vec::new(),
-            games_loading: false,
-            games_error: None,
-            games_fetched_for: None,
-            games_receiver: None,
+            games: StudioGameList::default(),
             receiver: None,
         }
     }
@@ -234,7 +233,7 @@ fn normalize_publish_base(base: &str) -> String {
     }
 }
 
-fn fetch_publish_games(base: &str, ukey: &str) -> Result<Vec<StudioGameEntry>, String> {
+fn fetch_studio_games(base: &str, ukey: &str) -> Result<Vec<StudioGameEntry>, String> {
     let base = normalize_publish_base(base);
     let client = crate::common::net::api::blocking_client(Duration::from_secs(12))?;
     let url = format!("{base}/api/v1/studio/games");
@@ -278,49 +277,97 @@ fn fetch_publish_games(base: &str, ukey: &str) -> Result<Vec<StudioGameEntry>, S
     Ok(games)
 }
 
-fn poll_publish_games(window: &mut PublishWindow) {
-    if let Some(rx) = window.games_receiver.as_ref() {
-        if let Ok(result) = rx.try_recv() {
-            window.games_receiver = None;
-            window.games_loading = false;
-            match result {
-                Ok(games) => {
-                    window.games = games;
-                    window.games_error = None;
+impl StudioGameList {
+    pub(super) fn poll(&mut self, base: &str, ukey: &str) {
+        if !self
+            .requested_for
+            .as_ref()
+            .is_some_and(|(requested_base, requested_key)| {
+                requested_base == base && requested_key == ukey
+            })
+        {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            self.requested_for = Some((base.to_owned(), ukey.to_owned()));
+            self.receiver = Some(rx);
+            self.result = None;
+            let base = base.to_owned();
+            let ukey = ukey.to_owned();
+            std::thread::spawn(move || {
+                let _ = tx.send(fetch_studio_games(&base, &ukey));
+            });
+        }
+        if let Some(receiver) = &self.receiver {
+            self.result = Some(match receiver.try_recv() {
+                Ok(result) => result,
+                Err(crossbeam_channel::TryRecvError::Empty) => return,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    Err("The connection closed before Studio received your games.".into())
                 }
-                Err(e) => {
-                    window.games_error = Some(e);
-                }
-            }
+            });
+            self.receiver = None;
         }
     }
 }
 
-fn ensure_publish_games(window: &mut PublishWindow, base: &str, ukey: &str) {
-    if ukey.trim().is_empty() {
-        return;
-    }
-    let fingerprint = format!("{base}\0{ukey}");
-    if window.games_fetched_for.as_deref() != Some(fingerprint.as_str()) {
-        window.games = Vec::new();
-        window.games_error = None;
-        window.games_loading = false;
-        window.games_receiver = None;
-        window.games_fetched_for = Some(fingerprint);
-    }
-    if !window.games_loading
-        && window.games_receiver.is_none()
-        && window.games_error.is_none()
-        && window.games.is_empty()
-    {
-        window.games_loading = true;
-        let (tx, rx) = crossbeam_channel::unbounded();
-        window.games_receiver = Some(rx);
-        let base = normalize_publish_base(base);
-        let ukey = ukey.to_string();
-        std::thread::spawn(move || {
-            let _ = tx.send(fetch_publish_games(&base, &ukey));
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_picker_returns_the_clicked_game() {
+        let ctx = egui::Context::default();
+        let mut list = StudioGameList {
+            result: Some(Ok(vec![
+                StudioGameEntry {
+                    id: 17,
+                    name: "First place".into(),
+                    description: String::new(),
+                },
+                StudioGameEntry {
+                    id: 29,
+                    name: "Second place".into(),
+                    description: String::new(),
+                },
+            ])),
+            ..Default::default()
+        };
+        let mut selected = None;
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                selected = list.draw(ui, "Pick a game to open", "Open");
+            });
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(640.0, 480.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), &mut draw);
+        let output = ctx.run(input.clone(), &mut draw);
+        let position = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Second place" => {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            let mut input = input.clone();
+            input.events.push(egui::Event::PointerMoved(position));
+            input.events.push(egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let _ = ctx.run(input, &mut draw);
+        }
+        assert_eq!(selected.unwrap().id, 29);
     }
 }
 
@@ -338,10 +385,8 @@ pub fn draw_publish_window(
     let base_norm = normalize_publish_base(base);
     let showing_picker = window.editing_game_id.is_none() && !window.show_create_form;
     if showing_picker {
-        ensure_publish_games(window, &base_norm, ukey);
-        poll_publish_games(window);
+        window.games.poll(&base_norm, ukey);
     }
-    let games_snapshot = window.games.clone();
     let mut request = None;
     let mut cancelled = false;
     let mut select_game: Option<StudioGameEntry> = None;
@@ -380,7 +425,6 @@ pub fn draw_publish_window(
                         draw_picker_view(
                             ui,
                             window,
-                            &games_snapshot,
                             &mut select_game,
                             &mut goto_create,
                             &mut cancelled,
@@ -550,72 +594,11 @@ fn draw_create_view(
 fn draw_picker_view(
     ui: &mut egui::Ui,
     window: &mut PublishWindow,
-    games: &[StudioGameEntry],
     select_game: &mut Option<StudioGameEntry>,
     goto_create: &mut bool,
     cancelled: &mut bool,
 ) {
-    ui.label(egui::RichText::new("Your games").size(18.0).strong());
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("Pick a game to update").size(12.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Refresh").clicked() {
-                window.games_error = None;
-                window.games_loading = false;
-                window.games_receiver = None;
-                window.games_fetched_for = None;
-            }
-        });
-    });
-    ui.add_space(8.0);
-    if window.games_loading && games.is_empty() && window.games_error.is_none() {
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Spinner::new().size(16.0));
-            ui.label(egui::RichText::new("Loading your games").size(12.0));
-        });
-        ui.add_space(8.0);
-    }
-    if let Some(err) = window.games_error.clone() {
-        ui.label(egui::RichText::new(err).size(12.0).color(theme::ERROR));
-        ui.add_space(4.0);
-        if ui.button("Retry").clicked() {
-            window.games_error = None;
-            window.games_loading = false;
-            window.games_receiver = None;
-            window.games_fetched_for = None;
-        }
-        ui.add_space(4.0);
-    }
-    if !window.games_loading && games.is_empty() && window.games_error.is_none() {
-        ui.label(egui::RichText::new("You have no games yet").size(12.0));
-        ui.add_space(8.0);
-    }
-    if !games.is_empty() {
-        egui::ScrollArea::vertical()
-            .max_height((ui.ctx().content_rect().height() * 0.45).min(280.0))
-            .show(ui, |ui| {
-                for game in games {
-                    let mut display = game.name.trim().to_string();
-                    if display.is_empty() {
-                        display = format!("Game #{}", game.id);
-                    } else if display.chars().count() > 32 {
-                        display = display.chars().take(32).collect::<String>();
-                    }
-                    if ui
-                        .add_sized(
-                            egui::vec2(ui.available_width(), 56.0),
-                            egui::Button::new(display),
-                        )
-                        .on_hover_text(format!("Update game #{}", game.id))
-                        .clicked()
-                    {
-                        *select_game = Some(game.clone());
-                    }
-                }
-            });
-        ui.add_space(8.0);
-    }
+    *select_game = window.games.draw(ui, "Pick a game to update", "Update");
     draw_status(ui, window);
     if ui
         .add_sized(
@@ -629,5 +612,81 @@ fn draw_picker_view(
     ui.add_space(4.0);
     if ui.button("Cancel").clicked() {
         *cancelled = true;
+    }
+}
+
+impl StudioGameList {
+    pub(super) fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        prompt: &str,
+        action: &str,
+    ) -> Option<StudioGameEntry> {
+        ui.label(egui::RichText::new("Your games").size(18.0).strong());
+        ui.add_space(4.0);
+        let refresh = ui
+            .horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(prompt).size(12.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small_button("Refresh").clicked()
+                })
+                .inner
+            })
+            .inner;
+        ui.add_space(8.0);
+        if refresh {
+            *self = Self::default();
+            return None;
+        }
+
+        match &self.result {
+            None => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::Spinner::new().size(16.0));
+                    ui.label(egui::RichText::new("Loading your games").size(12.0));
+                });
+            }
+            Some(Err(error)) => {
+                ui.label(egui::RichText::new(error).size(12.0).color(theme::ERROR));
+                ui.add_space(4.0);
+                if ui.button("Retry").clicked() {
+                    *self = Self::default();
+                }
+            }
+            Some(Ok(games)) if games.is_empty() => {
+                ui.label(egui::RichText::new("You have no games yet").size(12.0));
+            }
+            Some(Ok(games)) => {
+                let selected = egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() * 0.45).min(280.0))
+                    .show(ui, |ui| {
+                        let mut selected = None;
+                        for game in games {
+                            let mut display = game.name.trim().to_string();
+                            if display.is_empty() {
+                                display = format!("Game #{}", game.id);
+                            } else if display.chars().count() > 32 {
+                                display = display.chars().take(32).collect::<String>();
+                            }
+                            if ui
+                                .add_sized(
+                                    egui::vec2(ui.available_width(), 56.0),
+                                    egui::Button::new(display),
+                                )
+                                .on_hover_text(format!("{action} game #{}", game.id))
+                                .clicked()
+                            {
+                                selected = Some(game.clone());
+                            }
+                        }
+                        selected
+                    })
+                    .inner;
+                ui.add_space(8.0);
+                return selected;
+            }
+        }
+        ui.add_space(8.0);
+        None
     }
 }
