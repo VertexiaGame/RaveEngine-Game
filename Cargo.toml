@@ -12,15 +12,15 @@ name = "RaveEngineLib"
 path = "src/lib.rs"
 
 [[bin]]
-name = "RaveEngineStudio"
+name = "VertexiaStudio"
 path = "src/bin/studio.rs"
 
 [[bin]]
-name = "RaveEngineClient"
+name = "VertexiaClient"
 path = "src/bin/client.rs"
 
 [[bin]]
-name = "RaveEngineServer"
+name = "VertexiaServer"
 path = "src/bin/server.rs"
 
 [dependencies]
