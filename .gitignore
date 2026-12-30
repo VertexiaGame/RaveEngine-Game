@@ -10,6 +10,7 @@ dist
 **/mutants.out*/
 
 *.lock
+!/Cargo.lock
 *.bat
 *.vrtx
 
