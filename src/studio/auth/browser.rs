@@ -33,33 +33,6 @@ fn url_decode(s: &str) -> String {
     }
     out
 }
-pub fn try_extract_code_from_args() -> Option<(String, String)> {
-    for arg in std::env::args().skip(1) {
-        let lower = arg.to_lowercase();
-        if lower.starts_with("vertexia-studio://") || lower.starts_with("vertexia://") {
-            if let Some(q) = arg.split('?').nth(1) {
-                let code = parse_query_param(q, "code");
-                let state = parse_query_param(q, "state").unwrap_or_default();
-                if let Some(c) = code {
-                    if !c.is_empty() {
-                        return Some((c, state));
-                    }
-                }
-            }
-        }
-        if arg.contains("code=") && (arg.starts_with("http://") || arg.starts_with("vertexia")) {
-            if let Some(q) = arg.split('?').nth(1) {
-                if let Some(c) = parse_query_param(q, "code") {
-                    let state = parse_query_param(q, "state").unwrap_or_default();
-                    if !c.is_empty() {
-                        return Some((c, state));
-                    }
-                }
-            }
-        }
-    }
-    None
-}
 pub fn try_extract_edit_target_from_args() -> Option<(i32, String)> {
     for arg in std::env::args().skip(1) {
         let lower = arg.to_lowercase();

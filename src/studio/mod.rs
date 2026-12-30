@@ -70,7 +70,6 @@ impl Plugin for StudioPlugin {
                 Update,
                 (
                     auth::poll_studio_auth_flow,
-                    auth::check_uri_auth_on_update,
                     discord::tick_discord_presence,
                     avatar_display::poll_auth,
                     avatar_display::apply_image,

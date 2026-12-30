@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use bevy::audio::{
-    AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, Decodable, PlaybackSettings, Source,
+    AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, Decodable, GlobalVolume, PlaybackSettings, Source,
     SpatialAudioSink, SpatialScale, Volume,
 };
 use bevy::log::{info, warn};
@@ -254,12 +254,14 @@ pub fn apply_live_sound_settings(
     sounds: Query<(Entity, &Sound, Option<&SoundVoice>)>,
     mut sinks: Query<&mut AudioSink>,
     mut spatial_sinks: Query<&mut SpatialAudioSink>,
+    master: Option<Res<GlobalVolume>>,
 ) {
+    let master = master.as_deref().map_or(Volume::Linear(1.0), |master| master.volume);
     for (entity, sound, voice_opt) in &sounds {
         if voice_opt.is_none() || !sound.playing {
             continue;
         }
-        let volume = Volume::Linear(sound.linear_volume());
+        let volume = Volume::Linear(sound.linear_volume()) * master;
         let speed = sound.clamped_speed();
         if let Ok(mut sink) = sinks.get_mut(entity) {
             sink.set_volume(volume);

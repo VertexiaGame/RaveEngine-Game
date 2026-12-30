@@ -10,6 +10,10 @@ use lightyear::prelude::{Connected, MessageSender};
 use super::health::paint_health_bar;
 use super::main_menu::{MainMenuState, icon_uv};
 use super::tool_thumbnails::ToolThumbnails;
+use super::visuals::{
+    CARD_RADIUS, HUD_INSET, RAIL, SECONDARY_TEXT, SURFACE, SURFACE_HOVER, hover_progress,
+    medium_font, style_scrollbar, ui_scale,
+};
 
 const SLOT_SIZE: f32 = 62.0;
 const SELECTED_SIZE: f32 = 72.0;
@@ -18,9 +22,6 @@ const ROW_HEIGHT: f32 = 88.0;
 const SHIELD_SIZE: f32 = 68.0;
 const HEALTH_SIZE: egui::Vec2 = egui::vec2(300.0, 30.0);
 const HUD_WIDTH: f32 = 500.0;
-const PANEL_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(61, 61, 61, 153);
-const SHIELD_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(61, 61, 61, 76);
-const SELECTED_BORDER: egui::Color32 = egui::Color32::from_gray(224);
 const SHIELD_PNG: &[u8] = include_bytes!("../../../assets/content/game/ui/stuff/2nd.png");
 const BACKPACK_PNG: &[u8] = include_bytes!("../../../assets/content/game/ui/stuff/back.png");
 const SLOT_KEYS: [(KeyCode, KeyCode); TOOL_HOTBAR_SLOTS] = [
@@ -79,9 +80,9 @@ pub(crate) fn draw_tool_hud(
         None
     };
 
-    let scale = (ctx.content_rect().width() / HUD_WIDTH).min(1.0);
+    let scale = ui_scale(ctx.content_rect().size());
     let clicked = egui::Area::new(egui::Id::new("client_tool_hud"))
-        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -10.0 * scale))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -(HUD_INSET * scale).round()))
         .movable(false)
         .fade_in(false)
         .show(ctx, |ui| {
@@ -106,7 +107,14 @@ pub(crate) fn draw_tool_hud(
             let bag_center = row_center + egui::vec2(edge, 0.0);
             let bag_rect =
                 egui::Rect::from_center_size(bag_center, egui::Vec2::splat(SLOT_SIZE * scale));
-            ui.painter().rect_filled(bag_rect, 4.0 * scale, PANEL_FILL);
+            let bag_response = ui.interact(bag_rect, ui.id().with("backpack"), egui::Sense::click())
+                .on_hover_text("Backpack");
+            let bag_hover = hover_progress(&bag_response);
+            ui.painter().rect_filled(
+                bag_rect,
+                (CARD_RADIUS * scale).round(),
+                SURFACE.lerp_to_gamma(SURFACE_HOVER, bag_hover),
+            );
             paint_icon(
                 ui.painter(),
                 backpack,
@@ -114,9 +122,7 @@ pub(crate) fn draw_tool_hud(
                 egui::vec2(38.0, 43.0) * scale,
             );
 
-            if ui.interact(bag_rect, ui.id().with("backpack"), egui::Sense::click())
-                .on_hover_text("Backpack").clicked() && can_toggle
-            {
+            if bag_response.clicked() && can_toggle {
                 textures.backpack_open = !textures.backpack_open;
             }
             let mut clicked = None;
@@ -127,22 +133,26 @@ pub(crate) fn draw_tool_hud(
                         0.0,
                     );
                 let selected = equipped == Some(slot);
-                let size = if selected { SELECTED_SIZE } else { SLOT_SIZE };
-                let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size * scale));
+                let slot_id = ui.id().with(slot);
+                let hit_side = if selected { SELECTED_SIZE } else { SLOT_SIZE };
                 if can_toggle && id.is_some() {
+                    let hit_rect = egui::Rect::from_center_size(center, egui::Vec2::splat(hit_side * scale));
                     let response = ui
-                        .interact(rect, ui.id().with(slot), egui::Sense::CLICK)
+                        .interact(hit_rect, slot_id, egui::Sense::CLICK)
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     if response.clicked_by(egui::PointerButton::Primary) {
                         clicked = Some(slot);
                     }
                 }
-                paint_slot(ui.painter(), rect, slot, thumbnail, selected, scale);
+                let selection = ctx.animate_bool_with_time(slot_id.with("selection"), selected, 0.14);
+                let side = egui::lerp(SLOT_SIZE..=SELECTED_SIZE, selection) * scale;
+                let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(side));
+                paint_slot(ui.painter(), rect, slot, thumbnail, selection, scale);
                 if let Some(name) = loadout.and_then(|loadout| loadout.name(slot)) {
                     let label_rect = rect.shrink(5.0 * scale);
                     ui.painter().with_clip_rect(label_rect).text(
                         label_rect.center(), egui::Align2::CENTER_CENTER, name,
-                        egui::FontId::proportional(12.0 * scale), egui::Color32::WHITE,
+                        medium_font(ctx, (12.0 * scale).round()), egui::Color32::WHITE,
                     );
                 }
             }
@@ -152,12 +162,26 @@ pub(crate) fn draw_tool_hud(
 
     let mut backpack_slot = None;
     if textures.backpack_open && can_toggle {
-        egui::Window::new("Backpack")
+        egui::Window::new(egui::RichText::new("Backpack").font(medium_font(ctx, 14.0 * scale)))
             .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -135.0 * scale))
             .collapsible(false)
+            .default_width((260.0 * scale).round())
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(SURFACE)
+                    .corner_radius((CARD_RADIUS * scale).round())
+                    .inner_margin(egui::Margin::same((HUD_INSET * scale).round() as i8))
+                    .stroke(egui::Stroke::NONE),
+            )
             .open(&mut textures.backpack_open)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                style_scrollbar(ui, (2.0 * scale).round().max(1.0), 5.0 * scale, 0.0);
+                let style = ui.style_mut();
+                style.override_font_id = Some(egui::FontId::proportional(14.0 * scale));
+                style.spacing.item_spacing.y = (5.0 * scale).round();
+                style.spacing.interact_size = (egui::vec2(40.0, 24.0) * scale).round();
+                style.spacing.button_padding = (egui::vec2(8.0, 3.0) * scale).round();
+                egui::ScrollArea::vertical().max_height((240.0 * scale).round()).show(ui, |ui| {
                     if let Some(loadout) = loadout.filter(|loadout| loadout.slots().iter().any(Option::is_some)) {
                         for (slot, &id) in loadout.slots().iter().enumerate() {
                             if let Some(id) = id {
@@ -196,32 +220,32 @@ fn paint_slot(
     rect: egui::Rect,
     slot: usize,
     thumbnail: Option<egui::TextureId>,
-    selected: bool,
+    selection: f32,
     scale: f32,
 ) {
-    let radius = 4.0 * scale;
-    painter.rect_filled(rect, radius, PANEL_FILL);
+    let radius = (CARD_RADIUS * scale).round();
+    painter.rect_filled(rect, radius, SURFACE);
     if let Some(texture) = thumbnail {
         painter.add(
             egui::epaint::RectShape::filled(rect, radius, egui::Color32::WHITE)
                 .with_texture(texture, icon_uv()),
         );
     }
-    if selected {
+    if selection > 0.0 {
         painter.rect_stroke(
             rect,
             radius,
-            egui::Stroke::new(2.0 * scale, SELECTED_BORDER),
+            egui::Stroke::new(2.0 * scale, SECONDARY_TEXT.gamma_multiply(selection)),
             egui::StrokeKind::Inside,
         );
     }
-    let inset = if selected { 6.0 } else { 4.0 };
+    let inset = egui::lerp(4.0..=6.0, selection);
     painter.text(
         rect.min + egui::vec2(inset, inset) * scale,
         egui::Align2::LEFT_TOP,
         slot + 1,
-        egui::FontId::proportional(14.0 * scale),
-        egui::Color32::WHITE,
+        medium_font(painter.ctx(), (14.0 * scale).round()),
+        SECONDARY_TEXT,
     );
 }
 
@@ -266,8 +290,8 @@ fn paint_shield(
     icon: Option<egui::TextureId>,
     scale: f32,
 ) {
-    painter.rect_filled(rect, 7.0 * scale, SHIELD_FILL);
-    let stroke = egui::Stroke::new(3.0 * scale, PANEL_FILL);
+    painter.rect_filled(rect, (CARD_RADIUS * scale).round(), RAIL);
+    let stroke = egui::Stroke::new(3.0 * scale, SURFACE);
     let inner = rect.shrink(stroke.width / 2.0);
     let center = inner.center();
     let half = inner.width() / 2.0;

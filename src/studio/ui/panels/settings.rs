@@ -391,7 +391,7 @@ fn draw_account_tab(
             auth_store.credentials = None;
             *auth_flow = Default::default();
         }
-    } else if auth_flow.state.is_some() {
+    } else if auth_flow.is_polling {
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(16.0));
             ui.label("Waiting for browser authentication...");

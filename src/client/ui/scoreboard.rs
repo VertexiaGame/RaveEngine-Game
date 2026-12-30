@@ -1,6 +1,13 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
+use super::visuals::{
+    CARD_RADIUS, HUD_GAP, HUD_INSET, RAIL, SECONDARY_TEXT, SURFACE, hud_icon_button, medium_font,
+    panel_visibility, style_scrollbar, ui_scale,
+};
+
+const SCOREBOARD_WIDTH: f32 = 258.0;
+
 #[derive(Default)]
 pub struct ScoreboardCache {
     names: Vec<String>,
@@ -18,7 +25,9 @@ pub struct ScoreboardPanelState {
     pub visible: bool,
 }
 impl Default for ScoreboardPanelState {
-    fn default() -> Self { Self { visible: true } }
+    fn default() -> Self {
+        Self { visible: true }
+    }
 }
 
 pub fn draw_scoreboard(
@@ -35,32 +44,7 @@ pub fn draw_scoreboard(
         .ld_handle
         .get_or_insert_with(|| asset_server.load("content/game/ui/stuff/ld.png"))
         .clone();
-    if let Some(mut ld_image) = images.get_mut(&ld_handle) {
-        if !matches!(ld_image.sampler, bevy::image::ImageSampler::Descriptor(_)) {
-            let format = ld_image.texture_descriptor.format;
-            if format == bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb
-                || format == bevy::render::render_resource::TextureFormat::Rgba8Unorm
-            {
-                if let Some(ref mut data) = ld_image.data {
-                    for chunk in data.chunks_exact_mut(4) {
-                        let a = chunk[3] as f32 / 255.0;
-                        chunk[0] = (chunk[0] as f32 * a) as u8;
-                        chunk[1] = (chunk[1] as f32 * a) as u8;
-                        chunk[2] = (chunk[2] as f32 * a) as u8;
-                    }
-                }
-            }
-            ld_image.sampler =
-                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-                    address_mode_u: bevy::image::ImageAddressMode::ClampToEdge,
-                    address_mode_v: bevy::image::ImageAddressMode::ClampToEdge,
-                    mag_filter: bevy::image::ImageFilterMode::Linear,
-                    min_filter: bevy::image::ImageFilterMode::Linear,
-                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
-                    ..default()
-                });
-        }
-    }
+    super::main_menu::prepare_icon(&ld_handle, &mut images);
     let ld_tex = if let Some(tex) = textures.ld_tex {
         tex
     } else {
@@ -86,23 +70,7 @@ pub fn draw_scoreboard(
     });
 
     let screen_rect = ctx.content_rect();
-    let screen_width = screen_rect.width();
-
-    let scale_factor = (screen_width / 1280.0).clamp(0.7, 1.2);
-
-    let base_width = (240.0 * scale_factor).round();
-    let horizontal_margin = (14.0 * scale_factor).round();
-
-    let header_v_margin = (8.0 * scale_factor).round();
-    let header_inner_width = base_width - (horizontal_margin * 2.0);
-    let header_font_size = (13.0 * scale_factor).max(11.0).round();
-
-    let player_v_margin = (4.0 * scale_factor).round();
-    let player_inner_width = base_width - (horizontal_margin * 2.0);
-    let player_font_size = (11.0 * scale_factor).max(10.0).round();
-
-    let item_spacing = (5.0 * scale_factor).round();
-    let max_height = (260.0 * scale_factor).round();
+    let scale_factor = ui_scale(screen_rect.size());
 
     let mut changed = false;
     let mut count = 0;
@@ -128,212 +96,306 @@ pub fn draw_scoreboard(
         }
     }
 
-    let bg_color = egui::Color32::from_rgba_unmultiplied(61, 61, 61, 102);
-
-    let is_bold_loaded = ctx.fonts(|f| {
-        f.families()
-            .contains(&egui::FontFamily::Name("Bold".into()))
-    });
-
-    let title_font = if is_bold_loaded {
-        egui::FontId::new(header_font_size, egui::FontFamily::Name("Bold".into()))
-    } else {
-        egui::FontId::new(header_font_size, egui::FontFamily::Proportional)
-    };
-
-    let player_font = if is_bold_loaded {
-        egui::FontId::new(player_font_size, egui::FontFamily::Name("Bold".into()))
-    } else {
-        egui::FontId::new(player_font_size, egui::FontFamily::Proportional)
-    };
-
-    let header_stats_font = if is_bold_loaded {
-        egui::FontId::new((10.5 * scale_factor).max(9.5).round(), egui::FontFamily::Name("Bold".into()))
-    } else {
-        egui::FontId::new((10.5 * scale_factor).max(9.5).round(), egui::FontFamily::Proportional)
-    };
-
     let ld_icon_size = {
         let max = (28.0 * scale_factor).round();
-        let mut size = egui::vec2(max, max);
-        if let Some(img) = images.get(&ld_handle) {
-            let w = img.width() as f32;
-            let h = img.height() as f32;
-            if w > 0.0 && h > 0.0 {
-                let aspect = w / h;
-                if aspect > 1.0 {
-                    size.y = max / aspect;
-                } else {
-                    size.x = max * aspect;
-                }
-            }
-        }
-        size
+        let size = images
+            .get(&ld_handle)
+            .map(|image| egui::vec2(image.width() as f32, image.height() as f32))
+            .filter(|size| size.x > 0.0 && size.y > 0.0)
+            .unwrap_or(egui::Vec2::splat(max));
+        size * (max / size.max_elem())
     };
 
-    let anim = ctx.animate_bool(egui::Id::new("scoreboard_visible"), panel_state.visible);
-
+    let inset = (HUD_INSET * scale_factor).round();
     let button_resp = egui::Area::new(egui::Id::new("client_menu_button_area"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-10.0, 10.0))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-inset, inset))
         .show(ctx, |ui| {
-            let button_size = egui::vec2((52.0 * scale_factor).round(), (52.0 * scale_factor).round());
-            let (rect, response) = ui.allocate_exact_size(button_size, egui::Sense::CLICK);
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            let visual_bg = if response.hovered() {
-                egui::Color32::from_rgba_unmultiplied(81, 81, 81, 150)
-            } else {
-                bg_color
-            };
-            ui.painter().rect_filled(rect, (4.0 * scale_factor).round(), visual_bg);
-            let icon_rect =
-                egui::Rect::from_center_size(rect.center(), ld_icon_size);
-            ui.painter().image(
-                ld_tex,
-                icon_rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-            response
+            hud_icon_button(ui, ld_tex, ld_icon_size, scale_factor)
         })
         .inner;
     if button_resp.clicked() {
         panel_state.visible = !panel_state.visible;
     }
 
-    if anim <= 0.01 {
+    let anim = panel_visibility(
+        ctx,
+        egui::Id::new("scoreboard_visible"),
+        panel_state.visible,
+    );
+    let origin = scoreboard_origin(button_resp.rect, scale_factor);
+    let height = (250.0 * scale_factor)
+        .round()
+        .min(screen_rect.bottom() - origin.y);
+    if anim <= 0.01 || height <= 61.0 * scale_factor {
         return;
     }
 
-    let scoreboard_top = (10.0 + 52.0 * scale_factor + 8.0 * scale_factor).round();
-    let bg_anim = egui::Color32::from_rgba_unmultiplied(61, 61, 61, (102.0 * anim).round() as u8);
-    let title_a = (255.0 * anim).round() as u8;
-    let stats_a = (190.0 * anim).round() as u8;
-    let player_a = (210.0 * anim).round() as u8;
     egui::Area::new(egui::Id::new("client_scoreboard_area"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-10.0, scoreboard_top))
+        .fixed_pos(origin - egui::vec2(0.0, HUD_GAP * scale_factor * (1.0 - anim)))
+        .fade_in(false)
+        .interactable(panel_state.visible)
         .show(ctx, |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(0.0, item_spacing);
-
-                egui::Frame::NONE
-                    .fill(bg_anim)
-                    .corner_radius((4.0 * scale_factor).round())
-                    .inner_margin(egui::Margin::symmetric(
-                        horizontal_margin.round() as i8,
-                        header_v_margin.round() as i8,
-                    ))
-                    .show(ui, |ui| {
-                        ui.set_width(header_inner_width);
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new("Scoreboard")
-                                        .color(egui::Color32::from_rgba_unmultiplied(
-                                            255, 255, 255, title_a,
-                                        ))
-                                        .font(title_font.clone()),
-                                )
-                                .selectable(false),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new("W/O")
-                                                .color(egui::Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, stats_a,
-                                                ))
-                                                .font(header_stats_font.clone()),
-                                        )
-                                        .selectable(false),
-                                    );
-                                    ui.add_space((10.0 * scale_factor).round());
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new("K/O")
-                                                .color(egui::Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, stats_a,
-                                                ))
-                                                .font(header_stats_font.clone()),
-                                        )
-                                        .selectable(false),
-                                    );
-                                },
-                            );
-                        });
-                    });
-
-                egui::ScrollArea::vertical()
-                    .max_height(max_height)
-                    .auto_shrink([true, false])
-                    .show(ui, |ui| {
-                        ui.set_width(base_width);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(0.0, item_spacing);
-
-                            for (idx, username) in cache.names.iter().enumerate() {
-                                let (k, w) = if idx < 2 {
-                                    ("12", "1")
-                                } else if idx % 2 == 0 {
-                                    ("12", "1")
-                                } else {
-                                    ("1", "12")
-                                };
-                                let row_bg = bg_anim;
-                                egui::Frame::NONE
-                                    .fill(row_bg)
-                                    .corner_radius((4.0 * scale_factor).round())
-                                    .inner_margin(egui::Margin::symmetric(
-                                        horizontal_margin.round() as i8,
-                                        player_v_margin.round() as i8,
-                                    ))
-                                    .show(ui, |ui| {
-                                        ui.set_width(player_inner_width);
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(username)
-                                                        .color(egui::Color32::from_rgba_unmultiplied(
-                                                            255, 255, 255, title_a,
-                                                        ))
-                                                        .font(player_font.clone()),
-                                                )
-                                                .selectable(false),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(w)
-                                                                .color(egui::Color32::from_rgba_unmultiplied(
-                                                                    255, 255, 255, player_a,
-                                                                ))
-                                                                .font(player_font.clone()),
-                                                        )
-                                                        .selectable(false),
-                                                    );
-                                                    ui.add_space((14.0 * scale_factor).round());
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(k)
-                                                                .color(egui::Color32::from_rgba_unmultiplied(
-                                                                    255, 255, 255, player_a,
-                                                                ))
-                                                                .font(player_font.clone()),
-                                                        )
-                                                        .selectable(false),
-                                                    );
-                                                },
-                                            );
-                                        });
-                                    });
-                            }
-                        });
-                    });
-            });
+            ui.multiply_opacity(anim);
+            draw_scoreboard_panel(ui, &cache.names, scale_factor, height);
         });
+}
+
+fn scoreboard_origin(button: egui::Rect, scale: f32) -> egui::Pos2 {
+    let inset = (HUD_INSET * scale).round();
+    egui::pos2(
+        button.right() + inset - (SCOREBOARD_WIDTH * scale).round(),
+        button.bottom() + (HUD_GAP * scale).round() - inset,
+    )
+}
+
+fn draw_scoreboard_panel(ui: &mut egui::Ui, names: &[String], scale: f32, height: f32) {
+    let width = (SCOREBOARD_WIDTH * scale).round();
+    let padding = (HUD_INSET * scale).round();
+    let radius = (CARD_RADIUS * scale).round();
+    let gap = (5.0 * scale).round();
+    let row_width = width - 2.0 * padding;
+    let (panel, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+
+    let rail_width = (6.0 * scale).round();
+    let rail = egui::Rect::from_min_max(
+        egui::pos2(panel.right() - rail_width, panel.top()),
+        panel.right_bottom(),
+    );
+    let rail_radius = (3.0 * scale).round() as u8;
+    ui.painter().rect_filled(
+        rail,
+        egui::CornerRadius {
+            ne: rail_radius,
+            se: rail_radius,
+            nw: 0,
+            sw: 0,
+        },
+        RAIL,
+    );
+
+    let content = egui::Rect::from_min_max(
+        panel.min + egui::Vec2::splat(padding),
+        panel.max - egui::vec2(0.0, padding),
+    );
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+    let thumb_width = (2.0 * scale).round().max(1.0);
+    let outer_margin = ((rail_width - thumb_width) / 2.0).floor();
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, gap);
+    style_scrollbar(
+        &mut ui,
+        thumb_width,
+        padding - thumb_width - outer_margin,
+        outer_margin,
+    );
+
+    let font_size = 14.0 * scale;
+    let heading = medium_font(ui.ctx(), font_size);
+    let username = medium_font(ui.ctx(), 13.0 * scale);
+    let body = egui::FontId::proportional(font_size);
+    let header_height = (36.0 * scale).round();
+    let row_height = (24.0 * scale).round();
+    let (header, _) =
+        ui.allocate_exact_size(egui::vec2(row_width, header_height), egui::Sense::hover());
+    draw_score_row(
+        ui.painter(),
+        header,
+        radius,
+        scale,
+        ["Scoreboard", "K/O", "W/O"],
+        [&heading, &heading],
+    );
+
+    egui::ScrollArea::vertical()
+        .id_salt("scoreboard_players")
+        .max_height(content.height() - header_height - gap)
+        .auto_shrink([false, false])
+        .show_rows(&mut ui, row_height, names.len(), |ui, rows| {
+            for index in rows {
+                let (knockouts, wipeouts) = if index >= 2 && index % 2 == 1 {
+                    ("1", "12")
+                } else {
+                    ("12", "1")
+                };
+                let (row, _) =
+                    ui.allocate_exact_size(egui::vec2(row_width, row_height), egui::Sense::hover());
+                draw_score_row(
+                    ui.painter(),
+                    row,
+                    radius,
+                    scale,
+                    [&names[index], knockouts, wipeouts],
+                    [&username, &body],
+                );
+            }
+        });
+}
+
+fn draw_score_row(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    scale: f32,
+    [name, knockouts, wipeouts]: [&str; 3],
+    [name_font, stat_font]: [&egui::FontId; 2],
+) {
+    painter.rect_filled(rect, radius, SURFACE);
+    let padding = (5.0 * scale).round();
+    let column_width = (40.0 * scale).round();
+    let name_x = rect.left() + padding;
+    let wipeouts_x = rect.right() - padding;
+    let knockouts_x = wipeouts_x - column_width;
+    let name_width = knockouts_x - column_width - name_x;
+    for (text, font, color, x, anchor, width) in [
+        (
+            name,
+            name_font,
+            egui::Color32::WHITE,
+            name_x,
+            egui::Align2::LEFT_CENTER,
+            name_width,
+        ),
+        (
+            knockouts,
+            stat_font,
+            SECONDARY_TEXT,
+            knockouts_x,
+            egui::Align2::RIGHT_CENTER,
+            column_width,
+        ),
+        (
+            wipeouts,
+            stat_font,
+            SECONDARY_TEXT,
+            wipeouts_x,
+            egui::Align2::RIGHT_CENTER,
+            column_width,
+        ),
+    ] {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+        job.wrap.max_width = width;
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        let pos = anchor
+            .anchor_size(egui::pos2(x, rect.center().y), galley.size())
+            .min;
+        painter.galley_with_override_text_color(
+            pos + egui::vec2(0.0, scale),
+            galley.clone(),
+            egui::Color32::from_black_alpha(64),
+        );
+        painter.galley(pos, galley, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoreboard_header_follows_toggle_at_different_scales() {
+        for (viewport, expected_scale) in [
+            (egui::vec2(360.0, 640.0), 0.5625),
+            (egui::vec2(640.0, 360.0), 360.0 / 540.0),
+            (egui::vec2(1280.0, 720.0), 1.0),
+            (egui::vec2(1920.0, 600.0), 600.0 / 720.0),
+            (egui::vec2(1920.0, 1080.0), 1.2),
+        ] {
+            let ctx = egui::Context::default();
+            let scale = ui_scale(viewport);
+            assert!((scale - expected_scale).abs() < 0.001);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(21.0, 17.0), viewport)),
+                ..Default::default()
+            };
+            let draw = |ui: &mut egui::Ui| {
+                let ctx = ui.ctx();
+                let inset = (HUD_INSET * scale).round();
+                let button = egui::Area::new(egui::Id::new("test_scoreboard_button"))
+                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-inset, inset))
+                    .fade_in(false)
+                    .show(ctx, |ui| {
+                        hud_icon_button(
+                            ui,
+                            egui::TextureId::Managed(0),
+                            egui::vec2(28.0, 28.0),
+                            scale,
+                        )
+                    })
+                    .inner;
+                egui::Area::new(egui::Id::new("test_aligned_scoreboard"))
+                    .fixed_pos(scoreboard_origin(button.rect, scale))
+                    .fade_in(false)
+                    .show(ctx, |ui| {
+                        draw_scoreboard_panel(ui, &["Player".to_owned()], scale, 250.0)
+                    });
+            };
+            let _ = ctx.run_ui(input.clone(), draw);
+            let output = ctx.run_ui(input, draw);
+            let rects: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == SURFACE => Some(rect.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rects.len(), 3);
+            let [button, header, player] = rects[..] else {
+                unreachable!()
+            };
+            assert!((header.right() - button.right()).abs() < 0.1);
+            assert!((player.right() - button.right()).abs() < 0.1);
+            assert!((header.top() - button.bottom() - (HUD_GAP * scale).round()).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn scoreboard_rows_share_stat_columns_and_truncate_long_names() {
+        let ctx = egui::Context::default();
+        let names = ["long_username".repeat(12), "PlayerTwo".to_owned()];
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            draw_scoreboard_panel(ui, &names, 1.0, 250.0);
+        });
+
+        let mut cards = Vec::new();
+        let mut texts = Vec::new();
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == SURFACE => cards.push(rect.rect),
+                egui::Shape::Text(text) if text.override_text_color.is_none() => texts.push(text),
+                _ => {}
+            }
+        }
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].size(), egui::vec2(238.0, 36.0));
+        for row in &cards[1..] {
+            assert_eq!(row.size(), egui::vec2(238.0, 24.0));
+            assert_eq!(row.left(), cards[0].left());
+        }
+        for pair in cards.windows(2) {
+            assert_eq!(pair[1].top() - pair[0].bottom(), 5.0);
+        }
+        assert!(texts.iter().any(|text| text.galley.elided));
+        let text_size = |label| {
+            let text = texts
+                .iter()
+                .find(|text| text.galley.text() == label)
+                .unwrap();
+            text.galley.job.sections[0].format.font_id.size
+        };
+        assert_eq!(text_size("PlayerTwo"), 13.0);
+        assert_eq!(text_size("Scoreboard"), 14.0);
+        assert_eq!(text_size("12"), 14.0);
+        for (heading, value) in [("K/O", "12"), ("W/O", "1")] {
+            let right_edge = |label| {
+                let text = texts
+                    .iter()
+                    .find(|text| text.galley.text() == label)
+                    .unwrap();
+                text.pos.x + text.galley.size().x
+            };
+            assert!((right_edge(heading) - right_edge(value)).abs() <= 0.5);
+        }
+    }
 }

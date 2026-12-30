@@ -144,7 +144,7 @@ impl ViewDistance {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone, PartialEq, Eq)]
 pub struct GraphicsSettings {
     pub ssao: bool,
     pub bloom: bool,

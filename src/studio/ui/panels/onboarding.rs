@@ -269,7 +269,7 @@ pub fn draw_onboarding(
                                 let _ = crate::studio::auth::start_studio_auth_flow(auth_flow);
                             }
                         });
-                    } else if auth_flow.state.is_some() {
+                    } else if auth_flow.is_polling {
                         ui.vertical_centered(|ui| {
                             ui.add(egui::Spinner::new().size(28.0).color(theme::ACCENT));
                             ui.add_space(10.0);

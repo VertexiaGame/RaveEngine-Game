@@ -187,7 +187,7 @@ pub fn auto_login_for_edit(
     if store.is_logged_in() {
         return;
     }
-    if flow.receiver.is_some() || flow.state.is_some() || flow.is_polling {
+    if flow.is_polling {
         return;
     }
     if flow.error.is_some() {

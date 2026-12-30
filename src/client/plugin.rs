@@ -199,10 +199,11 @@ impl Plugin for ClientPlugin {
                 crate::client::ui::draw_scoreboard,
                 crate::client::ui::draw_chatbox,
                 crate::client::ui::tool_hotbar::draw_tool_hud
-                    .after(crate::client::ui::draw_chat_container),
+                    .after(crate::client::ui::draw_chat_container)
+                    .after(crate::client::ui::draw_main_menu),
                 crate::client::ui::draw_chat_container,
-                crate::client::ui::draw_main_menu,
-                crate::client::ui::draw_shift_lock_cursor,
+                crate::client::ui::draw_main_menu.after(crate::client::ui::draw_chatbox),
+                crate::client::ui::draw_shift_lock_cursor.after(crate::client::ui::draw_main_menu),
                 draw_nametags,
             )
                 .run_if(is_playtesting),

@@ -70,21 +70,22 @@ fn rounded_vertical_gradient(
 }
 
 pub(super) fn paint_health_bar(ui: &egui::Ui, rect: egui::Rect, scale: f32, life: &PlayerLife) {
-    let fraction = if life.is_alive() {
+    let target = if life.is_alive() {
         life.health() / life.max_health()
     } else {
         0.0
     };
+    let fraction = ui.ctx().animate_value_with_time(
+        ui.id().with(("health", life.generation())),
+        target.clamp(0.0, 1.0),
+        0.20,
+    );
     let painter = ui.painter();
-    let outer_radius = 6.0 * scale;
+    let outer_radius = super::visuals::CARD_RADIUS * scale;
     let stroke_width = 2.0 * scale;
     let inner_rect = rect.shrink(stroke_width);
     let inner_radius = outer_radius - stroke_width;
-    painter.rect_filled(
-        rect,
-        outer_radius,
-        egui::Color32::from_rgba_unmultiplied(61, 61, 61, 153),
-    );
+    painter.rect_filled(rect, outer_radius, super::visuals::SURFACE);
     let fill = egui::Rect::from_min_size(
         inner_rect.min,
         egui::vec2(inner_rect.width() * fraction, inner_rect.height()),
@@ -102,13 +103,6 @@ pub(super) fn paint_health_bar(ui: &egui::Ui, rect: egui::Rect, scale: f32, life
         egui::StrokeKind::Inside,
     );
 
-    let medium = egui::FontFamily::Name("Medium".into());
-    let has_medium = ui.fonts(|fonts| fonts.families().contains(&medium));
-    let family = if has_medium {
-        medium
-    } else {
-        egui::FontFamily::Proportional
-    };
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -117,7 +111,7 @@ pub(super) fn paint_health_bar(ui: &egui::Ui, rect: egui::Rect, scale: f32, life
         } else {
             "Respawning…"
         },
-        egui::FontId::new(14.0 * scale, family),
+        super::visuals::medium_font(ui.ctx(), (14.0 * scale).round()),
         egui::Color32::WHITE,
     );
 }

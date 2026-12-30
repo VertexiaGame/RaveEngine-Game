@@ -11,9 +11,16 @@ use crate::common::net::messages::{GameChannel, ResetCharacterRequest};
 use crate::common::net::player_life::PlayerLife;
 use lightyear::prelude::MessageSender;
 
-const ICON_PATHS: [(&str, &str); 7] = [
+use super::visuals::{
+    CARD_RADIUS, SECONDARY_TEXT, SURFACE, SURFACE_HOVER, hover_progress, medium_font,
+    panel_visibility, ui_scale,
+};
+
+mod settings;
+use settings::{MenuSettings, SettingsParams};
+
+const ICON_PATHS: [(&str, &str); 6] = [
     ("players", "content/game/ui/stuff/players.png"),
-    ("settings", "content/game/ui/stuff/settings.png"),
     ("report", "content/game/ui/stuff/report.png"),
     ("linkto", "content/game/ui/stuff/linkto.png"),
     ("close", "content/game/ui/stuff/close.png"),
@@ -24,44 +31,52 @@ const ICON_PATHS: [(&str, &str); 7] = [
 const MENU_WIDTH: f32 = 506.0;
 const MENU_HEIGHT: f32 = 450.0;
 const ROW_HEIGHT: f32 = 48.0;
+const TAB_HEIGHT: f32 = 35.0;
+const TAB_BORDER: f32 = 2.0;
 const PILL_HEIGHT: f32 = 40.0;
 const INSET: f32 = 4.0;
 const GAP: f32 = 10.0;
 const PAD: f32 = 10.0;
-const RADIUS: f32 = 4.0;
 const ICON_LEFT: f32 = 6.0;
 const TEXT_LEFT: f32 = 48.0;
 const NAME_LEFT: f32 = 58.0;
 const ICON_SLOT: f32 = 32.0;
 const TAB_FONT_SIZE: f32 = 20.0;
 const NAME_FONT_SIZE: f32 = 16.0;
-const MENU_ANIM_TIME: f32 = 0.1;
-const MENU_SLIDE: f32 = 60.0;
+const MENU_SLIDE: f32 = 16.0;
+const TAB_TRANSITION: f32 = 0.16;
 const HEADSHOT_MAX_BYTES: usize = 4 << 20;
 const HEADSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
 const PLAYERS_ICON: (f32, f32) = (32.0, 23.0);
-const SETTINGS_ICON: (f32, f32) = (32.0, 18.0);
 const REPORT_ICON: (f32, f32) = (23.0, 26.0);
 const LINKTO_ICON: (f32, f32) = (23.0, 23.0);
 const BUTTON_ICON: (f32, f32) = (32.0, 32.0);
 
 const MENU_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(61, 61, 61, 102);
-const ROW_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(61, 61, 61, 102);
+const ROW_BG: egui::Color32 = SURFACE;
 const PILL_SELECTED: egui::Color32 =
     egui::Color32::from_rgba_unmultiplied_const(224, 224, 224, 153);
 const PILL_SELECTED_HOVER: egui::Color32 =
     egui::Color32::from_rgba_unmultiplied_const(244, 244, 244, 180);
-const PILL_IDLE: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(61, 61, 61, 102);
-const PILL_IDLE_HOVER: egui::Color32 =
-    egui::Color32::from_rgba_unmultiplied_const(81, 81, 81, 150);
+const PILL_IDLE: egui::Color32 = SURFACE;
+const PILL_IDLE_HOVER: egui::Color32 = SURFACE_HOVER;
 const AVATAR_TILE: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(224, 224, 224, 153);
 const TEXT_DARK: egui::Color32 = egui::Color32::from_rgb(61, 61, 61);
-const TEXT_LIGHT: egui::Color32 = egui::Color32::from_rgb(224, 224, 224);
+const TEXT_LIGHT: egui::Color32 = SECONDARY_TEXT;
 
 #[derive(Resource, Default)]
 pub struct MainMenuState {
     pub visible: bool,
+    tab: MenuTab,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum MenuTab {
+    #[default]
+    Players,
+    Settings,
+    ReportAbuse,
 }
 
 #[derive(Default)]
@@ -206,7 +221,6 @@ fn refresh_roster(roster: &mut MenuRoster, players: &Query<(Ref<Player>, &Avatar
 
 struct MenuIcons {
     players: egui::TextureId,
-    settings: egui::TextureId,
     report: egui::TextureId,
     linkto: egui::TextureId,
     close: egui::TextureId,
@@ -243,7 +257,7 @@ impl MenuMetrics {
             inset: (INSET * scale).round(),
             gap: (GAP * scale).round(),
             pad: (PAD * scale).round(),
-            radius: (RADIUS * scale).round(),
+            radius: (CARD_RADIUS * scale).round(),
             icon_left: (ICON_LEFT * scale).round(),
             text_left: (TEXT_LEFT * scale).round(),
             name_left: (NAME_LEFT * scale).round(),
@@ -318,17 +332,11 @@ fn draw_pill(
     icon_size: (f32, f32),
     selected: bool,
 ) -> bool {
-    let response = ui.allocate_rect(rect, egui::Sense::click());
+    let response = ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let fill = match (selected, response.hovered()) {
-        (true, true) => PILL_SELECTED_HOVER,
-        (true, false) => PILL_SELECTED,
-        (false, true) => PILL_IDLE_HOVER,
-        (false, false) => PILL_IDLE,
-    };
-    painter.rect_filled(rect, m.radius, fill);
+    painter.rect_filled(rect, m.radius, pill_fill(selected, &response));
     let size = egui::vec2(icon_size.0 * m.scale, icon_size.1 * m.scale);
     let icon_rect = egui::Rect::from_min_size(
         egui::pos2(rect.min.x + m.icon_left, rect.center().y - size.y * 0.5),
@@ -345,48 +353,99 @@ fn draw_pill(
     response.clicked()
 }
 
+fn pill_fill(selected: bool, response: &egui::Response) -> egui::Color32 {
+    let hover = hover_progress(response);
+    if selected {
+        PILL_SELECTED.lerp_to_gamma(PILL_SELECTED_HOVER, hover)
+    } else {
+        PILL_IDLE.lerp_to_gamma(PILL_IDLE_HOVER, hover)
+    }
+}
+
 fn draw_tab_row(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     m: &MenuMetrics,
-    icons: &MenuIcons,
+    tab: &mut MenuTab,
 ) {
+    let height = (TAB_HEIGHT * m.scale).round();
     let (row, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), m.row_height),
+        egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
-        let width = (row.width() - m.inset * 2.0 - m.gap) * 0.5;
-        let players = egui::Rect::from_min_size(
-            egui::pos2(row.min.x + m.inset, row.min.y + m.inset),
-            egui::vec2(width, m.pill_height),
+    let width = (row.width() - 2.0 * m.gap) / 3.0;
+    let tabs = [
+        (0.0, MenuTab::Players, "Players"),
+        (1.0, MenuTab::Settings, "Settings"),
+        (2.0, MenuTab::ReportAbuse, "Report Abuse"),
+    ];
+    let responses = tabs.map(|(index, item, label)| {
+        let rect = egui::Rect::from_min_size(
+            row.min + egui::vec2(index * (width + m.gap), 0.0),
+            egui::vec2(width, height),
         );
-        let settings = egui::Rect::from_min_size(
-            egui::pos2(players.max.x + m.gap, players.min.y),
-            egui::vec2(width, m.pill_height),
-        );
-        draw_pill(
-            ui,
-            painter,
-            players,
-            m,
-            "Players",
-            icons.players,
-            PLAYERS_ICON,
-            true,
-        );
-        draw_pill(
-            ui,
-            painter,
-            settings,
-            m,
-            "Settings",
-            icons.settings,
-            SETTINGS_ICON,
-            false,
-        );
-        ui.advance_cursor_after_rect(row);
+        let response = ui
+            .interact(rect, ui.make_persistent_id(label), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            *tab = item;
+        }
+        (item, label, response)
     });
+
+    let active_index = responses.iter().position(|(item, _, _)| item == tab).unwrap_or_default();
+    let position = ui.ctx().animate_value_with_time(
+        ui.make_persistent_id("tab_highlight"),
+        active_index as f32,
+        TAB_TRANSITION,
+    );
+    let highlight = egui::Rect::from_min_size(
+        row.min + egui::vec2(position * (width + m.gap), 0.0),
+        egui::vec2(width, height),
+    );
+    let top = egui::Color32::from_rgba_unmultiplied(224, 224, 224, 51);
+    let mut gradient = egui::Mesh::default();
+    gradient.colored_vertex(highlight.left_top(), top);
+    gradient.colored_vertex(highlight.right_top(), top);
+    gradient.colored_vertex(highlight.right_bottom(), egui::Color32::TRANSPARENT);
+    gradient.colored_vertex(highlight.left_bottom(), egui::Color32::TRANSPARENT);
+    gradient.add_triangle(0, 1, 2);
+    gradient.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(gradient));
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            highlight.min,
+            egui::vec2(width, (TAB_BORDER * m.scale).round().max(1.0)),
+        ),
+        0.0,
+        TEXT_LIGHT,
+    );
+
+    for (item, label, response) in responses {
+        let active = *tab == item;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                active,
+                label,
+            )
+        });
+        if !active {
+            painter.rect_filled(
+                response.rect,
+                0.0,
+                egui::Color32::from_white_alpha(18).gamma_multiply(hover_progress(&response)),
+            );
+        }
+        painter.text(
+            response.rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            m.tab_font.clone(),
+            egui::Color32::WHITE,
+        );
+    }
 }
 
 fn draw_player_row(
@@ -466,7 +525,7 @@ fn draw_action_row(
     painter: &egui::Painter,
     m: &MenuMetrics,
     icons: &MenuIcons,
-) -> bool {
+) -> MenuAction {
     let (row, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), m.row_height),
         egui::Sense::hover(),
@@ -486,7 +545,7 @@ fn draw_action_row(
             egui::pos2(reset.max.x + m.gap, top),
             egui::vec2(width, m.pill_height),
         );
-        draw_pill(
+        let close_requested = draw_pill(
             ui,
             painter,
             close,
@@ -517,8 +576,21 @@ fn draw_action_row(
             false,
         );
         ui.advance_cursor_after_rect(row);
-        reset_requested
+        if close_requested {
+            MenuAction::Close
+        } else if reset_requested {
+            MenuAction::Reset
+        } else {
+            MenuAction::None
+        }
     }).inner
+}
+
+#[derive(PartialEq, Eq)]
+enum MenuAction {
+    None,
+    Close,
+    Reset,
 }
 
 pub fn draw_main_menu(
@@ -532,6 +604,7 @@ pub fn draw_main_menu(
     mut state: ResMut<MainMenuState>,
     local_life: Query<&PlayerLife, With<crate::client::LocalPlayer>>,
     mut reset_sender: Query<&mut MessageSender<ResetCharacterRequest>>,
+    mut settings_params: SettingsParams,
 ) {
     for (key, path) in ICON_PATHS {
         let handle = if let Some(handle) = textures.handles.get(key) {
@@ -559,23 +632,18 @@ pub fn draw_main_menu(
         return;
     };
 
-    let anim = ctx.animate_bool_with_time(
-        egui::Id::new("client_main_menu_visible"),
-        state.visible,
-        MENU_ANIM_TIME,
-    );
+    let anim = panel_visibility(ctx, egui::Id::new("client_main_menu_visible"), state.visible);
     if anim <= 0.01 {
         return;
     }
 
     refresh_roster(&mut roster, &players);
 
-    let screen_width = ctx.content_rect().width();
-    let scale = (screen_width / 1280.0).clamp(0.7, 1.2);
-    let m = MenuMetrics::new(scale);
+    let scale = ui_scale(ctx.content_rect().size());
+    let mut m = MenuMetrics::new(scale);
+    m.name_font = medium_font(ctx, m.name_font.size);
     let icons = MenuIcons {
         players: textures.ids["players"],
-        settings: textures.ids["settings"],
         report: textures.ids["report"],
         linkto: textures.ids["linkto"],
         close: textures.ids["close"],
@@ -587,11 +655,23 @@ pub fn draw_main_menu(
     let headshot_ids = &textures.headshots;
     let players = &roster.players;
 
-    let reset_requested = egui::Area::new(egui::Id::new("client_main_menu_area"))
+    let mut settings = settings_params.snapshot();
+    let action = egui::Area::new(egui::Id::new("client_main_menu_area"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, slide))
         .fade_in(false)
-        .show(ctx, |ui| show_menu(ui, &m, &icons, players, headshot_ids, anim)).inner;
-    if state.visible && reset_requested
+        .interactable(state.visible)
+        .show(ctx, |ui| {
+            show_menu(ui, &m, &icons, players, headshot_ids, anim, &mut state.tab, &mut settings)
+        })
+        .inner;
+    if !state.visible {
+        return;
+    }
+    settings_params.apply(settings);
+    if action == MenuAction::Close {
+        state.visible = false;
+    }
+    if action == MenuAction::Reset
         && let Some(life) = local_life.iter().next().filter(|life| life.is_alive())
         && let Some(mut sender) = reset_sender.iter_mut().next()
     {
@@ -607,39 +687,59 @@ fn show_menu(
     players: &[MenuPlayer],
     headshots: &HashMap<i32, egui::TextureId>,
     anim: f32,
-) -> bool {
+    tab: &mut MenuTab,
+    settings: &mut MenuSettings,
+) -> MenuAction {
     let (menu_rect, _) = ui.allocate_exact_size(m.menu_size, egui::Sense::hover());
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(anim);
     painter.rect_filled(menu_rect, m.radius, MENU_BG);
     let content = egui::Rect::from_min_max(
-        menu_rect.min + egui::vec2(m.pad, m.pad),
+        menu_rect.min + egui::vec2(m.pad, 0.0),
         menu_rect.max - egui::vec2(m.pad, m.pad),
     );
-    let max_players = ((content.height() - m.row_height * 2.0 - m.gap * 2.0)
-        / (m.row_height + m.gap))
+    let tab_height = (TAB_HEIGHT * m.scale).round();
+    let body_height = (content.height() - tab_height - m.row_height - 2.0 * m.gap).max(0.0);
+    let max_players = ((body_height + m.gap) / (m.row_height + m.gap))
         .floor()
         .max(0.0) as usize;
     let visible = players.len().min(max_players);
-    let filler = (content.height()
-        - m.row_height * (visible as f32 + 2.0)
-        - m.gap * (visible as f32 + 1.0))
-        .max(0.0);
+    let filler = body_height + m.gap - visible as f32 * (m.row_height + m.gap);
     ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, m.gap);
-        draw_tab_row(ui, &painter, m, icons);
-        for player in &players[..visible] {
-            draw_player_row(
-                ui,
-                &painter,
-                m,
-                icons,
-                headshots.get(&player.uid).copied(),
-                &player.username,
-                player.uid,
-            );
+        draw_tab_row(ui, &painter, m, tab);
+        match tab {
+            MenuTab::Players => {
+                for player in &players[..visible] {
+                    draw_player_row(
+                        ui,
+                        &painter,
+                        m,
+                        icons,
+                        headshots.get(&player.uid).copied(),
+                        &player.username,
+                        player.uid,
+                    );
+                }
+                ui.add_space(filler);
+            }
+            MenuTab::Settings => {
+                settings.draw(ui, m, body_height, anim);
+            }
+            MenuTab::ReportAbuse => {
+                let (body, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), body_height),
+                    egui::Sense::hover(),
+                );
+                painter.text(
+                    body.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "In-game reporting is unavailable.",
+                    m.name_font.clone(),
+                    TEXT_LIGHT,
+                );
+            }
         }
-        ui.add_space(filler);
         draw_action_row(ui, &painter, m, icons)
     }).inner
 }
@@ -680,7 +780,6 @@ mod tests {
     fn test_icons() -> MenuIcons {
         MenuIcons {
             players: egui::TextureId::Managed(0),
-            settings: egui::TextureId::Managed(1),
             report: egui::TextureId::Managed(2),
             linkto: egui::TextureId::Managed(3),
             close: egui::TextureId::Managed(4),
@@ -735,6 +834,15 @@ mod tests {
         rects
     }
 
+    fn text_position(output: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+    }
+
     #[test]
     fn menu_layout_follows_prototype_geometry() {
         let m = MenuMetrics::new(1.0);
@@ -753,7 +861,10 @@ mod tests {
             egui::Area::new(egui::Id::new("test_menu"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .fade_in(false)
-                .show(ctx, |ui| show_menu(ui, &m, &icons, &players, &headshots, 1.0));
+                .show(ctx, |ui| {
+                    show_menu(ui, &m, &icons, &players, &headshots, 1.0,
+                        &mut MenuTab::Players, &mut MenuSettings::default())
+                });
         };
         let _ = ctx.run(input.clone(), draw);
         let output = ctx.run(input, draw);
@@ -766,7 +877,7 @@ mod tests {
 
         let rows = rects_by_color(&output, ROW_BG, m.row_height);
         assert_eq!(rows.len(), 2);
-        assert_near(rows[0].min.y, menu.min.y + m.pad + m.row_height + m.gap);
+        assert_near(rows[0].min.y, menu.min.y + TAB_HEIGHT + m.gap);
         assert_near(rows[0].min.x, menu.min.x + m.pad);
         assert_near(rows[0].width(), inner_width);
         assert_near(rows[0].height(), m.row_height);
@@ -780,16 +891,22 @@ mod tests {
             assert_near(avatar.width(), m.row_height);
         }
 
-        let selected = rects_by_color(&output, PILL_SELECTED, m.pill_height);
-        assert_eq!(selected.len(), 2);
-        let players = selected[0];
-        let close = selected[1];
-        let tab_width = (inner_width - m.inset * 2.0 - m.gap) * 0.5;
-        assert_near(players.min.x, menu.min.x + m.pad + m.inset);
-        assert_near(players.min.y, menu.min.y + m.pad + m.inset);
-        assert_near(players.width(), tab_width);
-        assert_near(players.height(), m.pill_height);
+        let borders = rects_by_color(&output, TEXT_LIGHT, TAB_BORDER);
+        assert_eq!(borders.len(), 1);
+        let active = borders[0];
+        let tab_width = (inner_width - m.gap * 2.0) / 3.0;
+        assert_near(active.min.x, menu.min.x + m.pad);
+        assert_near(active.min.y, menu.min.y);
+        assert_near(active.width(), tab_width);
+        for (index, label) in ["Players", "Settings", "Report Abuse"].into_iter().enumerate() {
+            let pos = text_position(&output, label).unwrap();
+            assert_near(pos.x, active.center().x + index as f32 * (tab_width + m.gap));
+            assert_near(pos.y, menu.min.y + TAB_HEIGHT * 0.5);
+        }
 
+        let selected = rects_by_color(&output, PILL_SELECTED, m.pill_height);
+        assert_eq!(selected.len(), 1);
+        let close = selected[0];
         let action_width = (inner_width - m.inset * 2.0 - m.gap * 2.0) / 3.0;
         assert_near(close.min.x, menu.min.x + m.pad + m.inset);
         assert_near(close.width(), action_width);
@@ -797,13 +914,9 @@ mod tests {
         assert_near(close.max.y, menu.max.y - m.pad - m.inset);
 
         let idle = rects_by_color(&output, PILL_IDLE, m.pill_height);
-        assert_eq!(idle.len(), 3);
-        let settings = idle[0];
-        let reset = idle[1];
-        let leave = idle[2];
-        assert_near(settings.min.x, players.max.x + m.gap);
-        assert_near(settings.min.y, players.min.y);
-        assert_near(settings.width(), tab_width);
+        assert_eq!(idle.len(), 2);
+        let reset = idle[0];
+        let leave = idle[1];
         assert_near(reset.min.x, close.max.x + m.gap);
         assert_near(reset.min.y, close.min.y);
         assert_near(reset.width(), action_width);
@@ -816,7 +929,101 @@ mod tests {
             .iter()
             .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
             .count();
-        assert_eq!(text_count, 7);
+        assert_eq!(text_count, 8);
+    }
+
+    #[test]
+    fn settings_dropdown_selects_fullscreen_and_keeps_close_in_place() {
+        let metrics = MenuMetrics::new(1.0);
+        let icons = test_icons();
+        let players = test_players();
+        let headshots = HashMap::new();
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let mut tab = MenuTab::Players;
+        let mut settings = MenuSettings::default();
+        settings.fullscreen = Some(false);
+        let mut draw = |ctx: &egui::Context| {
+            egui::Area::new(egui::Id::new("settings_tab_test"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .fade_in(false)
+                .show(ctx, |ui| {
+                    show_menu(ui, &metrics, &icons, &players, &headshots, 1.0, &mut tab, &mut settings)
+                });
+        };
+        let _ = ctx.run(input.clone(), &mut draw);
+        let players_output = ctx.run(input.clone(), &mut draw);
+        let selected = rects_by_color(&players_output, PILL_SELECTED, metrics.pill_height);
+        let close = selected[0];
+        let pos = text_position(&players_output, "Settings").unwrap();
+        let click_at = |pos| {
+            let mut input = input.clone();
+            input.events.push(egui::Event::PointerMoved(pos));
+            for pressed in [true, false] {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            input
+        };
+        let report_pos = text_position(&players_output, "Report Abuse").unwrap();
+        let mut report_click = click_at(report_pos);
+        report_click.time = Some(0.10);
+        let report_output = ctx.run(report_click, &mut draw);
+        assert!(text_position(&report_output, "In-game reporting is unavailable.").is_some());
+
+        let mut mid_animation = input.clone();
+        mid_animation.time = Some(0.16);
+        let middle_output = ctx.run(mid_animation, &mut draw);
+        let middle_x = rects_by_color(&middle_output, TEXT_LIGHT, TAB_BORDER)[0].center().x;
+        let players_x = text_position(&players_output, "Players").unwrap().x;
+        assert!(middle_x > players_x && middle_x < report_pos.x);
+
+        let mut settled = input.clone();
+        settled.time = Some(0.40);
+        let settled_output = ctx.run(settled, &mut draw);
+        let active = rects_by_color(&settled_output, TEXT_LIGHT, TAB_BORDER)[0];
+        assert_near(active.center().x, report_pos.x);
+
+        let mut settings_click = click_at(pos);
+        settings_click.time = Some(0.50);
+        let _ = ctx.run(settings_click, &mut draw);
+        let mut settings_input = input.clone();
+        settings_input.time = Some(0.75);
+        settings_input.events.push(egui::Event::PointerMoved(egui::Pos2::ZERO));
+        let settings_output = ctx.run(settings_input, &mut draw);
+        let active = rects_by_color(&settings_output, TEXT_LIGHT, TAB_BORDER)[0];
+        assert_near(active.center().x, pos.x);
+        let settings_close = rects_by_color(&settings_output, PILL_SELECTED, metrics.pill_height)[0];
+        assert_near(settings_close.min.y, close.min.y);
+        assert!(text_position(&settings_output, "Window mode").is_some());
+
+        let trigger = text_position(&settings_output, "Windowed").unwrap();
+        let _ = ctx.run(click_at(trigger), &mut draw);
+        let popup_output = ctx.run(input.clone(), &mut draw);
+        let fullscreen = text_position(&popup_output, "Fullscreen").unwrap();
+        let _ = ctx.run(click_at(fullscreen), &mut draw);
+
+        let resized = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1920.0, 1080.0),
+            )),
+            ..input
+        };
+        let fullscreen_output = ctx.run(resized, &mut draw);
+        assert!(text_position(&fullscreen_output, "Windowed").is_none());
+        assert!(text_position(&fullscreen_output, "Fullscreen").is_some());
+        assert_eq!(settings.fullscreen, Some(true));
     }
 
     #[test]
@@ -836,15 +1043,16 @@ mod tests {
             let result = egui::Area::new(egui::Id::new("reset_menu_test"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .fade_in(false)
-                .show(ctx, |ui| show_menu(ui, &metrics, &icons, &[], &HashMap::new(), 1.0));
-            requested.set(result.inner);
+                .show(ctx, |ui| {
+                    show_menu(ui, &metrics, &icons, &[], &HashMap::new(), 1.0,
+                        &mut MenuTab::Players, &mut MenuSettings::default())
+                });
+            requested.set(result.inner == MenuAction::Reset);
         };
         let _ = ctx.run(input.clone(), draw);
         let output = ctx.run(input.clone(), draw);
-        let buttons = rects_by_color(&output, PILL_IDLE, metrics.pill_height);
-        assert_eq!(buttons.len(), 3);
-        for (button, expected) in [(buttons[2], false), (buttons[1], true)] {
-            let pos = button.center();
+        for (label, expected) in [("Leave", false), ("Reset", true)] {
+            let pos = text_position(&output, label).unwrap();
             let mut action_input = input.clone();
             action_input.events.push(egui::Event::PointerMoved(pos));
             for pressed in [true, false] {

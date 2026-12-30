@@ -1,38 +1,33 @@
-use super::browser::{open_browser, parse_query_param, try_extract_code_from_args, urlencoding};
+use super::browser::{open_browser, parse_query_param, urlencoding};
 use super::credentials::{StoredCredentials, load_studio_credentials, save_studio_credentials};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bevy::prelude::*;
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounded};
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 pub fn website_base() -> String {
     crate::common::net::api::api_base()
 }
-pub fn generate_state() -> String {
-    let bytes: [u8; 16] = rand::random();
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub fn exchange_code(code: &str) -> Result<StoredCredentials, String> {
-    exchange_code_with_base(code, &website_base())
-}
 #[derive(Resource)]
 pub struct StudioAuthFlow {
-    pub state: Option<String>,
     pub auth_url: Option<String>,
-    pub receiver: Option<Receiver<Result<StoredCredentials, String>>>,
+    auth_url_receiver: Option<Receiver<String>>,
+    receiver: Option<Receiver<Result<StoredCredentials, String>>>,
     pub error: Option<String>,
     pub is_polling: bool,
-    cancel_callback: Option<Sender<()>>,
+    _cancel_callback: Option<Sender<()>>,
 }
 impl Default for StudioAuthFlow {
     fn default() -> Self {
         Self {
-            state: None,
             auth_url: None,
+            auth_url_receiver: None,
             receiver: None,
             error: None,
             is_polling: false,
-            cancel_callback: None,
+            _cancel_callback: None,
         }
     }
 }
@@ -42,32 +37,24 @@ pub struct StudioAuthStore {
 }
 impl StudioAuthStore {
     pub fn is_logged_in(&self) -> bool {
-        self.credentials.as_ref().is_some_and(|c| !c.ukey.is_empty())
+        self.credentials
+            .as_ref()
+            .is_some_and(|c| !c.ukey.is_empty())
     }
 }
 pub const LOGIN_REQUIRED_TOOLTIP: &str =
     "This element cannot be inserted or updated because you are not logged in into VERTEXIA.";
 pub fn init_studio_auth(mut store: ResMut<StudioAuthStore>, mut flow: ResMut<StudioAuthFlow>) {
-    let creds = load_studio_credentials();
-    store.credentials = creds.clone();
+    store.credentials = load_studio_credentials();
     *flow = StudioAuthFlow::default();
-    if let Some((code, _state)) = try_extract_code_from_args() {
-        match exchange_code(&code) {
-            Ok(new_creds) => {
-                let _ = save_studio_credentials(&new_creds);
-                store.credentials = Some(new_creds);
-            }
-            Err(e) => {
-                bevy::log::warn!("Failed to exchange URI code: {e}");
-                flow.error = Some(e);
-            }
-        }
-    }
 }
 pub fn start_studio_auth_flow(flow: &mut StudioAuthFlow) -> Result<(), String> {
     start_studio_auth_flow_with_base(flow, &website_base())
 }
-pub fn start_studio_auth_flow_with_base(flow: &mut StudioAuthFlow, base: &str) -> Result<(), String> {
+pub fn start_studio_auth_flow_with_base(
+    flow: &mut StudioAuthFlow,
+    base: &str,
+) -> Result<(), String> {
     let trimmed = base.trim().trim_end_matches('/').to_string();
     let base = if trimmed.is_empty() {
         website_base()
@@ -78,38 +65,91 @@ pub fn start_studio_auth_flow_with_base(flow: &mut StudioAuthFlow, base: &str) -
         .map_err(|e| format!("Could not open Studio login callback: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let state = generate_state();
-    let auth_url = studio_auth_url(&base, &state, &format!("http://{address}/studio/callback"));
-    let (tx, rx) = unbounded();
+    let (result_tx, result_rx) = bounded(1);
+    let (url_tx, url_rx) = bounded(1);
     let (cancel_callback, cancelled) = bounded(0);
-    let expected_state = state.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(wait_for_callback(listener, &expected_state, &base, cancelled));
+        let result = (|| {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| format!("Could not create Studio login client: {e}"))?;
+            let verifier = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+            let redirect_uri = format!("http://{address}/studio/callback");
+            let state = register_authorization(&client, &base, &redirect_uri, &verifier)?;
+            url_tx
+                .send(studio_auth_url(&base, &state))
+                .map_err(|_| "Studio login was canceled".to_string())?;
+            wait_for_callback(listener, &state, cancelled, |code| {
+                exchange_code(&client, &base, code, &verifier)
+            })
+        })();
+        let _ = result_tx.send(result);
     });
-    open_browser(&auth_url);
-    flow.state = Some(state);
-    flow.auth_url = Some(auth_url);
-    flow.receiver = Some(rx);
-    flow.error = None;
-    flow.is_polling = true;
-    flow.cancel_callback = Some(cancel_callback);
+    *flow = StudioAuthFlow {
+        auth_url_receiver: Some(url_rx),
+        receiver: Some(result_rx),
+        is_polling: true,
+        _cancel_callback: Some(cancel_callback),
+        ..Default::default()
+    };
     Ok(())
 }
-fn studio_auth_url(base: &str, state: &str, redirect_uri: &str) -> String {
-    format!(
-        "{base}/studio/auth?state={}&redirect_uri={}",
-        urlencoding(state),
-        urlencoding(redirect_uri)
-    )
+
+fn studio_auth_url(base: &str, state: &str) -> String {
+    format!("{base}/studio/auth?state={}", urlencoding(state))
+}
+
+fn register_authorization(
+    client: &reqwest::blocking::Client,
+    base: &str,
+    redirect_uri: &str,
+    verifier: &str,
+) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Authorization {
+        state: String,
+    }
+
+    let response = client
+        .post(format!("{base}/api/v1/studio/start"))
+        .json(&serde_json::json!({
+            "redirect_uri": redirect_uri,
+            "code_challenge": URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+        }))
+        .send()
+        .map_err(|e| format!("Could not start Studio sign-in: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Could not start Studio sign-in ({})",
+            response.status()
+        ));
+    }
+    let authorization: Authorization = response
+        .json()
+        .map_err(|_| "Invalid Studio authorization response".to_string())?;
+    if authorization.state.len() != 64
+        || !authorization
+            .state
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("Invalid Studio authorization state".to_string());
+    }
+    Ok(authorization.state)
 }
 fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
-    base: &str,
     cancelled: Receiver<()>,
+    exchange: impl FnOnce(&str) -> Result<StoredCredentials, String>,
 ) -> Result<StoredCredentials, String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(300) {
+        if cancelled.try_recv() != Err(TryRecvError::Empty) {
+            return Err("Studio login was canceled".to_string());
+        }
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -123,10 +163,17 @@ fn wait_for_callback(
             Err(e) => return Err(format!("Could not receive Studio login callback: {e}")),
         };
         let Some(callback) = read_callback(&mut stream, expected_state) else {
-            respond_to_callback(&mut stream, "400 Bad Request", "Invalid Studio login callback.");
+            respond_to_callback(
+                &mut stream,
+                "400 Bad Request",
+                "Invalid Studio login callback.",
+            );
             continue;
         };
-        let result = callback.and_then(|code| exchange_code_with_base(&code, base));
+        if cancelled.try_recv() != Err(TryRecvError::Empty) {
+            return Err("Studio login was canceled".to_string());
+        }
+        let result = callback.and_then(|code| exchange(&code));
         let message = if result.is_ok() {
             "You are signed in. You can close this tab and return to Studio."
         } else {
@@ -176,24 +223,30 @@ fn respond_to_callback(stream: &mut TcpStream, status: &str, message: &str) {
         message.len()
     );
 }
-fn exchange_code_with_base(code: &str, base: &str) -> Result<StoredCredentials, String> {
-    let url = format!("{base}/api/v1/studio/exchange");
-    let client = crate::common::net::api::blocking_client(Duration::from_secs(10))?;
-    let resp = client
-        .post(&url)
-        .json(&serde_json::json!({ "code": code }))
+fn exchange_code(
+    client: &reqwest::blocking::Client,
+    base: &str,
+    code: &str,
+    verifier: &str,
+) -> Result<StoredCredentials, String> {
+    let response = client
+        .post(format!("{base}/api/v1/studio/exchange"))
+        .json(&serde_json::json!({ "code": code, "code_verifier": verifier }))
         .send()
-        .map_err(|e| format!("exchange request failed: {e}"))?;
-    let status = resp.status();
-    let body = resp.text().map_err(|e| format!("read exchange response: {e}"))?;
-    if !status.is_success() {
-        return Err(format!("exchange failed {status}: {body}"));
+        .map_err(|e| format!("Studio code exchange failed: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Studio code exchange failed ({})",
+            response.status()
+        ));
     }
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let ukey = v.get("ukey").and_then(|x| x.as_str()).ok_or("missing ukey")?.to_string();
-    let username = v.get("username").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let uid = v.get("uid").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
-    Ok(StoredCredentials { username, uid, ukey })
+    let credentials: StoredCredentials = response
+        .json()
+        .map_err(|_| "Invalid Studio credentials response".to_string())?;
+    if credentials.ukey.is_empty() {
+        return Err("Missing Studio credentials".to_string());
+    }
+    Ok(credentials)
 }
 pub fn poll_studio_auth_flow(
     mut flow: ResMut<StudioAuthFlow>,
@@ -201,67 +254,35 @@ pub fn poll_studio_auth_flow(
     mut next_onboarding: ResMut<NextState<crate::studio::tools::OnboardingState>>,
     onboarding: Res<State<crate::studio::tools::OnboardingState>>,
 ) {
+    if let Some(receiver) = flow.auth_url_receiver.as_ref()
+        && let Ok(url) = receiver.try_recv()
+    {
+        open_browser(&url);
+        flow.auth_url = Some(url);
+        flow.auth_url_receiver = None;
+    }
     if let Some(receiver) = flow.receiver.as_ref() {
-        if let Ok(result) = receiver.try_recv() {
-            match result {
-                Ok(creds) => {
-                    let _ = save_studio_credentials(&creds);
-                    store.credentials = Some(creds);
-                    flow.error = None;
-                    flow.state = None;
-                    flow.receiver = None;
-                    flow.polling_state();
-                    if *onboarding.get() == crate::studio::tools::OnboardingState::Login {
-                        next_onboarding.set(crate::studio::tools::OnboardingState::Inactive);
-                    }
-                }
-                Err(e) => {
-                    flow.error = Some(e);
-                    flow.receiver = None;
-                    flow.state = None;
-                    flow.polling_state();
-                }
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                Err("Studio sign-in stopped unexpectedly".to_string())
             }
-            return;
-        }
-    }
-    if flow.state.is_none() && flow.receiver.is_none() {
-        if let Some(creds) = load_studio_credentials() {
-            if store.credentials.is_none() {
-                store.credentials = Some(creds);
-            }
-        }
-        if store.credentials.is_some() && *onboarding.get() == crate::studio::tools::OnboardingState::Login && flow.error.is_none() {
-        }
-    }
-}
-trait FlowExt {
-    fn polling_state(&mut self);
-}
-impl FlowExt for StudioAuthFlow {
-    fn polling_state(&mut self) {
-        self.cancel_callback.take();
-        self.auth_url = None;
-        self.is_polling = false;
-    }
-}
-pub fn check_uri_auth_on_update(
-    mut store: ResMut<StudioAuthStore>,
-    mut flow: ResMut<StudioAuthFlow>,
-    mut next: ResMut<NextState<crate::studio::tools::OnboardingState>>,
-    state: Res<State<crate::studio::tools::OnboardingState>>,
-) {
-    if let Some((code, _)) = try_extract_code_from_args() {
-        if store.credentials.is_none() {
-            if let Ok(creds) = exchange_code(&code) {
+        };
+        *flow = StudioAuthFlow::default();
+        match result {
+            Ok(creds) => {
                 let _ = save_studio_credentials(&creds);
                 store.credentials = Some(creds);
-                flow.error = None;
-                if *state.get() == crate::studio::tools::OnboardingState::Login {
-                    next.set(crate::studio::tools::OnboardingState::Inactive);
+                if *onboarding.get() == crate::studio::tools::OnboardingState::Login {
+                    next_onboarding.set(crate::studio::tools::OnboardingState::Inactive);
                 }
             }
+            Err(e) => flow.error = Some(e),
         }
+    }
+    if store.credentials.is_none() {
+        store.credentials = load_studio_credentials();
     }
 }
 
@@ -270,16 +291,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn studio_login_uses_loopback_redirect() {
-        let callback = "http://127.0.0.1:49152/studio/callback";
+    fn studio_login_url_only_contains_the_registered_state() {
         let base = crate::common::net::api::API_BASE_URL;
-        let url = reqwest::Url::parse(&studio_auth_url(base, "test-state", callback)).unwrap();
+        let url = reqwest::Url::parse(&studio_auth_url(base, "test-state")).unwrap();
         assert_eq!(url.origin().ascii_serialization(), base);
         assert_eq!(url.path(), "/studio/auth");
-        assert!(
-            url.query_pairs()
-                .any(|(key, value)| key == "redirect_uri" && value == callback)
-        );
+        assert_eq!(url.query(), Some("state=test-state"));
     }
 
     #[test]
@@ -288,8 +305,11 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let (_cancel, cancelled) = bounded(0);
-        let worker =
-            std::thread::spawn(move || wait_for_callback(listener, "expected", "", cancelled));
+        let worker = std::thread::spawn(move || {
+            wait_for_callback(listener, "expected", cancelled, |_| {
+                panic!("unexpected exchange")
+            })
+        });
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(3))
@@ -306,6 +326,9 @@ mod tests {
             .send()
             .unwrap();
         assert_eq!(denied.status(), 200);
-        assert_eq!(worker.join().unwrap().unwrap_err(), "Studio login was denied");
+        assert_eq!(
+            worker.join().unwrap().unwrap_err(),
+            "Studio login was denied"
+        );
     }
 }

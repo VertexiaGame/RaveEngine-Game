@@ -2,6 +2,8 @@ use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use bevy_egui::egui;
 
+use super::visuals::ui_scale;
+
 pub const SHIFT_LOCK_CURSOR_ASSET_PATH: &str = "content/game/ui/cursorlocked.png";
 pub const SHIFT_LOCK_CURSOR_RADIUS: f32 = 10.0;
 pub const SHIFT_LOCK_CURSOR_OUTLINE_PX: f32 = 3.0;
@@ -9,7 +11,6 @@ pub const SHIFT_LOCK_CURSOR_STROKE_PX: f32 = 1.75;
 pub const SHIFT_LOCK_CURSOR_DOT_PX: f32 = 2.25;
 pub const SHIFT_LOCK_CURSOR_SIZE_PX: f32 = 32.0;
 pub const SHIFT_LOCK_ANIMATION_TIME: f32 = 0.12;
-pub const SHIFT_LOCK_REFERENCE_WIDTH: f32 = 1280.0;
 
 #[derive(Default)]
 pub struct ShiftLockCursorTexture {
@@ -74,8 +75,9 @@ pub fn draw_shift_lock_cursor(
         return;
     }
 
-    let scale = (ctx.content_rect().width() / SHIFT_LOCK_REFERENCE_WIDTH).clamp(0.7, 1.2);
-    let center = ctx.content_rect().center();
+    let viewport = ctx.content_rect();
+    let scale = ui_scale(viewport.size());
+    let center = viewport.center();
     let mut painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::new("client_shift_lock_cursor"),
