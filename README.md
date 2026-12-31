@@ -22,7 +22,7 @@ In Studio, sign in and choose **File → Open from Website…**. Select one of y
 
 ## Unstable releases
 
-Release archives contain VERTEXIA Studio, the RaveEngine client and server, and the assets they use. Extract the full archive before running a binary. Choose the Windows or Linux x86-64 build, or the macOS build for Apple silicon or Intel.
+Release archives contain VERTEXIA Studio, the RaveEngine client and server, and the assets they use. Extract the full archive before running a binary. The Windows, Linux, and macOS builds target x86-64.
 
 Install VERTEXIA Launcher 0.1.4 or newer for website edit links. The launcher handles the link, updates Studio, and opens the requested game. [Launcher prereleases](https://github.com/VertexiaGame/launcher/releases)
 
