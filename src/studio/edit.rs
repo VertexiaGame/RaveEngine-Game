@@ -177,9 +177,6 @@ fn fetch_game_vrtx(
     if body.len() as u64 > MAX_VRTX_BYTES {
         return Err("The place file exceeds 40 MiB.".into());
     }
-    if !body.starts_with(b"VRTX") {
-        return Err("The website returned an invalid VRTX file.".into());
-    }
     load_from_bytes(&body).map_err(|e| format!("Could not read the VRTX file: {e}"))
 }
 
@@ -375,16 +372,40 @@ mod tests {
 
     #[test]
     fn downloads_place_metadata_and_vrtx_with_studio_credentials() {
+        let mut vrtx = b"VRTX".to_vec();
+        vrtx.extend_from_slice(&0u32.to_le_bytes());
+        for value in [0.0f32, -40.0, 0.0] {
+            vrtx.extend_from_slice(&value.to_le_bytes());
+        }
+        vrtx.extend_from_slice(&0u32.to_le_bytes());
+
+        let download = download_place(vrtx).unwrap();
+        assert_eq!(download.target.game_id, 17);
+        assert_eq!(download.title, "My Place");
+        assert_eq!(download.description, "Test map");
+        assert_eq!(download.project.gravity, Vec3::new(0.0, -40.0, 0.0));
+    }
+
+    #[test]
+    fn downloads_legacy_godot_place() {
+        let payload = [27u32, 1, 4, 1, u32::from(b'v'), 2, 3].map(u32::to_le_bytes);
+        let payload = payload.as_flattened();
+        let compressed = zstd::encode_all(payload, 0).unwrap();
+        let mut vrtx = b"GCPF".to_vec();
+        for value in [2, 4096, payload.len() as u32, compressed.len() as u32] {
+            vrtx.extend_from_slice(&value.to_le_bytes());
+        }
+        vrtx.extend_from_slice(&compressed);
+        vrtx.extend_from_slice(b"GCPF");
+
+        assert_eq!(download_place(vrtx).unwrap().project.version, 3);
+    }
+
+    fn download_place(vrtx: Vec<u8>) -> Result<EditStudioDownload, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let metadata = br#"{"id":17,"name":"My Place","description":"Test map"}"#;
-            let mut vrtx = b"VRTX".to_vec();
-            vrtx.extend_from_slice(&0u32.to_le_bytes());
-            for value in [0.0f32, -40.0, 0.0] {
-                vrtx.extend_from_slice(&value.to_le_bytes());
-            }
-            vrtx.extend_from_slice(&0u32.to_le_bytes());
             for (path, body) in [
                 ("/api/v1/studio/games/17", metadata.as_slice()),
                 ("/api/v1/studio/games/17/vrtx", vrtx.as_slice()),
@@ -418,11 +439,8 @@ mod tests {
             game_id: 17,
             base_url,
         };
-        let download = fetch_edit_download(target, "test-key").unwrap();
+        let download = fetch_edit_download(target, "test-key");
         server.join().unwrap();
-        assert_eq!(download.target.game_id, 17);
-        assert_eq!(download.title, "My Place");
-        assert_eq!(download.description, "Test map");
-        assert_eq!(download.project.gravity, Vec3::new(0.0, -40.0, 0.0));
+        download
     }
 }
