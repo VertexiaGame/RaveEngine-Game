@@ -157,7 +157,12 @@ pub struct Brick;
 #[reflect(Component)]
 pub struct BrickShapeComponent {
     pub shape: BrickShape,
+    #[serde(default)]
+    pub disable_bevel: bool,
 }
+
+#[derive(Resource, Default)]
+pub struct WorkspaceDisableBevels(pub bool);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[require(Brick, BrickShapeComponent, BrickPhysics)]

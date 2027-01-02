@@ -664,6 +664,7 @@ pub(crate) fn collect_bricks_recursive(
                     gravity_scale: 1.0,
                     mass: 1.0,
                     show_studs,
+                    disable_bevel: false,
                     material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                 });
             }
@@ -778,6 +779,7 @@ pub(crate) fn parse_godot_vrtx(decompressed: &[u8]) -> std::io::Result<VrtxFileS
             ssao: false,
             bloom: true,
             show_studs: true,
+            disable_all_bevels: false,
         };
 
         let camera_transform =

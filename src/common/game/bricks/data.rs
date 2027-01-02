@@ -28,7 +28,7 @@ pub fn spawn_brick(
         .spawn((
             Transform::from_translation(spawn_pos),
             Brick,
-            BrickShapeComponent { shape },
+            BrickShapeComponent { shape, disable_bevel: false },
             crate::common::game::bricks::components::BrickPhysics::default(),
             crate::common::game::bricks::components::BrickColor {
                 color: Color::srgb(0.84, 0.24, 0.16),
@@ -68,6 +68,7 @@ pub struct BrickData {
     pub name: String,
     pub is_brick: bool,
     pub shape: BrickShape,
+    pub disable_bevel: bool,
     pub mesh: Option<Mesh3d>,
     pub mesh_asset: Option<crate::common::game::assets::components::Mesh>,
     pub texture: Option<Texture>,
@@ -139,6 +140,7 @@ impl BrickData {
             name: name.into(),
             is_brick: false,
             shape: BrickShape::Block,
+            disable_bevel: false,
             mesh: None,
             mesh_asset: None,
             texture: None,
@@ -226,7 +228,7 @@ fn spawn_tree(
     if data.is_brick {
         spawned.insert((
             Brick,
-            BrickShapeComponent { shape: data.shape },
+            BrickShapeComponent { shape: data.shape, disable_bevel: data.disable_bevel },
             crate::common::game::bricks::components::BrickColor {
                 color: data.color.unwrap_or(Color::srgb(0.84, 0.24, 0.16)),
             },
@@ -383,6 +385,7 @@ pub(crate) fn capture_brick_data(
             name: name.to_string(),
             is_brick,
             shape,
+            disable_bevel: shape_opt.is_some_and(|shape| shape.disable_bevel),
             mesh: mesh_opt.cloned(),
             mesh_asset: mesh_assets.get(entity).ok().copied(),
             sound_asset: sound_assets.get(entity).ok().copied(),

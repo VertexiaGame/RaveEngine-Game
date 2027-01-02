@@ -95,6 +95,7 @@ fn sample_state() -> VrtxFileState {
             ssao: true,
             bloom: true,
             show_studs: false,
+            disable_all_bevels: false,
         },
         lighting: VrtxLighting {
             time_of_day: 9.75,
@@ -161,6 +162,7 @@ fn sample_state() -> VrtxFileState {
                 gravity_scale: 0.5,
                 mass: 12.0,
                 show_studs: true,
+                disable_bevel: false,
                 material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
             },
             VrtxBrick {
@@ -178,6 +180,7 @@ fn sample_state() -> VrtxFileState {
                 gravity_scale: 2.0,
                 mass: 3.5,
                 show_studs: false,
+                disable_bevel: false,
                 material: crate::common::game::bricks::components::BrickMaterial::Metal,
             },
         ],
@@ -558,6 +561,23 @@ fn textures_round_trip_preserves_all_properties() {
 }
 
 #[test]
+fn bevel_settings_round_trip_and_default_for_older_maps() {
+    let mut state = sample_state();
+    state.settings.disable_all_bevels = true;
+    state.bricks[0].disable_bevel = true;
+
+    let loaded = round_trip(&state);
+    assert!(loaded.settings.disable_all_bevels);
+    assert!(loaded.bricks[0].disable_bevel);
+    assert!(!loaded.bricks[1].disable_bevel);
+
+    state.version = super::types::BEVEL_SETTINGS_VERSION - 1;
+    let legacy = round_trip(&state);
+    assert!(!legacy.settings.disable_all_bevels);
+    assert!(legacy.bricks.iter().all(|brick| !brick.disable_bevel));
+}
+
+#[test]
 fn empty_state_round_trip() {
     let state = VrtxFileState {
         version: FORMAT_VERSION,
@@ -566,6 +586,7 @@ fn empty_state_round_trip() {
             ssao: false,
             bloom: false,
             show_studs: true,
+            disable_all_bevels: false,
         },
         lighting: VrtxLighting::default(),
         players: VrtxPlayers::default(),

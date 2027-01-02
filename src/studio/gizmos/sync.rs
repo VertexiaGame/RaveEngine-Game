@@ -462,7 +462,7 @@ fn size_handles_follow_the_local_axes_of_a_rotated_cylinder() {
     let scale = Vec3::new(0.5, 250.0, 250.0);
     let target = world.spawn((
         Brick,
-        BrickShapeComponent { shape },
+        BrickShapeComponent { shape, disable_bevel: false },
         GlobalTransform::from(Transform { translation: center, rotation, scale }),
     )).id();
     world.resource_mut::<Selection>().replace_entities(vec![target]);

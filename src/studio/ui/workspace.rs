@@ -153,6 +153,7 @@ fn draw_properties(
                     ui,
                     &mut ui_res.gravity,
                     &mut ui_res.workspace_studs,
+                    &mut ui_res.workspace_bevels,
                 );
             } else if ui_state.selection.players_selected {
                 panels::draw_players_properties(ui, &mut ui_res.players_service);

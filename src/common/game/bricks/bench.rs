@@ -36,7 +36,7 @@ pub(crate) fn spawn_bricks_benchmark(mut commands: Commands) {
                 commands.spawn((
                     Name::new(format!("BenchBrick{}", index)),
                     components::Brick,
-                    components::BrickShapeComponent { shape },
+                    components::BrickShapeComponent { shape, disable_bevel: false },
                     components::BrickPhysics::default(),
                     components::BrickColor::default(),
                     Transform::from_translation(pos),

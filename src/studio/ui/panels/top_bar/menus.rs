@@ -117,6 +117,7 @@ pub(super) fn file(
                     gravity_scale,
                     mass,
                     show_studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
+                    disable_bevel: shape_opt.is_some_and(|shape| shape.disable_bevel),
                     material: brick_materials.get(entity).copied().unwrap_or(
                         crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                     ),
@@ -327,6 +328,7 @@ pub(super) fn file(
                 ssao: graphics_settings.ssao,
                 bloom: graphics_settings.bloom,
                 show_studs: workspace_studs.enabled,
+                disable_all_bevels: res.workspace_bevels.0,
             },
             lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
             players,
@@ -621,6 +623,7 @@ pub(super) fn insert(
             parent: None,
             physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
             studs: workspace_studs.enabled,
+            disable_bevel: false,
             color: None,
             material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
         };
@@ -722,6 +725,7 @@ pub(super) fn insert(
             parent: None,
             physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
             studs: workspace_studs.enabled,
+            disable_bevel: false,
             color: None,
             material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
         };
@@ -1288,6 +1292,7 @@ pub(super) fn test(
                 ssao: graphics_settings.ssao,
                 bloom: graphics_settings.bloom,
                 show_studs: workspace_studs.enabled,
+                disable_all_bevels: res.workspace_bevels.0,
             },
             lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
             players,
@@ -1340,6 +1345,7 @@ pub(super) fn test(
                         gravity_scale,
                         mass,
                         show_studs: b.studs,
+                        disable_bevel: b.disable_bevel,
                         material: b.material,
                     }
                 })

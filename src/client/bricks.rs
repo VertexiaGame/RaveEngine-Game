@@ -1,7 +1,9 @@
 use crate::common::core::performance::{GraphicsSettings, ViewDistance};
 use crate::common::game::bricks::components::{Brick, BrickMaterial, BrickShapeComponent, BrickStuds};
 use crate::common::game::bricks::material::SurfaceLibrary;
-use crate::common::game::bricks::mesh::{brick_render_mesh, brick_render_mesh_key};
+use crate::common::game::bricks::mesh::{
+    WorkspaceBevelSettings, brick_render_mesh, brick_render_mesh_key,
+};
 use crate::common::game::bricks::studs;
 use crate::common::game::bricks::studs::{StudsAssets, StudsExtension};
 use crate::common::net::components::NetworkTransform;
@@ -25,18 +27,17 @@ pub(crate) fn on_brick_added(
     studs_query: Query<&BrickStuds>,
     material_query: Query<&BrickMaterial>,
     library: Option<Res<SurfaceLibrary>>,
-    (workspace_studs, graphics_settings): (
+    (workspace_studs, graphics_settings, workspace_bevels): (
         Option<Res<crate::common::game::bricks::WorkspaceShowStuds>>,
         Option<Res<GraphicsSettings>>,
+        WorkspaceBevelSettings,
     ),
     mut cache: ResMut<crate::common::game::bricks::BrickMaterialCache>,
 ) {
     let entity = trigger.entity;
     trace!("Brick added to scene: {:?}", entity);
-    let shape = shape_query
-        .get(entity)
-        .map(|s| s.shape)
-        .unwrap_or(crate::common::game::bricks::components::BrickShape::Block);
+    let shape_settings = shape_query.get(entity).copied().unwrap_or_default();
+    let shape = shape_settings.shape;
     let scale = transform_query
         .get(entity)
         .map(|t| t.scale)
@@ -53,7 +54,12 @@ pub(crate) fn on_brick_added(
     };
 
     let detail = graphics_settings.as_ref().map_or(ViewDistance::High, |settings| settings.view_distance);
-    let mesh_key = brick_render_mesh_key(shape, scale, detail);
+    let mesh_key = brick_render_mesh_key(
+        shape,
+        scale,
+        detail,
+        workspace_bevels.disable_all() || shape_settings.disable_bevel,
+    );
     let mesh_handle = brick_render_mesh(&mut cache, &mut meshes, mesh_key, scale);
 
     let base_color = if let Ok(brick_color) = color_query.get(entity) {

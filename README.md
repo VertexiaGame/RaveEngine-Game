@@ -20,6 +20,20 @@ Launch VERTEXIA Studio with `cargo run --bin VertexiaStudio` or open the `Vertex
 
 In Studio, sign in and choose **File → Open from Website…**. Select one of your games to load its latest published VRTX file. Use **Save As…** to make a local copy or **Publish to VERTEXIA** to update the game.
 
+### Android client
+
+Install Android SDK Platform 35, Android SDK Build-Tools, an Android NDK, and a JDK with `keytool` on `PATH`. Set `ANDROID_HOME` to the SDK directory and `ANDROID_NDK_ROOT` to the installed NDK directory.
+
+From the repository root, build a debug APK for ARM64 devices running Android 8.0 (API 26) or later.
+
+```sh
+rustup target add aarch64-linux-android
+cargo install cargo-apk --locked
+cargo apk build -p raveengine-mobile --lib --target aarch64-linux-android
+```
+
+The APK includes the repository's `assets` directory.
+
 ## Unstable releases
 
 Release archives contain VERTEXIA Studio, the RaveEngine client and server, and the assets they use. Extract the full archive before running a binary. Choose the Windows or Linux x86-64 build, or the macOS build for Apple silicon or Intel.

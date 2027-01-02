@@ -158,6 +158,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
                 view_distance: ViewDistance::Low,
                 ..default()
             })
+            .init_resource::<components::WorkspaceDisableBevels>()
             .add_systems(Update, update_brick_meshes_on_shape_change);
         let block = app.world_mut().spawn((
             components::Brick,
@@ -166,7 +167,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
         )).id();
         let sphere = app.world_mut().spawn((
             components::Brick,
-            components::BrickShapeComponent { shape: components::BrickShape::Sphere },
+            components::BrickShapeComponent { shape: components::BrickShape::Sphere, disable_bevel: false },
             Transform::IDENTITY,
         )).id();
         let mesh = |app: &App, entity| app.world().get::<Mesh3d>(entity).unwrap().0.id();
@@ -192,6 +193,62 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
         app.world_mut().resource_mut::<GraphicsSettings>().view_distance = ViewDistance::Low;
         app.update();
         assert_eq!(mesh(&app, block), low_block);
+    }
+
+    #[test]
+    fn workspace_bevel_override_preserves_individual_brick_settings() {
+        use components::{BrickShapeComponent, WorkspaceDisableBevels};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<BrickMaterialCache>()
+            .init_resource::<WorkspaceDisableBevels>()
+            .add_systems(Update, update_brick_meshes_on_shape_change);
+
+        let spawn_block = |app: &mut App| {
+            app.world_mut()
+                .spawn((components::Brick, BrickShapeComponent::default(), Transform::IDENTITY))
+                .id()
+        };
+        let first = spawn_block(&mut app);
+        let second = spawn_block(&mut app);
+        let mesh = |app: &App, entity| app.world().get::<Mesh3d>(entity).unwrap().0.id();
+
+        app.update();
+        let beveled = mesh(&app, first);
+        app.world_mut().get_mut::<BrickShapeComponent>(first).unwrap().disable_bevel = true;
+        app.update();
+        let square = mesh(&app, first);
+        assert_ne!(square, beveled);
+        assert_eq!(mesh(&app, second), beveled);
+        assert_eq!(app.world().resource::<Assets<Mesh>>().get(square).unwrap().count_vertices(), 24);
+
+        app.world_mut().resource_mut::<WorkspaceDisableBevels>().0 = true;
+        let third = spawn_block(&mut app);
+        app.update();
+        assert_eq!(mesh(&app, first), square);
+        assert_eq!(mesh(&app, second), square);
+        assert_eq!(mesh(&app, third), square);
+
+        app.world_mut().resource_mut::<WorkspaceDisableBevels>().0 = false;
+        app.update();
+        assert_eq!(mesh(&app, first), square);
+        assert_eq!(mesh(&app, second), beveled);
+        assert_eq!(mesh(&app, third), beveled);
+
+        let server_settings = app.world_mut()
+            .spawn((
+                crate::common::net::components::ReplicatedDisableBevels,
+                lightyear::prelude::Replicated,
+            ))
+            .id();
+        app.update();
+        assert_eq!(mesh(&app, second), square);
+
+        app.world_mut().despawn(server_settings);
+        app.update();
+        assert_eq!(mesh(&app, first), square);
+        assert_eq!(mesh(&app, second), beveled);
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
         Brick,
         BrickShapeComponent {
             shape: BrickShape::Block,
+            disable_bevel: false,
         },
         BrickPhysics {
             enabled: false,
@@ -45,6 +46,7 @@ pub fn load_fallback_map(commands: &mut Commands) {
         Brick,
         BrickShapeComponent {
             shape: BrickShape::Block,
+            disable_bevel: false,
         },
         BrickPhysics {
             enabled: true,
@@ -81,6 +83,12 @@ pub fn load_map(mut commands: Commands, settings: Res<ServerSettings>, packs: Qu
         super::player::tools::load_tools(&mut commands, starter_pack, state.tools);
         commands.insert_resource(avian3d::prelude::Gravity(state.gravity));
         commands.insert_resource(LightingConfig::from(state.lighting));
+        if state.settings.disable_all_bevels {
+            commands.spawn((
+                crate::common::net::components::ReplicatedDisableBevels,
+                Replicate::default(),
+            ));
+        }
         if let Ok(mut shared) = crate::studio::tools::SHARED_PLAYERS_SERVICE.write() {
             *shared = crate::studio::tools::PlayersService {
                 speed: state.players.speed,
@@ -307,7 +315,7 @@ pub fn spawn_brick_entity(
             brick.transform,
             Name::new(brick.name),
             Brick,
-            BrickShapeComponent { shape: brick.shape },
+            BrickShapeComponent { shape: brick.shape, disable_bevel: brick.disable_bevel },
             BrickPhysics {
                 enabled: brick.physics_enabled,
                 bounciness: brick.bounciness,
@@ -359,6 +367,7 @@ mod tests {
                     ssao: false,
                     bloom: false,
                     show_studs: false,
+                    disable_all_bevels: false,
                 },
                 lighting: default(),
                 players: default(),
@@ -420,6 +429,7 @@ mod tests {
                 ssao: false,
                 bloom: false,
                 show_studs: false,
+                disable_all_bevels: false,
             },
             lighting: default(),
             players: default(),

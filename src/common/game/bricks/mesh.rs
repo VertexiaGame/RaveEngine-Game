@@ -604,7 +604,7 @@ pub fn brick_mesh_for_scale(
     shape: components::BrickShape,
     scale: Vec3,
 ) -> Handle<Mesh> {
-    let key = brick_render_mesh_key(shape, scale, ViewDistance::High);
+    let key = brick_render_mesh_key(shape, scale, ViewDistance::High, false);
     brick_render_mesh(cache, meshes, key, scale)
 }
 
@@ -612,6 +612,7 @@ pub(crate) fn brick_render_mesh_key(
     shape: components::BrickShape,
     scale: Vec3,
     detail: ViewDistance,
+    disable_bevel: bool,
 ) -> components::BrickMeshKey {
     use components::BrickShape;
 
@@ -619,6 +620,7 @@ pub(crate) fn brick_render_mesh_key(
         shape,
         scale_key: brick_mesh_scale_key(shape, scale),
         detail: match shape {
+            BrickShape::Block if disable_bevel => ViewDistance::Low,
             BrickShape::Block | BrickShape::Sphere => detail,
             _ => ViewDistance::High,
         },
@@ -671,12 +673,28 @@ pub fn brick_mesh_scale_key(shape: components::BrickShape, scale: Vec3) -> [u32;
     }
 }
 
-pub fn update_brick_meshes_on_shape_change(
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WorkspaceBevelSettings<'w, 's> {
+    local: Res<'w, components::WorkspaceDisableBevels>,
+    replicated: Query<'w, 's, (), (
+        With<crate::common::net::components::ReplicatedDisableBevels>,
+        With<lightyear::prelude::Replicated>,
+    )>,
+}
+
+impl WorkspaceBevelSettings<'_, '_> {
+    pub(crate) fn disable_all(&self) -> bool {
+        self.local.0 || !self.replicated.is_empty()
+    }
+}
+
+pub(crate) fn update_brick_meshes_on_shape_change(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cache: ResMut<BrickMaterialCache>,
     settings: Option<Res<GraphicsSettings>>,
-    mut last_detail: Local<Option<ViewDistance>>,
+    workspace_bevels: WorkspaceBevelSettings,
+    mut last_settings: Local<Option<(ViewDistance, bool)>>,
     all_bricks: Query<BrickMeshQuery, Without<crate::common::game::assets::meshes::AppliedMesh>>,
     bricks: Query<
         BrickMeshQuery,
@@ -691,16 +709,22 @@ pub fn update_brick_meshes_on_shape_change(
     >,
 ) {
     let detail = settings.as_ref().map_or(ViewDistance::High, |settings| settings.view_distance);
+    let disable_all_bevels = workspace_bevels.disable_all();
     let mut update_mesh = |(entity, shape, transform, mesh_key): BrickMeshQueryItem| {
-        let key = brick_render_mesh_key(shape.shape, transform.scale, detail);
+        let key = brick_render_mesh_key(
+            shape.shape,
+            transform.scale,
+            detail,
+            disable_all_bevels || shape.disable_bevel,
+        );
         if mesh_key != Some(&key) {
             let mesh = brick_render_mesh(&mut cache, &mut meshes, key, transform.scale);
             commands.entity(entity).insert((Mesh3d(mesh), key));
         }
     };
 
-    if *last_detail != Some(detail) {
-        *last_detail = Some(detail);
+    if *last_settings != Some((detail, disable_all_bevels)) {
+        *last_settings = Some((detail, disable_all_bevels));
         all_bricks.iter().for_each(&mut update_mesh);
     } else {
         bricks.iter().for_each(&mut update_mesh);

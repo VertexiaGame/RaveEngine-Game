@@ -246,6 +246,7 @@ fn read_brick(r: &mut impl Read, version: u32) -> std::io::Result<VrtxBrick> {
         gravity_scale,
         mass,
         show_studs,
+        disable_bevel: version >= BEVEL_SETTINGS_VERSION && read_u8(r)? != 0,
         material,
     })
 }
@@ -431,6 +432,7 @@ fn read_v1_header(r: &mut impl Read, version: u32) -> std::io::Result<(Vec3, Vrt
         ssao: ssao != 0,
         bloom: bloom != 0,
         show_studs,
+        disable_all_bevels: version >= BEVEL_SETTINGS_VERSION && read_u8(r)? != 0,
     };
 
     let camera_transform = Transform {
@@ -475,6 +477,7 @@ pub fn load_from_bytes(data: &[u8]) -> std::io::Result<VrtxFileState> {
                 ssao: false,
                 bloom: true,
                 show_studs: true,
+                disable_all_bevels: false,
             };
             let camera_transform =
                 Transform::from_xyz(-10.0, 10.0, -10.0).looking_at(Vec3::ZERO, Vec3::Y);

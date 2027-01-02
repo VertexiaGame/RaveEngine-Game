@@ -60,6 +60,7 @@ pub(crate) fn resolve_surface_textures(
     image_cache: Res<ImageAssetCache>,
     mesh_texture_cache: Res<MeshTextureCache>,
     mut image_assets: ResMut<Assets<Image>>,
+    statuses: Option<Res<super::status::AssetStatusCache>>,
     mut pixel_images: Local<HashMap<Entity, (TexturePixels, Handle<Image>)>>,
     mut used_pixels: Local<HashSet<Entity>>,
 ) {
@@ -84,6 +85,9 @@ pub(crate) fn resolve_surface_textures(
                     return Some(handle.clone());
                 }
                 if texture.is_decal {
+                    if statuses.as_ref().is_some_and(|statuses| statuses.is_unavailable(texture.asset_id)) {
+                        return None;
+                    }
                     image_cache.images.get(&texture.asset_id).cloned()
                 } else {
                     mesh_texture_cache
@@ -156,23 +160,20 @@ pub(crate) fn fetch_missing_textures(
         if asset_id == 0 || !surfaces.contains(child_of.parent()) {
             continue;
         }
-        let (kind, cached, pending) = if texture.is_decal {
-            (
-                AssetKind::Image,
-                image_cache.images.contains_key(&asset_id),
-                &mut pending_images.0,
-            )
-        } else {
-            (
-                AssetKind::MeshTexture,
-                mesh_texture_cache.sidecars.contains_key(&asset_id),
-                &mut pending_sidecars.0,
-            )
-        };
-        if !cached && !pending.contains(&asset_id) {
+        if texture.is_decal {
+            super::images::request_image(
+                asset_id,
+                &image_cache,
+                &mut pending_images,
+                &mut pool,
+                user_ukey.clone(),
+            );
+        } else if !mesh_texture_cache.sidecars.contains_key(&asset_id)
+            && !pending_sidecars.0.contains(&asset_id)
+        {
             pool.ensure_started();
-            if pool.submit_kind(asset_id, kind, user_ukey.clone()) {
-                pending.insert(asset_id);
+            if pool.submit_kind(asset_id, AssetKind::MeshTexture, user_ukey.clone()) {
+                pending_sidecars.0.insert(asset_id);
             }
         }
     }

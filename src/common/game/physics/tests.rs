@@ -200,6 +200,7 @@ fn brick_collider_scale_matches_transform_scale() {
     let transform = Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(2.0, 1.0, 2.0));
     let shape = crate::common::game::bricks::components::BrickShapeComponent {
         shape: crate::common::game::bricks::components::BrickShape::Sphere,
+        disable_bevel: false,
     };
     let entity = app.world_mut().spawn((transform, shape)).id();
     let mut commands = app.world_mut().commands();
@@ -258,6 +259,7 @@ fn brick_with_render_mesh_still_gets_analytic_collider() {
     let transform = Transform::from_xyz(0.0, 0.0, 0.0);
     let shape = crate::common::game::bricks::components::BrickShapeComponent {
         shape: crate::common::game::bricks::components::BrickShape::Block,
+        disable_bevel: false,
     };
     let entity = app.world_mut().spawn((transform, shape)).id();
     let mut commands = app.world_mut().commands();
@@ -747,6 +749,7 @@ fn incomplete_brick_components_wait_for_replication() {
 
     let shape = BrickShapeComponent {
         shape: BrickShape::Block,
+        disable_bevel: false,
     };
     let phys = BrickPhysics::default();
     let mesh_comp = MeshComponent {
@@ -784,6 +787,7 @@ fn corrupt_physics_values_are_sanitized() {
     let transform = Transform::from_xyz(0.0, 1.0, 0.0);
     let shape = BrickShapeComponent {
         shape: BrickShape::Block,
+        disable_bevel: false,
     };
     let phys = BrickPhysics {
         enabled: true,

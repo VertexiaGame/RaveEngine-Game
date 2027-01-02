@@ -9,6 +9,7 @@ pub struct ServiceResources<'w, 's> {
     pub lighting_config: Option<ResMut<'w, crate::client::sky::LightingConfig>>,
     pub gravity: Option<ResMut<'w, avian3d::prelude::Gravity>>,
     pub players_service: Option<ResMut<'w, crate::studio::tools::PlayersService>>,
+    pub workspace_bevels: Option<ResMut<'w, crate::common::game::bricks::components::WorkspaceDisableBevels>>,
     pub workspace_studs: Option<ResMut<'w, crate::common::game::bricks::WorkspaceShowStuds>>,
 }
 pub fn pick_file_dialog(filter_label: &str) -> Option<std::path::PathBuf> {
@@ -249,6 +250,9 @@ pub fn handle_file_dialog_results(
                     if let Some(ref mut workspace_studs) = service_resources.workspace_studs {
                         workspace_studs.enabled = state.settings.show_studs;
                     }
+                    if let Some(workspace_bevels) = service_resources.workspace_bevels.as_mut() {
+                        workspace_bevels.0 = state.settings.disable_all_bevels;
+                    }
                     if let Some(lighting) = service_resources.lighting_config.as_mut() {
                         **lighting = state.lighting.clone().into();
                     }
@@ -296,6 +300,7 @@ pub fn handle_file_dialog_results(
                                 crate::common::game::bricks::components::Brick,
                                 crate::common::game::bricks::components::BrickShapeComponent {
                                     shape: brick.shape,
+                                    disable_bevel: brick.disable_bevel,
                                 },
                                 crate::common::game::bricks::components::BrickPhysics {
                                     enabled: brick.physics_enabled,
@@ -573,6 +578,7 @@ pub fn handle_file_dialog_results(
                             gravity_scale,
                             mass,
                             show_studs: studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
+                            disable_bevel: shape_opt.is_some_and(|shape| shape.disable_bevel),
                             material: material_opt.copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
                         });
                     }
@@ -769,6 +775,7 @@ pub fn handle_file_dialog_results(
                     ssao: if vrtx_save_settings.include_graphics_settings { graphics_settings.ssao } else { false },
                     bloom: if vrtx_save_settings.include_graphics_settings { graphics_settings.bloom } else { true },
                     show_studs: if let Some(workspace_studs) = service_resources.workspace_studs.as_ref() { workspace_studs.enabled } else { true },
+                    disable_all_bevels: service_resources.workspace_bevels.as_ref().is_some_and(|settings| settings.0),
                 };
                 let lighting = service_resources
                     .lighting_config

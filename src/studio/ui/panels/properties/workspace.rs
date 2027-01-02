@@ -1,4 +1,5 @@
 use super::helpers::property_grid;
+use crate::common::game::bricks::components::WorkspaceDisableBevels;
 use crate::studio::ui::visuals as theme;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -7,6 +8,7 @@ pub fn draw_workspace_properties(
     ui: &mut egui::Ui,
     gravity: &mut Option<ResMut<'_, avian3d::prelude::Gravity>>,
     workspace_studs: &mut ResMut<'_, crate::common::game::bricks::WorkspaceShowStuds>,
+    workspace_bevels: &mut ResMut<'_, WorkspaceDisableBevels>,
 ) {
     egui::CollapsingHeader::new(egui::RichText::new("Display").strong())
         .default_open(true)
@@ -14,6 +16,13 @@ pub fn draw_workspace_properties(
             property_grid("properties_workspace_display_grid").show(ui, |ui| {
                 ui.label("Show Studs");
                 ui.checkbox(&mut workspace_studs.enabled, "");
+                ui.end_row();
+
+                ui.label("Disable All Bevels");
+                let mut disable_all_bevels = workspace_bevels.0;
+                if ui.checkbox(&mut disable_all_bevels, "").changed() {
+                    workspace_bevels.0 = disable_all_bevels;
+                }
                 ui.end_row();
             });
         });

@@ -137,7 +137,6 @@ impl Plugin for StudioPlugin {
             .add_systems(
                 Update,
                 (
-                    gizmos::draw_selection_outline,
                     (
                         tools::handle_hover,
                         tools::select_brick,
@@ -201,6 +200,13 @@ impl Plugin for StudioPlugin {
                     .after(bevy::transform::TransformSystems::Propagate)
                     .after(tools::correct_child_transforms)
                     .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+                    .run_if(in_state(tools::OnboardingState::Inactive)),
+            )
+            .add_systems(
+                PostUpdate,
+                gizmos::draw_selection_outline
+                    .after(tools::correct_child_transforms)
+                    .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .run_if(in_state(tools::OnboardingState::Inactive)),
             )
             .add_observer(ui::resources::start_playtest_client_scripts)

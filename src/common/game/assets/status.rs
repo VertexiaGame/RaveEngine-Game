@@ -1,10 +1,14 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
+use super::caches::current_user_ukey;
+
 const STATUS_WORKERS: usize = 2;
 const STATUS_QUEUE_CAP: usize = 128;
+const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const STATUS_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
 pub const STATUS_DEBOUNCE_SECS: f32 = 0.8;
 
@@ -101,6 +105,16 @@ fn fetch_asset_status(
 pub struct AssetStatusCache {
     pub statuses: HashMap<u32, AssetStatus>,
     pub owner_uids: HashMap<u32, i32>,
+    next_check: HashMap<u32, Instant>,
+}
+
+impl AssetStatusCache {
+    pub(crate) fn is_unavailable(&self, asset_id: u32) -> bool {
+        matches!(
+            self.statuses.get(&asset_id),
+            Some(AssetStatus::Rejected | AssetStatus::NotFound)
+        )
+    }
 }
 
 #[derive(Resource, Default)]
@@ -129,23 +143,6 @@ impl AssetStatusPool {
             None => Vec::new(),
         }
     }
-}
-
-fn current_user_ukey(
-    auth_store: Option<Res<crate::studio::auth::StudioAuthStore>>,
-    client_ukey: Option<Res<crate::client::ClientUkey>>,
-) -> Option<String> {
-    if let Some(ukey) = auth_store
-        .as_ref()
-        .and_then(|store| store.credentials.clone())
-        .map(|creds| creds.ukey)
-        .filter(|ukey| !ukey.is_empty())
-    {
-        return Some(ukey);
-    }
-    client_ukey
-        .map(|ukey| ukey.0.clone())
-        .filter(|ukey| !ukey.is_empty())
 }
 
 #[derive(Resource, Default)]
@@ -179,43 +176,20 @@ pub fn request_missing_statuses(
     client_ukey: Option<Res<crate::client::ClientUkey>>,
 ) {
     let user_ukey = current_user_ukey(auth_store, client_ukey);
-    let mut missing: HashSet<u32> = HashSet::new();
-    for mesh in &meshes {
-        if mesh.asset_id != 0
-            && !cache.statuses.contains_key(&mesh.asset_id)
-            && !pending.0.contains(&mesh.asset_id)
-        {
-            missing.insert(mesh.asset_id);
-        }
-    }
-    for texture in &textures {
-        if texture.asset_id != 0
-            && !cache.statuses.contains_key(&texture.asset_id)
-            && !pending.0.contains(&texture.asset_id)
-        {
-            missing.insert(texture.asset_id);
-        }
-    }
-    for sound in &sounds {
-        if sound.asset_id != 0
-            && !cache.statuses.contains_key(&sound.asset_id)
-            && !pending.0.contains(&sound.asset_id)
-        {
-            missing.insert(sound.asset_id);
-        }
-    }
-    for image in &images {
-        if image.asset_id != 0
-            && !cache.statuses.contains_key(&image.asset_id)
-            && !pending.0.contains(&image.asset_id)
-        {
-            missing.insert(image.asset_id);
-        }
-    }
-    debounce
-        .first_seen
-        .retain(|id, _| missing.contains(id));
-    let now = std::time::Instant::now();
+    let now = Instant::now();
+    let missing: HashSet<u32> = meshes
+        .iter()
+        .map(|mesh| mesh.asset_id)
+        .chain(textures.iter().map(|texture| texture.asset_id))
+        .chain(sounds.iter().map(|sound| sound.asset_id))
+        .chain(images.iter().map(|image| image.asset_id))
+        .filter(|id| {
+            *id != 0
+                && !pending.0.contains(id)
+                && cache.next_check.get(id).is_none_or(|next| now >= *next)
+        })
+        .collect();
+    debounce.first_seen.retain(|id, _| missing.contains(id));
     for id in &missing {
         debounce.first_seen.entry(*id).or_insert(now);
     }
@@ -245,15 +219,19 @@ pub fn poll_status_results(
 ) {
     for (asset_id, result) in pool.drain_results() {
         pending.0.remove(&asset_id);
-        match result {
+        let interval = match result {
             Ok((status, owner_uid)) => {
                 cache.statuses.insert(asset_id, status);
                 if let Some(uid) = owner_uid {
                     cache.owner_uids.insert(asset_id, uid);
+                } else {
+                    cache.owner_uids.remove(&asset_id);
                 }
+                STATUS_REFRESH_INTERVAL
             }
-            Err(_) => {}
-        }
+            Err(_) => STATUS_RETRY_INTERVAL,
+        };
+        cache.next_check.insert(asset_id, Instant::now() + interval);
     }
 }
 

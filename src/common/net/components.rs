@@ -64,6 +64,9 @@ pub struct LightingServiceContainer;
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct ReplicatedLighting(pub crate::common::game::lighting::LightingConfig);
 
+#[derive(Component, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct ReplicatedDisableBevels;
+
 #[derive(Component, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct AssetServiceContainer;

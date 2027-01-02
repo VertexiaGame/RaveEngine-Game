@@ -100,6 +100,7 @@ pub(super) fn draw_publishing(
                                 gravity_scale,
                                 mass,
                                 show_studs: queries.studs_query.get(entity).map(|s| s.enabled).unwrap_or(true),
+                                disable_bevel: shape_opt.is_some_and(|shape| shape.disable_bevel),
                                 material: queries.brick_materials.get(entity).copied().unwrap_or(crate::common::game::bricks::components::BrickMaterial::SmoothPlastic),
                             });
                         }
@@ -312,6 +313,7 @@ pub(super) fn draw_publishing(
                             ssao: ui_state.graphics_settings.ssao,
                             bloom: ui_state.graphics_settings.bloom,
                             show_studs: ui_res.workspace_studs.enabled,
+                            disable_all_bevels: ui_res.workspace_bevels.0,
                         },
                         lighting: crate::common::core::vrtx::VrtxLighting::from(
                             &*ui_res.lighting_config,

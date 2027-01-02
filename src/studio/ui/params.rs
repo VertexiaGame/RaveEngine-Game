@@ -44,6 +44,7 @@ pub struct UiResources<'w, 's> {
         Query<'w, 's, &'static mut crate::common::game::bricks::components::BrickColor>,
     pub players_service: Option<ResMut<'w, crate::studio::tools::PlayersService>>,
     pub lighting_config: ResMut<'w, crate::client::sky::LightingConfig>,
+    pub workspace_bevels: ResMut<'w, crate::common::game::bricks::components::WorkspaceDisableBevels>,
     pub workspace_studs: ResMut<'w, crate::common::game::bricks::WorkspaceShowStuds>,
     pub show_audio: ResMut<'w, crate::studio::sound_icons::StudioShowAudio>,
     pub asset_status: Res<'w, crate::common::game::assets::status::AssetStatusCache>,

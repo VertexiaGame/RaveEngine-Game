@@ -177,6 +177,7 @@ pub fn draw_onboarding(
                                     gravity_scale: 1.0,
                                     mass: 1.0,
                                     show_studs: true,
+                                    disable_bevel: false,
                                     material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                 });
                                 bricks.push(crate::common::core::vrtx::VrtxBrick {
@@ -193,6 +194,7 @@ pub fn draw_onboarding(
                                     gravity_scale: 1.0,
                                     mass: 1.0,
                                     show_studs: true,
+                                    disable_bevel: false,
                                     material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                                 });
                             }
@@ -204,6 +206,7 @@ pub fn draw_onboarding(
                                     ssao: false,
                                     bloom: true,
                                     show_studs: true,
+                                    disable_all_bevels: false,
                                 },
                                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                                 players: crate::common::core::vrtx::VrtxPlayers::default(),
@@ -223,7 +226,7 @@ pub fn draw_onboarding(
                                 commands.spawn((
                                     Transform::from_xyz(0.0, -0.14, 0.0).with_scale(Vec3::new(25.0, 1.0, 50.0)),
                                     crate::common::game::bricks::components::Brick,
-                                    crate::common::game::bricks::components::BrickShapeComponent { shape: crate::common::game::bricks::components::BrickShape::Block },
+                                    crate::common::game::bricks::components::BrickShapeComponent { shape: crate::common::game::bricks::components::BrickShape::Block, disable_bevel: false },
                                     crate::common::game::bricks::components::BrickPhysics {
                                         enabled: false,
                                         bounciness: 0.3,

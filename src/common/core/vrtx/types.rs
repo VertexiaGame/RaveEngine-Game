@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
-pub const FORMAT_VERSION: u32 = 22;
+pub const FORMAT_VERSION: u32 = 23;
+pub(super) const BEVEL_SETTINGS_VERSION: u32 = 23;
 pub(super) const DETECTORS_VERSION: u32 = 22;
 pub(super) const IMAGE_BRICK_INDEX_VERSION: u32 = 21;
 pub const TOOL_GRIP_VERSION: u32 = 20;
@@ -24,6 +25,8 @@ pub struct VrtxBrick {
     pub gravity_scale: f32,
     pub mass: f32,
     pub show_studs: bool,
+    #[serde(default)]
+    pub disable_bevel: bool,
     pub material: crate::common::game::bricks::components::BrickMaterial,
 }
 
@@ -134,6 +137,7 @@ pub struct VrtxSettings {
     pub ssao: bool,
     pub bloom: bool,
     pub show_studs: bool,
+    pub disable_all_bevels: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,5 +1,6 @@
 use crate::common::game::assets::MeshAssetCache;
 use crate::common::game::assets::components::Mesh as MeshComponent;
+use crate::common::game::bricks::components::{BrickShape, BrickShapeComponent};
 use crate::scripting::ecs::DetachedInstance;
 use avian3d::prelude::*;
 use bevy::ecs::world::EntityWorldMut;
@@ -13,7 +14,10 @@ use super::state::{
 pub(crate) struct AppliedMeshCollider(MeshComponent);
 
 #[derive(Component)]
-pub(crate) struct AppliedLocalColliderScale(Vec3);
+pub(crate) struct AppliedLocalCollider {
+    scale: Vec3,
+    shape: Option<BrickShape>,
+}
 
 pub(crate) fn detach_stale_mesh_colliders(
     mut commands: Commands,
@@ -88,6 +92,7 @@ pub(crate) fn attach_brick_physics(
 ) -> bool {
     let transform = sanitize_brick_transform(transform);
     let scale = transform.scale;
+    let shape = shape_opt.map(|settings| settings.shape);
 
     let (enabled, bounciness, player_can_collide, friction, gravity_scale, mass) =
         if let Some(phys) = phys_opt {
@@ -141,10 +146,7 @@ pub(crate) fn attach_brick_physics(
             };
             collider
         } else {
-            let shape = shape_opt
-                .map(|s| s.shape)
-                .unwrap_or(crate::common::game::bricks::components::BrickShape::Block);
-            crate::common::game::bricks::brick_collider_for_shape(shape)
+            crate::common::game::bricks::brick_collider_for_shape(shape.unwrap_or_default())
         };
         collider.set_scale(scale, 32);
         collider
@@ -179,7 +181,7 @@ pub(crate) fn attach_brick_physics(
             },
             layers,
             PhysicsAttached,
-            AppliedLocalColliderScale(scale),
+            AppliedLocalCollider { scale, shape },
         ));
     } else {
         commands.entity(entity).insert((
@@ -190,7 +192,7 @@ pub(crate) fn attach_brick_physics(
             Restitution::new(0.0),
             layers,
             PhysicsAttached,
-            AppliedLocalColliderScale(scale),
+            AppliedLocalCollider { scale, shape },
         ));
     }
     if let Some(mesh) = mesh_comp_opt.filter(|_| !is_brick) {
@@ -214,7 +216,7 @@ type BrickPhysicsBody = (
     SleepingDisabled,
     SleepThreshold,
     PhysicsAttached,
-    AppliedLocalColliderScale,
+    AppliedLocalCollider,
 );
 
 pub(crate) fn detach_brick_physics(commands: &mut Commands, entity: Entity) {
@@ -433,15 +435,13 @@ pub(crate) fn sync_brick_physics_after_changes(
             Entity,
             &Transform,
             Option<&crate::common::game::bricks::components::Brick>,
-            Option<bevy::ecs::change_detection::Ref<
-                crate::common::game::bricks::components::BrickShapeComponent,
-            >>,
+            Option<&BrickShapeComponent>,
             Option<bevy::ecs::change_detection::Ref<
                 crate::common::game::bricks::components::BrickPhysics,
             >>,
             Option<&Mesh3d>,
             Option<&MeshComponent>,
-            &AppliedLocalColliderScale,
+            &AppliedLocalCollider,
         ),
         (
             Or<(
@@ -467,14 +467,13 @@ pub(crate) fn sync_brick_physics_after_changes(
         entity,
         transform,
         brick_opt,
-        shape_ref_opt,
+        shape_opt,
         phys_ref_opt,
         mesh3d_opt,
         mesh_comp_opt,
-        applied_scale,
+        applied,
     ) in &query
     {
-        let shape_opt = shape_ref_opt.as_ref().map(|r| &**r);
         let phys_opt = phys_ref_opt.as_ref().map(|r| &**r);
         if !physics_components_ready(
             brick_opt.is_some(),
@@ -484,17 +483,14 @@ pub(crate) fn sync_brick_physics_after_changes(
         ) {
             continue;
         }
-        let shape_changed = shape_ref_opt
-            .as_ref()
-            .map(|r| r.is_changed())
-            .unwrap_or(false);
+        let shape_changed = shape_opt.map(|settings| settings.shape) != applied.shape;
         let phys_changed = phys_ref_opt
             .as_ref()
             .map(|r| r.is_changed())
             .unwrap_or(false);
         let needs_update = shape_changed
             || phys_changed
-            || (applied_scale.0 - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;
+            || (applied.scale - sanitize_brick_scale(transform.scale)).length_squared() > 1e-6;
         if !needs_update {
             continue;
         }

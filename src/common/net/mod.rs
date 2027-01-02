@@ -103,6 +103,7 @@ pub fn register_protocol(app: &mut App) {
     app.component::<tool_loadout::ToolLoadout>().replicate();
     app.component::<crate::common::game::tools::EquippedTool>().replicate();
     app.component::<components::ReplicatedLighting>().replicate();
+    app.component::<components::ReplicatedDisableBevels>().replicate();
 
     app.register_message::<messages::PlayerMoveMessage>()
         .add_direction(lightyear::prelude::NetworkDirection::ClientToServer);
@@ -252,7 +253,14 @@ mod tests {
         use crate::scripting::vm::server_vm::ServerScriptVM;
         use crate::server::plugin::sync_server_lighting;
         use crate::server::{ServerSettings, map::load_map};
-        use components::{LightingServiceContainer, ReplicatedLighting};
+        use components::{LightingServiceContainer, ReplicatedDisableBevels, ReplicatedLighting};
+
+        fn server_disables_bevels(world: &mut World) -> bool {
+            world.query_filtered::<(), (With<ReplicatedDisableBevels>, With<Replicated>)>()
+                .iter(world)
+                .next()
+                .is_some()
+        }
 
         fn configure_guest(guest: &mut App) {
             guest.init_resource::<LightingConfig>().add_systems(
@@ -272,6 +280,7 @@ mod tests {
                 ssao: false,
                 bloom: false,
                 show_studs: false,
+                disable_all_bevels: true,
             },
             lighting: VrtxLighting {
                 time_of_day: 7.0,
@@ -318,7 +327,7 @@ mod tests {
         ));
         let authored_lighting = LightingConfig::from(map.lighting);
         step_until(&mut host, &mut guest, |world| {
-            world.resource::<LightingConfig>() == &authored_lighting
+            world.resource::<LightingConfig>() == &authored_lighting && server_disables_bevels(world)
         });
         std::fs::remove_file(map_path).unwrap();
 
@@ -346,7 +355,7 @@ mod tests {
         configure_guest(&mut late_guest);
         connect_guest(&mut late_guest, address, 2);
         step_until(&mut host, &mut late_guest, |world| {
-            world.resource::<LightingConfig>() == &expected
+            world.resource::<LightingConfig>() == &expected && server_disables_bevels(world)
         });
 
         host.world_mut().spawn(ServerScript {
@@ -362,6 +371,7 @@ mod tests {
         guest.world_mut().trigger(client::Disconnect { entity: connection });
         step_until(&mut host, &mut guest, |world| {
             world.resource::<LightingConfig>() == &LightingConfig::default()
+                && !server_disables_bevels(world)
         });
         assert_eq!(host.world().resource::<LightingConfig>().fog_density, 2.5);
     }

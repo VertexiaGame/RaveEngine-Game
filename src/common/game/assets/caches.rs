@@ -4,8 +4,6 @@ use std::sync::{Arc, Mutex};
 use avian3d::prelude::Collider;
 use bevy::prelude::*;
 
-pub(crate) const FACE_INSET: f32 = 0.04 * 0.28;
-
 pub(crate) const FACE_OFFSET: f32 = 0.001;
 
 pub(crate) const OVERLAY_THICKNESS: f32 = 0.001;
@@ -16,6 +14,7 @@ pub(crate) const BLOCK_MESH_HALF_EXTENTS: Vec3 = Vec3::new(2.0 * 0.28, 0.5 * 0.2
 pub struct ImageAssetCache {
     pub images: HashMap<u32, Handle<Image>>,
     pub materials: HashMap<u32, Handle<StandardMaterial>>,
+    pub(crate) empty_decal: Option<Handle<StandardMaterial>>,
     pub plane_mesh: Option<Handle<Mesh>>,
 }
 

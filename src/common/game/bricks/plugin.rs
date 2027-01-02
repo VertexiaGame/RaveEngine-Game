@@ -24,7 +24,8 @@ impl Plugin for BricksPlugin {
             .register_type::<components::BrickMaterial>()
             .init_resource::<data::BrickSpawnerCount>()
             .init_resource::<BrickMaterialCache>()
-            .init_resource::<WorkspaceShowStuds>();
+            .init_resource::<WorkspaceShowStuds>()
+            .init_resource::<components::WorkspaceDisableBevels>();
 
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {
             app.add_plugins(MaterialPlugin::<

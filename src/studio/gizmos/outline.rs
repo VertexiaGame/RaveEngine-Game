@@ -1,4 +1,5 @@
 use super::sync::selection_bounds;
+use crate::common::game::assets::{IMAGE_CORNERS, components::Image};
 use crate::common::game::bricks::components::Brick;
 use crate::common::game::tools::Tool;
 use crate::studio::tools::Selection;
@@ -80,6 +81,10 @@ pub fn draw_selection_outline(
         With<Brick>,
     >,
     tools: Query<&Children, With<Tool>>,
+    images: Query<
+        (&GlobalTransform, &InheritedVisibility),
+        (With<Image>, Without<crate::scripting::ecs::DetachedInstance>),
+    >,
     sounds: Query<
         (&GlobalTransform, &crate::common::game::assets::components::Sound),
         (
@@ -111,6 +116,12 @@ pub fn draw_selection_outline(
             }
         } else {
             draw_outline_recursive(selected_entity, &bricks, &mut gizmos);
+        }
+        if let Ok((global, visibility)) = images.get(selected_entity)
+            && visibility.get()
+        {
+            let corners = IMAGE_CORNERS.map(|corner| global.transform_point(corner));
+            gizmos.linestrip(corners.into_iter().chain([corners[0]]), Color::WHITE);
         }
         if let Ok((sound_global, sound)) = sounds.get(selected_entity) {
             if !sound.spatial {

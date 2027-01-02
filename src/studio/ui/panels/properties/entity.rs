@@ -227,47 +227,18 @@ pub fn draw_properties(
 
     }
 
-    let mut image_entity = None;
-    let ent = selected_entities[0];
-    if let Ok((_, _, _, _, _, _, _, _, image_opt, _, _, _)) = explorer_query.get(ent) {
-        if image_opt.is_some() {
-            image_entity = Some(ent);
-        }
-    }
-
-    if let Some(entity) = image_entity {
-        let name_str = explorer_query
-            .get(entity)
-            .map(|(_, n, _, _, _, _, _, _, _, _, _, _)| n.as_str().to_string())
-            .unwrap_or_else(|_| "Image".to_string());
-        let parent_name_str = if let Ok((_, _, Some(child_of), _, _, _, _, _, _, _, _, _)) =
-            explorer_query.get(entity)
-        {
-            explorer_query
-                .get(child_of.parent())
-                .map(|(_, name, _, _, _, _, _, _, _, _, _, _)| name.as_str().to_string())
-                .unwrap_or_else(|_| "None".to_string())
-        } else {
-            "Workspace".to_string()
-        };
-        let mut current_id = 0u32;
-        let mut current_face = "front".to_string();
-        if let Ok((_, _, _, _, _, _, _, _, image_opt, _, _, _)) = explorer_query.get(entity) {
-            if let Some(image) = image_opt {
-                current_id = image.asset_id;
-                current_face = image
-                    .face
-                    .map(|f| f.as_str().to_string())
-                    .unwrap_or_else(|| "front".to_string());
-            }
-        }
-        let is_decal = explorer_query.get(entity).is_ok_and(|row| {
-            row.2.is_some_and(|parent| {
-                explorer_query
-                    .get(parent.parent())
-                    .is_ok_and(|parent| parent.4.is_some())
-            })
+    if let Ok((_, name, parent, _, _, _, _, _, Some(image), _, _, _)) =
+        explorer_query.get(entity)
+    {
+        use crate::common::game::assets::components::ImageFace;
+        let name_str = name.as_str();
+        let parent_name = parent.map_or("Workspace", |parent| {
+            explorer_query.get(parent.parent()).map_or("None", |row| row.1.as_str())
         });
+        let is_decal = parent.is_some_and(|parent| {
+            explorer_query.get(parent.parent()).is_ok_and(|row| row.4.is_some())
+        });
+        let mut edited = *image;
 
         ui.vertical(|ui| {
 
@@ -277,164 +248,119 @@ pub fn draw_properties(
                     property_grid("properties_image_info_grid")
                         .show(ui, |ui| {
                             ui.label("Name");
-                            let name_id = ui.make_persistent_id("properties_image_name_input");
-                            let mut name_edit = ui.data_mut(|d| d.get_temp::<String>(name_id).unwrap_or_else(|| name_str.clone()));
-                            let res = ui.add(egui::TextEdit::singleline(&mut name_edit));
-                            if res.changed() {
-                                ui.data_mut(|d| d.insert_temp(name_id, name_edit.clone()));
-                                commands.entity(entity).insert(Name::new(name_edit.clone()));
-                            } else if !res.has_focus() {
-                                if name_edit != name_str {
-                                    name_edit = name_str.clone();
-                                    ui.data_mut(|d| d.insert_temp(name_id, name_edit.clone()));
-                                }
+                            let mut name_edit = name_str.to_owned();
+                            let name_id = ui.make_persistent_id(("image_name", entity));
+                            if ui.add(egui::TextEdit::singleline(&mut name_edit).id(name_id)).changed() {
+                                commands.entity(entity).insert(Name::new(name_edit));
                             }
                             ui.end_row();
 
                             ui.label("Class Name");
-                            let class = if is_decal { "Decal" } else { "Image" };
-                            ui.label(egui::RichText::new(class).color(theme::INK).size(13.0));
+                            ui.label(if is_decal { "Decal" } else { "Image" });
                             ui.end_row();
 
                             ui.label("ID");
-                            let id_id = ui.make_persistent_id("properties_image_id_input");
-                            let mut id_text = ui.data_mut(|d| d.get_temp::<String>(id_id).unwrap_or_else(|| current_id.to_string()));
-                            let id_res = ui.add_enabled(is_logged_in, egui::TextEdit::singleline(&mut id_text).desired_width(60.0)).on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
-                            if id_res.changed() {
-                                ui.data_mut(|d| d.insert_temp(id_id, id_text.clone()));
-                                if let Ok(parsed) = id_text.parse::<u32>() {
-                                    if let Ok((_, _, _, _, _, _, _, _, image_opt, _, _, _)) = explorer_query.get(entity) {
-                                        if let Some(image) = image_opt {
-                                            commands.entity(entity).insert(crate::common::game::assets::components::Image {
-                                                asset_id: parsed,
-                                                face: image.face,
-                                            });
-                                        }
-                                    }
+                            let id = ui.make_persistent_id(("image_asset_id", entity));
+                            let expected = image.asset_id.to_string();
+                            let mut text = ui.data_mut(|data| {
+                                data.get_temp::<String>(id).unwrap_or_else(|| expected.clone())
+                            });
+                            let response = ui
+                                .add_enabled(is_logged_in, egui::TextEdit::singleline(&mut text).id(id).desired_width(60.0))
+                                .on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
+                            if response.changed() {
+                                if let Ok(asset_id) = text.trim().parse() {
+                                    edited.asset_id = asset_id;
                                 }
-                            } else if !id_res.has_focus() {
-                                let expected = current_id.to_string();
-                                if id_text != expected {
-                                    id_text = expected;
-                                    ui.data_mut(|d| d.insert_temp(id_id, id_text.clone()));
-                                }
+                            } else if !response.has_focus() {
+                                text = expected;
                             }
+                            ui.data_mut(|data| data.insert_temp(id, text));
                             ui.end_row();
 
-                            draw_asset_status_row(ui, current_id, asset_status, current_uid, "Image");
+                            draw_asset_status_row(ui, edited.asset_id, asset_status, current_uid, "Image");
 
-                            ui.label("Face");
                             if is_decal {
-                                let face_res = ui.add_enabled_ui(is_logged_in, |ui| {
-                                    egui::ComboBox::from_id_salt("properties_image_face_combo")
-                                        .selected_text(&current_face)
+                                let mut face = edited.face.unwrap_or_default();
+                                ui.label("Face");
+                                ui.add_enabled_ui(is_logged_in, |ui| {
+                                    egui::ComboBox::from_id_salt(("image_face", entity))
+                                        .selected_text(face.as_str())
                                         .show_ui(ui, |ui| {
-                                            for face in ["top", "bottom", "left", "right", "front", "back"] {
-                                                if ui.selectable_label(current_face == face, face).clicked() {
-                                                    current_face = face.to_string();
-                                                    if let Ok((_, _, _, _, _, _, _, _, image_opt, _, _, _)) = explorer_query.get(entity) {
-                                                        if let Some(image) = image_opt {
-                                                            commands.entity(entity).insert(crate::common::game::assets::components::Image {
-                                                                asset_id: image.asset_id,
-                                                                face: Some(crate::common::game::assets::components::ImageFace::from_str(face).unwrap_or(crate::common::game::assets::components::ImageFace::Front)),
-                                                            });
-                                                        }
-                                                    }
-                                                }
+                                            for side in [ImageFace::Top, ImageFace::Bottom,
+                                                ImageFace::Left, ImageFace::Right,
+                                                ImageFace::Front, ImageFace::Back]
+                                            {
+                                                ui.selectable_value(&mut face, side, side.as_str());
                                             }
                                         });
-                                });
-                                if !is_logged_in {
-                                    let _ = face_res.response.on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
+                                }).response.on_disabled_hover_text(crate::studio::auth::LOGIN_REQUIRED_TOOLTIP);
+                                ui.end_row();
+                                if face != edited.face.unwrap_or_default() {
+                                    edited.face = Some(face);
                                 }
-                            } else {
-                                ui.label(egui::RichText::new("None").color(theme::INK).size(13.0));
                             }
-                            ui.end_row();
 
                             ui.label("Parent");
-                            ui.label(egui::RichText::new(&parent_name_str).color(theme::INK).size(13.0));
+                            ui.label(parent_name);
                             ui.end_row();
                         });
                 });
 
+            if edited != *image {
+                commands.entity(entity).insert(edited);
+            }
+            if is_decal {
+                return;
+            }
+
             ui.add_space(4.0);
 
-            let (image_pos_studs, image_scale, image_rot_deg) = match properties_query.get(entity) {
-                Ok((_, transform, _, _, _, _, _, _, _, _, _, _)) => {
-                    let (rx, ry, rz) = transform.rotation.to_euler(EulerRot::XYZ);
-                    (
-                        transform.translation / 0.28,
-                        transform.scale,
-                        Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees()),
-                    )
-                }
-                Err(_) => (Vec3::ZERO, Vec3::ONE, Vec3::ZERO),
+            let Ok((_, mut transform, ..)) = properties_query.get_mut(entity) else {
+                return;
+            };
+            let (rx, ry, rz) = transform.rotation.to_euler(EulerRot::XYZ);
+            let rotation = Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
+            let draw_vector = |ui: &mut egui::Ui, label: &str, mut value: Vec3| {
+                ui.label(label);
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    ui.push_id((entity, label), |ui| {
+                        for (axis, component) in ["X", "Y", "Z"].into_iter().zip(value.as_mut()) {
+                            if let Some(new_value) = draw_coord_edit(ui, axis, component, true, axis) {
+                                *component = new_value;
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+                ui.end_row();
+                changed.then_some(value)
             };
 
             egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
                 .default_open(true)
                 .show(ui, |ui| {
-                    property_grid("properties_image_transform_grid")
-                        .show(ui, |ui| {
-                            ui.label("Position");
-                            let mut pos_studs = image_pos_studs;
-                            let mut new_px = None;
-                            let mut new_py = None;
-                            let mut new_pz = None;
-                            ui.horizontal(|ui| {
-                                new_px = draw_coord_edit(ui, "X", &mut pos_studs.x, true, "image_pos_x");
-                                new_py = draw_coord_edit(ui, "Y", &mut pos_studs.y, true, "image_pos_y");
-                                new_pz = draw_coord_edit(ui, "Z", &mut pos_studs.z, true, "image_pos_z");
-                            });
-                            if new_px.is_some() || new_py.is_some() || new_pz.is_some() {
-                                if let Ok((_, mut transform, _, _, _, _, _, _, _, _, _, _)) = properties_query.get_mut(entity) {
-                                    if let Some(x) = new_px { transform.translation.x = x * 0.28; }
-                                    if let Some(y) = new_py { transform.translation.y = y * 0.28; }
-                                    if let Some(z) = new_pz { transform.translation.z = z * 0.28; }
+                    property_grid("properties_image_transform_grid").show(ui, |ui| {
+                        if let Some(position) = draw_vector(ui, "Position", transform.translation / 0.28) {
+                            transform.translation = position * 0.28;
+                        }
+                        if let Some(size) = draw_vector(ui, "Size", transform.scale) {
+                            for (current, new) in transform.scale.as_mut().iter_mut().zip(size.to_array()) {
+                                if *current != new {
+                                    *current = new.max(0.01);
                                 }
                             }
-                            ui.end_row();
-
-                            ui.label("Size");
-                            let mut scale_val = image_scale;
-                            let mut new_sx = None;
-                            let mut new_sy = None;
-                            let mut new_sz = None;
-                            ui.horizontal(|ui| {
-                                new_sx = draw_coord_edit(ui, "X", &mut scale_val.x, true, "image_size_x");
-                                new_sy = draw_coord_edit(ui, "Y", &mut scale_val.y, true, "image_size_y");
-                                new_sz = draw_coord_edit(ui, "Z", &mut scale_val.z, true, "image_size_z");
-                            });
-                            if new_sx.is_some() || new_sy.is_some() || new_sz.is_some() {
-                                if let Ok((_, mut transform, _, _, _, _, _, _, _, _, _, _)) = properties_query.get_mut(entity) {
-                                    if let Some(x) = new_sx { transform.scale.x = x.max(0.01); }
-                                    if let Some(y) = new_sy { transform.scale.y = y.max(0.01); }
-                                    if let Some(z) = new_sz { transform.scale.z = z.max(0.01); }
-                                }
-                            }
-                            ui.end_row();
-
-                            ui.label("Rotation");
-                            let mut rot_deg = image_rot_deg;
-                            let mut new_rx = None;
-                            let mut new_ry = None;
-                            let mut new_rz = None;
-                            ui.horizontal(|ui| {
-                                new_rx = draw_coord_edit(ui, "X", &mut rot_deg.x, true, "image_rot_x");
-                                new_ry = draw_coord_edit(ui, "Y", &mut rot_deg.y, true, "image_rot_y");
-                                new_rz = draw_coord_edit(ui, "Z", &mut rot_deg.z, true, "image_rot_z");
-                            });
-                            if new_rx.is_some() || new_ry.is_some() || new_rz.is_some() {
-                                let rx_val = new_rx.unwrap_or(rot_deg.x).to_radians();
-                                let ry_val = new_ry.unwrap_or(rot_deg.y).to_radians();
-                                let rz_val = new_rz.unwrap_or(rot_deg.z).to_radians();
-                                if let Ok((_, mut transform, _, _, _, _, _, _, _, _, _, _)) = properties_query.get_mut(entity) {
-                                    transform.rotation = Quat::from_euler(EulerRot::XYZ, rx_val, ry_val, rz_val);
-                                }
-                            }
-                            ui.end_row();
-                        });
+                        }
+                        if let Some(rotation) = draw_vector(ui, "Rotation", rotation) {
+                            transform.rotation = Quat::from_euler(
+                                EulerRot::XYZ,
+                                rotation.x.to_radians(),
+                                rotation.y.to_radians(),
+                                rotation.z.to_radians(),
+                            );
+                        }
+                    });
                 });
         });
         return;
@@ -1628,6 +1554,19 @@ pub fn draw_properties(
                                         }
                                     }
                                 }
+                            }
+
+                            if selected_entities.len() == 1
+                                && let Ok((_, _, _, _, _, Some(_), Some(mut shape), ..)) =
+                                    properties_query.get_mut(first_entity)
+                                && shape.shape == crate::common::game::bricks::components::BrickShape::Block
+                            {
+                                ui.label("Disable Bevel");
+                                let mut disable_bevel = shape.disable_bevel;
+                                if ui.checkbox(&mut disable_bevel, "").changed() {
+                                    shape.disable_bevel = disable_bevel;
+                                }
+                                ui.end_row();
                             }
 
                             ui.label("Material");

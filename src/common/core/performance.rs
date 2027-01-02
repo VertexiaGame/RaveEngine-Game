@@ -330,7 +330,8 @@ impl Default for GraphicsSettings {
         } else {
             ShadowQuality::Medium
         };
-        let msaa = if msaa_disabled_by_env() {
+        let msaa = if cfg!(target_os = "android") || msaa_disabled_by_env() { //MSAA appears to crash android devices that do not support it ?? 
+            //Needs further testing, but for now, this is gunna work :-)
             MsaaQuality::Off
         } else {
             MsaaQuality::Sample2

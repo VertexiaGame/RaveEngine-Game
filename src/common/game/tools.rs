@@ -102,6 +102,7 @@ pub(crate) fn new_tool(transform: Transform, starter_pack: bool) -> VrtxTool {
             gravity_scale: 1.0,
             mass: 1.0,
             show_studs: false,
+            disable_bevel: false,
         }],
         meshes: Vec::new(),
     }
@@ -213,6 +214,7 @@ pub(crate) fn tool_parts(tool: &VrtxTool) -> impl Iterator<Item = BrickData> {
             transform: brick.transform,
             is_brick: true,
             shape: brick.shape,
+            disable_bevel: brick.disable_bevel,
             color: Some(brick.color),
             material: brick.material,
             studs: brick.show_studs,
@@ -268,6 +270,7 @@ pub(crate) fn record_tool_part(
             color,
             material,
             show_studs,
+            disable_bevel: shape.is_some_and(|shape| shape.disable_bevel),
             spawn_location: None,
             physics_enabled: physics.enabled,
             bounciness: physics.bounciness,

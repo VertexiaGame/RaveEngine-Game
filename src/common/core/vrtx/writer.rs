@@ -61,6 +61,9 @@ fn write_settings(w: &mut impl Write, settings: &VrtxSettings, version: u32) -> 
     if version >= 16 {
         write_u8(w, if settings.show_studs { 1 } else { 0 })?;
     }
+    if version >= BEVEL_SETTINGS_VERSION {
+        write_u8(w, u8::from(settings.disable_all_bevels))?;
+    }
     Ok(())
 }
 
@@ -152,7 +155,11 @@ fn write_brick(w: &mut impl Write, brick: &VrtxBrick, version: u32) -> std::io::
             w.write_all(&[1, 194, 0, 0, 0, 0, 0, 0])?;
         }
     }
-    write_detectors(w, &brick.detectors, version)
+    write_detectors(w, &brick.detectors, version)?;
+    if version >= BEVEL_SETTINGS_VERSION {
+        write_u8(w, u8::from(brick.disable_bevel))?;
+    }
+    Ok(())
 }
 
 fn write_script(w: &mut impl Write, script: &VrtxScript, version: u32) -> std::io::Result<()> {

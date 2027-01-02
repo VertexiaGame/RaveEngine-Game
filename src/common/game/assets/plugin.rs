@@ -55,9 +55,8 @@ impl Plugin for AssetsPlugin {
             app.insert_resource(RenderMeshAssets).add_systems(
                 Update,
                 (
-                    setup_image_meshes,
                     fetch_missing_images,
-                    apply_cached_image_materials,
+                    sync_image_rendering.after(apply_fetched_assets),
                     update_image_visuals,
                     fetch_missing_textures,
                     (unload_unused_images, resolve_surface_textures, apply_texture_overrides)

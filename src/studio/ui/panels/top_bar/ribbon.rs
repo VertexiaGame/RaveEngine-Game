@@ -403,6 +403,7 @@ pub(super) fn play_controls(
                     ssao: graphics_settings.ssao,
                     bloom: graphics_settings.bloom,
                     show_studs: workspace_studs.enabled,
+                    disable_all_bevels: res.workspace_bevels.0,
                 },
                 lighting: crate::common::core::vrtx::VrtxLighting::from(&**lighting_config),
                 players,
@@ -455,6 +456,7 @@ pub(super) fn play_controls(
                             gravity_scale,
                             mass,
                             show_studs: b.studs,
+                            disable_bevel: b.disable_bevel,
                             material: b.material,
                         }
                     })
@@ -698,6 +700,7 @@ pub(super) fn insert_palette(
                         parent: None,
                         physics: Some(crate::common::game::bricks::components::BrickPhysics::default()),
                         studs: studs_enabled,
+                        disable_bevel: false,
                         color: Some(color),
                         material: crate::common::game::bricks::components::BrickMaterial::SmoothPlastic,
                     };

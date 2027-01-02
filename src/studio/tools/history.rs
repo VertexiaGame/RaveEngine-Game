@@ -394,6 +394,7 @@ mod group_tests {
             parent,
             physics: None,
             studs: true,
+            disable_bevel: false,
             color: None,
             material: Default::default(),
         }

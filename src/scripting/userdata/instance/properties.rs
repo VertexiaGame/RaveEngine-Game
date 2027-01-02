@@ -409,7 +409,7 @@ pub(crate) fn try_set_property(
                     } else {
                         world
                             .entity_mut(this.entity)
-                            .insert(BrickShapeComponent { shape });
+                            .insert(BrickShapeComponent { shape, disable_bevel: false });
                     }
                 }
                 Ok(())
