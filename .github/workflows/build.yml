@@ -35,6 +35,10 @@ jobs:
             platform: Windows
             archive_ext: zip
             jobs: 4
+          - os: macos-15
+            platform: macOS-aarch64
+            archive_ext: tar.gz
+            jobs: 2
           - os: macos-15-intel
             platform: macOS-x86_64
             archive_ext: tar.gz
@@ -122,7 +126,7 @@ jobs:
           tag="unstable-$GITHUB_SHA"
           assets=(release-assets/RaveEngine-Game-Linux-release.tar.gz
                   release-assets/RaveEngine-Game-Windows-release.zip
-                  release-assets/RaveEngine-Game-macOS-x86_64-release.tar.gz)
+                  release-assets/RaveEngine-Game-macOS-{aarch64,x86_64}-release.tar.gz)
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "Missing release asset: $asset" >&2
